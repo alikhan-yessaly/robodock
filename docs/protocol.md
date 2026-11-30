@@ -1,0 +1,203 @@
+# robodock protocol (PROTO_VERSION 1)
+
+The website and `tools/robodock` both talk to the robot with the same small
+request/reply protocol. Bump `PROTO_VERSION` in `firmware/robodock/config.h`
+whenever a request or a reply changes shape: the site warns when the robot and
+the site disagree.
+
+## Links
+
+| Link | How | Trust |
+| --- | --- | --- |
+| USB cable | serial, 115200 baud | always trusted (physical access) |
+| Bluetooth LE | Nordic UART Service | needs pairing (below) |
+
+Bluetooth UUIDs (any BLE terminal app can talk to them):
+
+- service `6e400001-b5a3-f393-e0a9-e50e24dcca9e`
+- RX (write, client to robot) `6e400002-b5a3-f393-e0a9-e50e24dcca9e`
+- TX (notify, robot to client) `6e400003-b5a3-f393-e0a9-e50e24dcca9e`
+
+The robot advertises as `robodock-XXXX` (last 4 hex digits of its Bluetooth
+address). In match mode Bluetooth is never started.
+
+## Framing
+
+```
+request:  @@G /path?key=value&key=value\n
+reply:    @@R <code> <content-type>\n<body>\n@@E\n
+```
+
+- Codes are HTTP-like: 200 OK, 400 bad arguments, 401 not paired, 403 refused,
+  404 unknown path, 409 not now (wrong state), 500 flash write failed,
+  503 busy (a program is running).
+- Values in the query are URL-encoded. Requests are at most 512 bytes
+  (`BLE_LINE_MAX`).
+- On USB, lines that don't start with `@@G` go to the text console (robot
+  tests, `help`); log text the robot prints never starts with `@@`.
+- On Bluetooth, replies arrive in notify chunks; join them until `@@E\n`.
+  Read-only replies longer than the 1 KB buffer are regenerated and sent in
+  windows; this is invisible to the client.
+- One request at a time: wait for `@@E` before sending the next.
+- Bluetooth is polled every 100 ms while idle or driving, so a request can wait
+  up to 100 ms. It is not polled while an autonomous program runs.
+
+## Pairing (Bluetooth only)
+
+Over Bluetooth every request except `/hello`, `/pair` and `/auth` answers 401
+until the link is authenticated.
+
+First time, robot on its READY screen:
+
+1. `/pair` makes the robot show a 6-digit code on its screen for 60 s
+   (409 if not in READY).
+2. `/pair?code=123456` returns `{"slot":n,"key":"<32 hex>"}`, and the link is
+   authenticated. Keep `{slot, key}`; the site stores it in localStorage under
+   the robot's name. Five wrong codes cancel the code.
+
+Every later connection:
+
+1. `/hello` returns `{"name","proto","fw","link","auth":false,"nonce":"<32 hex>"}`.
+2. `/auth?slot=n&mac=<64 hex>`, where `mac = HMAC-SHA256(key, nonce)` (the
+   nonce as its 32-character text). 200 means authenticated; 403 means pair again.
+
+The robot remembers 4 browsers; a fifth replaces the oldest. Forget all:
+`/unpair`, or hold UP and DOWN while switching the robot on.
+
+## Requests
+
+### Robot
+
+| Request | Reply |
+| --- | --- |
+| `/hello` | `{"name","proto","fw","link","auth"[,"nonce"]}` (always allowed) |
+| `/status` | JSON: `state`, `batt` (V), `build`, `sel` (program), `pad` (MJ5 seen), `btns` (MJ5 button bits), `macro`, `color`, `hue`, `dist` (mm), `yaw`, `odom` ([x mm, y mm, heading, slip]), `grip`, `arm`, `match`, `pver`, `oled` (screen lines), `ok` (fitted sensors answering), `line`/`lerr`/`ljn` (line sensor, if fitted), plus diagnostics (`loop`, `heap`, `enc`, `test`, `rec`, `wdt`). While a program runs: `{"busy":true,"state","ms"}` |
+| `/describe` | what this firmware can do; the site builds its forms from it (see below) |
+| `/params` | parameter values and the program list (`autos`) |
+| `/select?i=N` | choose program N (as the robot's DOWN button) |
+| `/run`, `/stop` | start / stop the selected program |
+| `/free` | free play (drive with the MJ5, no match clock) |
+| `/btn?b=up` or `b=down` | press the robot's own button |
+| `/reboot` | restart after the reply has been sent |
+| `/match` | `{"now":bool,"next":bool}`; `/match?on=1` or `on=0` sets it from the next restart |
+| `/log?since=N[&until=M]` | first line: next `since`; then up to 700 bytes of log text |
+| `/test?id=NAME&a=&b=` | run a robot test (see `help` on the USB console) |
+| `/rec` | CSV of the last test recording: `t,cl,cr,el,er,yaw10` |
+
+### Settings
+
+| Request | Reply |
+| --- | --- |
+| `/set?k=KEY&v=INT` | set one parameter now (clamped to its range); 400 if unknown |
+| `/save` | save parameters and button bindings to flash; 500 if the flash write failed |
+| `/defaults` | all parameters back to defaults (not saved until `/save`) |
+| `/action?g=1..5` | servo preview: 1 open, 2 grab, 3 arm up, 4 arm down, 5 ascend |
+| `/line?cal=1` / `cal=0` | start / finish line-sensor calibration (409 without a sensor) |
+
+Values are integers. A parameter with `dec: 2` is shown as value / 100 (for
+example `cal_wheel` 6500 = 65.00 mm). Parameters of kind `setup` (ports,
+sensors, directions, wheel/track) take effect after a restart; `live` ones
+apply at once.
+
+### Button bindings and macros
+
+| Request | Reply |
+| --- | --- |
+| `/binds` | `{"map":[16 action ids],"macros":["hex",x4]}` |
+| `/bind?b=0..15&a=ACTION` | bind a button now; 403 for the fixed buttons (triangle = activate, circle = emergency stop, LOM rules) |
+| `/bind?defaults=1` | default layout |
+| `/macro?i=0..3&d=HEX` | set a macro: 6 hex digits per step (op, arg low byte, arg high byte), up to 8 steps |
+| `/macro?i=0..3&run=1` | try it now; 409 unless the robot is driving (free play / teleop) |
+
+Button bits (also in `/status` `btns`): 0 select, 1 L3, 2 R3, 3 start, 4 up,
+5 right, 6 down, 7 left, 8 L2, 9 R2, 10 L1, 11 R1, 12 triangle, 13 circle,
+14 cross, 15 square.
+
+Actions and macro ops are listed by name in `/describe` (`binds.actions`,
+`binds.ops`); the id is the position in that list.
+
+### Path slots
+
+8 slots of up to 40 steps each. A used slot appears in the robot's program
+menu after the built-in programs.
+
+| Request | Reply |
+| --- | --- |
+| `/slots` | `{"max":8,"steps":40,"slots":[{"i","name","n"}...]}` (used slots only) |
+| `/slot?i=S&at=K&d=HEX` | write steps K.. (14 hex digits per step, at most 20 steps per request); the slot reads as empty until committed |
+| `/slot?i=S&n=N&crc=8HEX&name=TEXT` | commit: the robot reads the N steps back and checks the CRC-32 (zlib/IEEE) of their 7×N bytes; 409 on mismatch (slot stays empty) |
+| `/slot?i=S` | read back: `{"i","name","n","d":"hex"}` |
+| `/slot?i=S&clear=1` | empty the slot |
+
+Names are at most 15 characters.
+
+#### Step format
+
+7 bytes, little-endian: `op u8, flags u8, a i16, b i16, speed i8`.
+
+| op | Step | a | b |
+| --- | --- | --- | --- |
+| 0 | move to a point | x mm (forward) | y mm (left) |
+| 1 | gripper open | | |
+| 2 | gripper close | | |
+| 3 | arm up | | |
+| 4 | arm down | | |
+| 5 | wait | ms | |
+| 6 | turn to heading | degrees, left positive | |
+| 7 | arc | end heading in 0.1° | radius mm (+ left, − right) |
+
+Coordinates and headings are in the start frame: where the robot stood when
+the program was activated, x forward, y left.
+
+Flags: 1 drive backwards, 2 don't wait for the servo (it moves while the robot
+drives on), 4 flow (don't stop at the end of this move; an arc follows).
+`speed` caps the drive power for moves and arcs; 0 uses `drive_speed`.
+
+## /describe
+
+```json
+{
+  "name": "robodock-5C8D", "proto": 1, "fw": "v0.1.0",
+  "params": [{"k":"drive_speed","min":10,"max":100,"dec":0,"def":50,"kind":"live"}, ...],
+  "ports": {"motor":["port_mot_l","port_mot_r"], "servo":["port_grip","port_arm"],
+            "i2c":["port_line","port_mj5","port_color","port_dist"]},
+  "actions": ["open","grab","arm_up","arm_down","ascend"],
+  "slots": {"n":8, "steps":40, "name":15,
+            "ops":["move","open","close","arm_up","arm_down","wait","face","arc"],
+            "flags":{"rev":1,"nowait":2,"flow":4}},
+  "binds": {"buttons":["select",...], "fixed":{"triangle":"activate","circle":"estop"},
+            "actions":["none",...], "ops":["end","open",...], "macros":4, "steps":8}
+}
+```
+
+`kind` is `setup` (applied after a restart: ports, sensors, directions,
+geometry) or `live` (applied at once). `/params` gives the current values:
+`{"pver","autos":[program names],"params":[[key,value,min,max,dec,def],...]}`;
+`pver` changes whenever a value changes, and `/status` carries it too, so a
+client knows when to fetch `/params` again.
+
+A fork that adds a parameter, an action or a step op appears on the official
+site without changes there, as long as `PROTO_VERSION` stays the same.
+
+## Parameters (defaults)
+
+| Key | Range | What it does |
+| --- | --- | --- |
+| `drive_speed`, `turn_speed` | 10..100 | power for drives and turns in programs |
+| `near_mm` | 20..500 | distance sensor "object near" threshold |
+| `grip_open`, `grip_close` | 0..180° | gripper servo angles |
+| `arm_up`, `arm_down`, `arm_dip`, `arm_ascend` | 0..180° | arm servo angles |
+| `cube_*` | | built-in cube routine distances (encoder degrees) and turn |
+| `cal_wheel` | 30.00..120.00 mm | wheel diameter (setup) |
+| `cal_track` | 50.0..350.0 mm | distance between the wheels (setup) |
+| `cal_imu`, `cal_enc_l`, `cal_enc_r` | −1 / 1 | gyro and encoder directions (setup) |
+| `cal_mot_l`, `cal_mot_r` | 0 / 1 | reverse a motor (setup) |
+| `pid_turn_*`, `pid_move_*`, `pid_sync_*` | | the library's PID gains (×1000) |
+| `arc_k`, `flow_ramp`, `flow_kp`, `arc_kp` | | smooth-path tuning |
+| `port_mot_l`, `port_mot_r` | 1..4 | motor ports M1..M4 (setup) |
+| `port_grip`, `port_arm` | 1..4 | servo ports RC1..RC4 (setup) |
+| `port_line`, `port_mj5`, `port_color`, `port_dist` | 1..4 | I2C ports (setup; defaults 1, 2, 3, 4) |
+| `has_line`, `has_color`, `has_dist` | 0 / 1 | which sensors are fitted (setup) |
+| `line_thr` | 0..100 | line sensor threshold |
+
+`/describe` is the source of truth; this table is a guide.

@@ -1,0 +1,46 @@
+# A tag like v0.1.0 makes a GitHub Release with the firmware, its SHA-256 and
+# manifest.json (what the website's flasher reads). No secrets needed: the
+# built-in token is enough, so this works the same in a fork.
+name: robodock release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Board index (the build installs the versions sketch.yaml pins)
+        run: arduino-cli core update-index
+      - name: Build
+        run: python3 tools/robodock build
+      - name: Checksum and manifest
+        run: |
+          cd build
+          sha256sum robodock.bin > robodock.bin.sha256
+          python3 - <<'PY'
+          import hashlib, json, os, re
+          src = open("../firmware/robodock/config.h").read()
+          proto = int(re.search(r"#define PROTO_VERSION\s+(\d+)", src).group(1))
+          data = open("robodock.bin", "rb").read()
+          json.dump({
+              "version": os.environ["GITHUB_REF_NAME"],
+              "proto": proto,
+              "commit": os.environ["GITHUB_SHA"],
+              "repo": os.environ["GITHUB_REPOSITORY"],
+              "size": len(data),
+              "sha256": hashlib.sha256(data).hexdigest(),
+              "file": "robodock.bin",
+          }, open("manifest.json", "w"), indent=1)
+          PY
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" build/robodock.bin build/robodock.bin.sha256 build/manifest.json \
+            --title "robodock $GITHUB_REF_NAME" --generate-notes

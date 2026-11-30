@@ -1,0 +1,90 @@
+# Publishes the website (web/) to this repository's GitHub Pages, with the
+# firmware the site's installer flashes:
+#   firmware/latest.bin, firmware/<version>.bin, firmware/manifest.json
+# The firmware comes from the newest GitHub Release. If there is none yet (a new
+# fork), it is built from this commit. Pages serves files to any site (CORS),
+# Release downloads don't, which is why the installer reads from Pages.
+# One-time setup in a fork: Settings > Pages > Source: GitHub Actions.
+name: robodock pages
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", "firmware/**", "tools/robodock", ".github/workflows/pages.yml"]
+  release:
+    types: [published]
+  workflow_run:                # a release made by release.yml (its token can't trigger this directly)
+    workflows: ["robodock release"]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Firmware from the newest release
+        id: rel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p site-fw
+          if tag=$(gh release view --json tagName -q .tagName 2>/dev/null) && [ -n "$tag" ]; then
+            gh release download "$tag" -p robodock.bin -p manifest.json -D site-fw
+            echo "found=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=0" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: arduino/setup-arduino-cli@v2
+        if: steps.rel.outputs.found == '0'
+      - name: No release yet - build this commit
+        if: steps.rel.outputs.found == '0'
+        run: |
+          arduino-cli core update-index
+          python3 tools/robodock build
+          cp build/robodock.bin site-fw/robodock.bin
+          python3 - <<'PY'
+          import hashlib, json, os, re, subprocess
+          src = open("firmware/robodock/config.h").read()
+          proto = int(re.search(r"#define PROTO_VERSION\s+(\d+)", src).group(1))
+          data = open("site-fw/robodock.bin", "rb").read()
+          ver = subprocess.run(["git", "describe", "--tags", "--always"], capture_output=True, text=True).stdout.strip()
+          json.dump({"version": ver, "proto": proto, "commit": os.environ["GITHUB_SHA"],
+                     "repo": os.environ["GITHUB_REPOSITORY"], "size": len(data),
+                     "sha256": hashlib.sha256(data).hexdigest(), "file": "robodock.bin"},
+                    open("site-fw/manifest.json", "w"), indent=1)
+          PY
+      - name: Assemble the site
+        run: |
+          rm -rf _site && cp -r web _site
+          rm -rf _site/firmware && mkdir -p _site/firmware
+          python3 - <<'PY'
+          import json, re, shutil
+          m = json.load(open("site-fw/manifest.json"))
+          ver = re.sub(r"[^\w.-]", "_", m["version"])
+          shutil.copy("site-fw/robodock.bin", "_site/firmware/latest.bin")
+          shutil.copy("site-fw/robodock.bin", f"_site/firmware/{ver}.bin")
+          m["file"] = "latest.bin"
+          json.dump(m, open("_site/firmware/manifest.json", "w"), indent=1)
+          print(m)
+          PY
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

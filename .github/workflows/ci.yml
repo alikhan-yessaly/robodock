@@ -1,0 +1,32 @@
+# Builds the robodock firmware on every push and pull request, so a fork gets a
+# ready .bin without installing anything: Actions tab -> the run -> Artifacts.
+name: robodock firmware
+on:
+  push:
+    paths: ["firmware/robodock/**", "tools/robodock", ".github/workflows/ci.yml"]
+  pull_request:
+    paths: ["firmware/robodock/**", "tools/robodock", ".github/workflows/ci.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # tags, for the version (git describe)
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Cache board core and libraries
+        uses: actions/cache@v4
+        with:
+          path: ~/.arduino15
+          key: arduino-${{ hashFiles('firmware/robodock/sketch.yaml') }}
+      - name: Board index (the build installs the versions sketch.yaml pins)
+        run: arduino-cli core update-index
+      - name: Build
+        run: python3 tools/robodock build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: robodock-firmware
+          path: build/robodock.bin

@@ -1,0 +1,24 @@
+robodock includes or links the following third-party software. The firmware
+binaries built from this repository contain them.
+
+MatrixMiniR4 (1.2.6)
+  Copyright (c) KK Intelligence Technology Inc.
+  MIT License - https://github.com/Matrix-Robotics/MatrixMiniR4
+
+ArduinoBLE (2.1.0)
+  Copyright (c) Arduino SA
+  GNU Lesser General Public License v2.1 - https://github.com/arduino-libraries/ArduinoBLE
+
+Arduino Renesas core, arduino:renesas_uno (1.6.0)
+  Copyright (c) Arduino SA and contributors
+  GNU Lesser General Public License v2.1 - https://github.com/arduino/ArduinoCore-renesas
+
+The LGPL libraries are used unmodified. Their source is at the links above, and
+this repository's build (tools/robodock build, or arduino-cli with
+firmware/robodock/sketch.yaml) lets anyone relink the firmware with changed
+versions of them.
+
+The browser flasher (web/flash.js) speaks the SAM-BA protocol used by bossac
+(BSD-3-Clause, https://github.com/shumatech/BOSSA). No bossac code is copied.
+
+MATRIX, Mission Go! and Arduino are trademarks of their owners.

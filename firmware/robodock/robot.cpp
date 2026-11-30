@@ -1,0 +1,488 @@
+#include "robot.h"
+#include "params.h"
+#include "odom.h"
+#include "line.h"
+#include "log.h"
+#ifndef SIMULATOR
+#include <WDT.h>
+#endif
+
+// ===========================================================================
+// Robot
+// ===========================================================================
+bool Robot::init() {
+  MiniR4.begin();                       // motors, servos, IMU, LED, buzzer, OLED, PS2
+  MiniR4.PWR.setBattCell(BATTERY_CELLS);
+  Params::load();                       // tuned values saved from the web page
+  Ports::load();                        // wiring: read once, a restart applies changes
+  Drive::setup();
+  Gripper::setup();
+  Arm::setup();
+  Gamepad::setup();
+  bool ok = Sensors::setup();
+  Drive::resetHeading();
+  Odom::reset();
+  return ok;
+}
+
+void Robot::stopAll() {
+  Drive::stop();
+#if !GRIPPER_USES_SERVO
+  MiniR4.GRIPPER_MOTOR.setPower(0);
+  MiniR4.GRIPPER_MOTOR.setBrake(true);
+#endif
+}
+
+// ===========================================================================
+// Drive — based on the official MiniR4_DriveDC_Test example
+// ===========================================================================
+// Motor direction and PID gains are params (cal_mot_*, pid_*), so the
+// calibration wizard and live tuning can change them without an upload.
+// Ports come from Ports (params port_*), so the library's MMLower calls are
+// used with the port number instead of the fixed MiniR4.M1..M4 objects
+// (those only store the number; the I2C command to the motor board is the same).
+static void motorReverse(uint8_t id, bool rev) {
+  mmL.SetDCMotorDir(id, rev ? MMLower::DIR::REVERSE : MMLower::DIR::FORWARD);
+}
+static int32_t motorDegs(uint8_t id) { int32_t d = 0; mmL.GetEncoderDegrees(id, d); return d; }
+static void servoAngle(uint8_t id, int a) { mmL.SetServoAngle(id, a); }
+static unsigned appliedVer = 0;
+static int appliedRevL = -1, appliedRevR = -1;
+
+static float gain(Params::Id id) { return Params::get(id) / 1000.0f; }
+
+static void applyPid() {
+  using namespace Params;
+  MiniR4.DriveDC.setMoveSyncPID(gain(P_PID_SYNC_P), gain(P_PID_SYNC_I), gain(P_PID_SYNC_D));
+  MiniR4.DriveDC.setMoveGyroPID(gain(P_PID_MOVE_P), gain(P_PID_MOVE_I), gain(P_PID_MOVE_D));
+  MiniR4.DriveDC.setTurnGyroPID(gain(P_PID_TURN_P), gain(P_PID_TURN_I), gain(P_PID_TURN_D));
+}
+
+void Drive::setup() {
+  bool revL = Params::get(Params::P_CAL_MOT_L) != 0;
+  bool revR = Params::get(Params::P_CAL_MOT_R) != 0;
+#if MOTOR_TYPE == MOTOR_TYPE_TT
+  mmL.SetEncode_PPR_MaxRPM(Ports::motL, 545, 200);
+  mmL.SetEncode_PPR_MaxRPM(Ports::motR, 545, 200);
+#elif MOTOR_TYPE == MOTOR_TYPE_LEGO
+  mmL.SetEncode_PPR_MaxRPM(Ports::motL, 360, 300);
+  mmL.SetEncode_PPR_MaxRPM(Ports::motR, 360, 300);
+#else
+  #error "Unknown MOTOR_TYPE in config.h"
+#endif
+  // Same flag for the motor and the DriveDC side, as the official example does.
+  motorReverse(Ports::motL, revL);
+  motorReverse(Ports::motR, revR);
+  MiniR4.DriveDC.begin(Ports::motL, Ports::motR, revL, revR);
+  applyPid();
+  appliedRevL = revL; appliedRevR = revR;
+  appliedVer = Params::version();
+  stop();
+}
+
+void Drive::applyParams() {
+  if (appliedVer == Params::version()) return;
+  if (appliedRevL != (Params::get(Params::P_CAL_MOT_L) != 0) ||
+      appliedRevR != (Params::get(Params::P_CAL_MOT_R) != 0)) {
+    setup();  // direction changed: re-register the drive pair
+    return;
+  }
+  applyPid();
+  appliedVer = Params::version();
+}
+
+void Drive::stop(bool brake) {
+  MiniR4.DriveDC.Move(0, 0);
+  MiniR4.DriveDC.brake(brake);
+}
+
+void Drive::move(int left, int right) {
+  MiniR4.DriveDC.Move(constrain(left, -100, 100), constrain(right, -100, 100));
+}
+
+// Same mixing as the official MiniR4_MJ5_MotorCtrl / PS2_MotorCtrl examples.
+void Drive::arcade(int power, int steer) { move(power + steer, power - steer); }
+
+// Wait for an async DriveDC task, aborting if requested.
+static bool waitDrive(AbortFn abort) {
+  delay(5);  // let the lower controller register the new task
+  while (!MiniR4.DriveDC.isPrevTaskDone()) {
+    Watchdog::kick();
+    Odom::update();
+    if (abort && abort()) {
+      Drive::stop();
+      return false;
+    }
+    delay(5);
+  }
+  return true;
+}
+
+static float targetYaw = 0;
+
+static float wrap180(float a) {
+  while (a > 180) a -= 360;
+  while (a <= -180) a += 360;
+  return a;
+}
+
+void Drive::resetHeading() { targetYaw = heading(); }
+int Drive::targetHeading() { return (int)lroundf(targetYaw); }
+void Drive::shiftTarget(float yawDeg) { targetYaw = wrap180(targetYaw + yawDeg); }
+
+bool Drive::forwardDegs(int speed, int degrees, AbortFn abort) {
+  MiniR4.DriveDC.MoveGyroDegs(speed, targetHeading(), abs(degrees), true, true);
+  return waitDrive(abort);
+}
+
+bool Drive::forwardTime(int speed, float seconds, AbortFn abort) {
+  MiniR4.DriveDC.MoveGyroTime(speed, targetHeading(), seconds, true, true);
+  return waitDrive(abort);
+}
+
+bool Drive::turn(int speed, int degrees, bool pivot, AbortFn abort) {
+  // TODO(hardware): check how the lower controller handles targets that
+  // cross +-180; the library accepts -360..360.
+  targetYaw = wrap180(targetYaw + degrees);
+  // mode 0 = single wheel, 1 = both wheels (spin in place)
+  MiniR4.DriveDC.TurnGyro(abs(speed), targetHeading(), pivot ? 1 : 0, true, true);
+  return waitDrive(abort);
+}
+
+void Drive::resetCounter() {
+  Odom::update(true);          // book the distance so far
+  MiniR4.DriveDC.resetCounter();
+  Odom::rebase();              // the library may zero the motor counters too
+}
+long Drive::encoderDegs() { return MiniR4.DriveDC.getDegrees(); }
+long Drive::leftDegs() { return Cal::encL() * motorDegs(Ports::motL); }
+long Drive::rightDegs() { return Cal::encR() * motorDegs(Ports::motR); }
+float Drive::heading() { return MiniR4.Motion.getEuler(MiniR4Motion::AxisType::Yaw); }
+
+// ===========================================================================
+// Gripper — servo (official MiniR4_Servo example) or DC motor
+// ===========================================================================
+static bool gripClosed = false;
+
+void Gripper::setup() {
+#if !GRIPPER_USES_SERVO
+  MiniR4.GRIPPER_MOTOR.setBrake(true);
+#endif
+  open();
+}
+
+void Gripper::open(bool wait) {
+  gripClosed = false;
+#if GRIPPER_USES_SERVO
+  servoAngle(Ports::grip, Params::get(Params::P_GRIP_OPEN));
+  if (wait) delay(GRIPPER_MOVE_MS);
+#else
+  MiniR4.GRIPPER_MOTOR.setPower(-GRIPPER_POWER);
+  delay(GRIPPER_MOVE_MS);  // DC gripper is time-based: always waits
+  MiniR4.GRIPPER_MOTOR.setBrake(true);
+  (void)wait;
+#endif
+}
+
+void Gripper::close(bool wait) {
+  gripClosed = true;
+#if GRIPPER_USES_SERVO
+  servoAngle(Ports::grip, Params::get(Params::P_GRIP_CLOSE));
+  if (wait) delay(GRIPPER_MOVE_MS);
+#else
+  MiniR4.GRIPPER_MOTOR.setPower(GRIPPER_POWER);
+  delay(GRIPPER_MOVE_MS);
+  MiniR4.GRIPPER_MOTOR.setBrake(true);  // hold the object
+  (void)wait;
+#endif
+}
+
+bool Gripper::isClosed() { return gripClosed; }
+
+void Gripper::applyParams() {
+#if GRIPPER_USES_SERVO
+  static int last = -1;
+  int a = Params::get(gripClosed ? Params::P_GRIP_CLOSE : Params::P_GRIP_OPEN);
+  if (a != last) { last = a; servoAngle(Ports::grip, a); }
+#endif
+}
+
+void Gripper::teleop(bool openBtn, bool closeBtn) {
+#if GRIPPER_USES_SERVO
+  // Servo: one press snaps to position, never blocks driving.
+  if (openBtn && gripClosed) open(false);
+  else if (closeBtn && !gripClosed) close(false);
+#else
+  // DC motor: runs only while a button is held.
+  if (openBtn)       { MiniR4.GRIPPER_MOTOR.setPower(-GRIPPER_POWER); gripClosed = false; }
+  else if (closeBtn) { MiniR4.GRIPPER_MOTOR.setPower(GRIPPER_POWER);  gripClosed = true; }
+  else               { MiniR4.GRIPPER_MOTOR.setPower(0); MiniR4.GRIPPER_MOTOR.setBrake(true); }
+#endif
+}
+
+// ===========================================================================
+// Arm — RC servo that lifts the gripper
+// ===========================================================================
+enum ArmPos { ARM_POS_UP, ARM_POS_DOWN, ARM_POS_DIP, ARM_POS_ASCEND };
+static ArmPos armPos = ARM_POS_UP;
+static int armLast = -1;
+static int dipLast = -1;              // arm_dip as last seen (a change previews it)
+static uint8_t grabStep = 0;          // dip-grab: 0 idle, 1 dipping, 2 closing
+static unsigned long grabT = 0;
+
+static Params::Id armParam(ArmPos p) {
+  return p == ARM_POS_UP ? Params::P_ARM_UP : p == ARM_POS_DOWN ? Params::P_ARM_DOWN
+       : p == ARM_POS_DIP ? Params::P_ARM_DIP : Params::P_ARM_ASCEND;
+}
+
+static void armGo(ArmPos p, bool wait) {
+  armPos = p;
+  armLast = Params::get(armParam(p));
+  servoAngle(Ports::arm, armLast);
+  if (wait) delay(ARM_MOVE_MS);
+}
+
+void Arm::setup() { dipLast = Params::get(Params::P_ARM_DIP); armGo(ARM_POS_UP, false); }
+void Arm::up(bool wait) { grabStep = 0; armGo(ARM_POS_UP, wait); }
+void Arm::down(bool wait) { grabStep = 0; armGo(ARM_POS_DOWN, wait); }
+void Arm::dip() { armGo(ARM_POS_DIP, false); }
+void Arm::ascend() { grabStep = 0; armGo(ARM_POS_ASCEND, false); }
+bool Arm::isUp() { return armPos == ARM_POS_UP; }
+bool Arm::isDown() { return armPos == ARM_POS_DOWN || armPos == ARM_POS_DIP; }
+const char* Arm::name() {
+  return armPos == ARM_POS_UP ? "up" : armPos == ARM_POS_DOWN ? "down" : armPos == ARM_POS_DIP ? "dip" : "ascend";
+}
+void Arm::teleop(bool upBtn, bool downBtn) {
+  if (upBtn && armPos != ARM_POS_UP) up(false);
+  else if (downBtn && armPos == ARM_POS_UP) down(false);
+}
+void Arm::applyParams() {
+  int d = Params::get(Params::P_ARM_DIP);
+  if (d != dipLast) {                 // tuning arm_dip: show it while the arm is down
+    dipLast = d;
+    if (isDown() && !grabStep) { armGo(ARM_POS_DIP, false); return; }
+  }
+  if (Params::get(armParam(armPos)) != armLast) armGo(armPos, false);
+}
+
+void Arm::gripClose() {
+  if (!isDown() || Gripper::isClosed()) { Gripper::close(false); return; }
+  if (grabStep) return;               // already running
+  armGo(ARM_POS_DIP, false);
+  grabStep = 1;
+  grabT = millis();
+}
+void Arm::update() {
+  if (!grabStep) return;
+  if (grabStep == 1 && millis() - grabT >= GRAB_DIP_MS) {
+    Gripper::close(false);
+    grabStep = 2;
+    grabT = millis();
+  } else if (grabStep == 2 && millis() - grabT >= GRAB_CLOSE_MS) {
+    grabStep = 0;
+    armGo(ARM_POS_DOWN, false);       // rise back with the object
+  }
+}
+bool Arm::grabbing() { return grabStep != 0; }
+
+// ===========================================================================
+// Sensors — official MiniR4_I2C_MXColorV3 / MiniR4_I2C_MXLaserV2 examples
+// ===========================================================================
+// Ports at runtime: the sensor objects of MiniR4.I2C1 are used and pointed at
+// the chosen mux channel (_ch). I2C1..I2C4 all share Wire1, and _ch is the only
+// thing that differs between MiniR4.I2C1.X and MiniR4.I2C3.X.
+#if COLOR_SENSOR_IS_V3
+  #define COLOR_SENSOR MiniR4.I2C1.MXColorV3
+#else
+  #define COLOR_SENSOR MiniR4.I2C1.MXColor
+#endif
+
+#if DISTANCE_SENSOR_IS_V2
+  #define DISTANCE_SENSOR MiniR4.I2C1.MXLaserV2
+#else
+  #define DISTANCE_SENSOR MiniR4.I2C1.MXLaser
+#endif
+
+static bool colorFound = false, laserFound = false;
+
+// Not-installed sensors (HAS_* 0 in config.h) are never touched: colorId()
+// is -1, distanceMm() is 9999 (nothing near) and they don't count as missing.
+bool Sensors::setup() {
+  bool ok = true;
+  COLOR_SENSOR._ch = Ports::color;
+  DISTANCE_SENSOR._ch = Ports::dist;
+  if (Ports::hasColor) {
+    colorFound = COLOR_SENSOR.begin();
+    if (!colorFound) Log.println("[WARN] colour sensor not found (port_color)");
+    ok = ok && colorFound;
+  }
+  if (Ports::hasDist) {
+    laserFound = DISTANCE_SENSOR.begin();
+    if (!laserFound) Log.println("[WARN] distance sensor not found (port_dist)");
+    ok = ok && laserFound;
+  }
+  if (Ports::hasLine && !Line::setup()) {
+    Log.println("[WARN] line sensor not found (port_line)");
+    ok = false;
+  }
+  return ok;
+}
+bool Sensors::colorOk() { return colorFound; }
+bool Sensors::laserOk() { return laserFound; }
+
+int Sensors::colorId() { return colorFound ? COLOR_SENSOR.getColorID() : -1; }
+int Sensors::hue() { return colorFound ? (int)COLOR_SENSOR.getH() : 0; }
+int Sensors::distanceMm() { return laserFound ? DISTANCE_SENSOR.getDistance() : 9999; }
+bool Sensors::objectNear() { return distanceMm() < Params::get(Params::P_NEAR_MM); }
+
+const char* Sensors::colorName(int id) {
+  switch (id) {
+    case 0:  return "Black";
+    case 1:  return "Violet";
+    case 3:  return "Blue";
+    case 4:  return "Cyan";
+    case 6:  return "Green";
+    case 7:  return "Yellow";
+    case 9:  return "Red";
+    case 10: return "White";
+    default: return "None";
+  }
+}
+
+// ===========================================================================
+// Gamepad — official MiniR4_MJ5_MotorCtrl / MiniR4_PS2_MotorCtrl examples.
+// Both joysticks use the same PSB_* button masks.
+// ===========================================================================
+static bool     padOk = false;
+static uint8_t  rawLX = 128, rawLY = 128, rawRX = 128, rawRY = 128;
+static uint16_t padBtn = 0, padPrev = 0;
+
+void Gamepad::setup() {
+#if !HAS_JOYSTICK
+  return;
+#elif JOYSTICK_TYPE == JOYSTICK_MJ5
+  MiniR4.I2C1.MJ5._ch = Ports::mj5;     // port_mj5 (default I2C2)
+  MiniR4.I2C1.MJ5.begin();
+#endif
+  // MJ2 (PS2) is configured inside MiniR4.begin() on D2/D3.
+}
+
+bool Gamepad::update() {
+  padPrev = padBtn;
+#if !HAS_JOYSTICK
+  padOk = false;
+#elif JOYSTICK_TYPE == JOYSTICK_MJ5
+  MiniR4.I2C1.MJ5.update();
+  padOk = MiniR4.I2C1.MJ5.isConnected();
+  if (padOk) {
+    rawLX = MiniR4.I2C1.MJ5.getLX();
+    rawLY = MiniR4.I2C1.MJ5.getLY();
+    rawRX = MiniR4.I2C1.MJ5.getRX();
+    rawRY = MiniR4.I2C1.MJ5.getRY();
+    padBtn = MiniR4.I2C1.MJ5.getButtons();
+  }
+#elif JOYSTICK_TYPE == JOYSTICK_MJ2
+  padOk = MiniR4.PS2.read_gamepad(false, 0);
+  if (padOk) {
+    rawLX = MiniR4.PS2.Analog(PSS_LX);
+    rawLY = MiniR4.PS2.Analog(PSS_LY);
+    rawRX = MiniR4.PS2.Analog(PSS_RX);
+    rawRY = MiniR4.PS2.Analog(PSS_RY);
+    padBtn = MiniR4.PS2.ButtonDataByte();
+  }
+#else
+  #error "Unknown JOYSTICK_TYPE in config.h"
+#endif
+  if (!padOk) {  // fail-safe: centered sticks, no buttons
+    rawLX = rawLY = rawRX = rawRY = 128;
+    padBtn = 0;
+  }
+  return padOk;
+}
+
+static int axis(uint8_t raw, bool invert) {
+  int v = (int)raw - 128;
+  if (abs(v) <= STICK_DEADZONE) return 0;
+  v = constrain(v * 100 / 127, -100, 100);
+  return invert ? -v : v;
+}
+
+bool Gamepad::connected() { return padOk; }
+int Gamepad::lx() { return axis(rawLX, false); }
+int Gamepad::ly() { return axis(rawLY, true); }   // raw 0 = stick up
+int Gamepad::rx() { return axis(rawRX, false); }
+int Gamepad::ry() { return axis(rawRY, true); }
+bool Gamepad::held(uint16_t mask) { return (padBtn & mask) != 0; }
+bool Gamepad::pressed(uint16_t mask) { return (padBtn & mask) && !(padPrev & mask); }
+uint16_t Gamepad::buttons() { return padBtn; }
+
+// ===========================================================================
+// UI — OLED (128x32), buttons, buzzer, LED (official Looks & Interactive examples)
+// ===========================================================================
+namespace {
+  char oledText[4][22];                      // 128 px / 6 px per char = 21
+  void keepLine(int i, const String& s) { strncpy(oledText[i], s.c_str(), 21); oledText[i][21] = 0; }
+  int pressBtn = 0;                          // app press waiting: 1 up, 2 down
+  unsigned long pressMs = 0;
+  bool takePress(int which) {
+    if (pressBtn != which) return false;
+    pressBtn = 0;
+    return millis() - pressMs < 1000;
+  }
+}
+const char* UI::line(int i) { return (i >= 0 && i < 4) ? oledText[i] : ""; }
+void UI::press(int which) { pressBtn = which; pressMs = millis(); }
+
+void UI::show(const String& l1, const String& l2, const String& l3, const String& l4) {
+  keepLine(0, l1); keepLine(1, l2); keepLine(2, l3); keepLine(3, l4);
+  MiniR4.OLED.clearDisplay();
+  MiniR4.OLED.setTextSize(1);
+  MiniR4.OLED.setCursor(0, 0);  MiniR4.OLED.print(l1);
+  MiniR4.OLED.setCursor(0, 8);  MiniR4.OLED.print(l2);
+  MiniR4.OLED.setCursor(0, 16); MiniR4.OLED.print(l3);
+  MiniR4.OLED.setCursor(0, 24); MiniR4.OLED.print(l4);
+  MiniR4.OLED.display();
+}
+
+void UI::beep(uint16_t freq, uint32_t ms) { MiniR4.Buzzer.Tone(freq, ms); }
+void UI::led(uint8_t r, uint8_t g, uint8_t b) {
+  MiniR4.LED.setColor(1, r, g, b);
+  MiniR4.LED.setColor(2, r, g, b);
+}
+bool UI::upPressed() { return MiniR4.BTN_UP.getState() || takePress(1); }
+bool UI::downPressed() { return MiniR4.BTN_DOWN.getState() || takePress(2); }
+
+void UI::showBattery() {
+  show("Batt: " + String(MiniR4.PWR.getBattVoltage()) + "V",
+       String(MiniR4.PWR.getBattPercentage()) + "%");
+}
+
+void UI::showSensors(const String& title) {
+  int id = Sensors::colorId();
+  show(title,
+       "Col " + String(Sensors::colorName(id)) + " H" + String(Sensors::hue()),
+       "Dist " + String(Sensors::distanceMm()) + "mm",
+       "Yaw " + String((int)Drive::heading()) + " Enc " + String(Drive::encoderDegs()));
+}
+
+// ===========================================================================
+// Watchdog
+// ===========================================================================
+namespace { bool wdtReset = false, wdtOn = false; }
+
+void Watchdog::begin() {
+#ifndef SIMULATOR
+  wdtReset = R_SYSTEM->RSTSR1_b.WDTRF;
+  if (wdtReset) R_SYSTEM->RSTSR1_b.WDTRF = 0;   // clear for next time
+  WDT.begin(5000);
+  wdtOn = true;
+#endif
+}
+
+void Watchdog::kick() {
+#ifndef SIMULATOR
+  if (wdtOn) WDT.refresh();   // a refresh would also START the RA4M1 watchdog
+#endif
+}
+
+bool Watchdog::causedReset() { return wdtReset; }

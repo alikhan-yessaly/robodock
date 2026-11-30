@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""
+robodock: build, flash and talk to a robodock robot over the USB cable.
+
+  tools/robodock setup                 install the pinned board core + libraries (arduino-cli)
+  tools/robodock build                 compile -> build/robodock.bin
+  tools/robodock flash [--bin FILE]    build (or take FILE) and upload over USB
+  tools/robodock status                short robot status
+  tools/robodock describe              what the firmware reports about itself (JSON)
+  tools/robodock params                all settings with ranges and defaults
+  tools/robodock set KEY VALUE         change a setting now (decimals ok); `save` keeps it
+  tools/robodock save                  keep settings + MJ5 bindings after power-off
+  tools/robodock backup FILE.json      settings, bindings, macros, path slots, match mode
+  tools/robodock restore FILE.json     put a backup back (then saves)
+  tools/robodock match on|off          match mode (Bluetooth off) from the next restart
+  tools/robodock req /path?query ...   raw request, prints the reply
+  tools/robodock console "line" ...    USB console commands (hardware checks: `help`)
+  tools/robodock monitor               print everything the robot writes (Ctrl-C quits)
+
+Options: --port PORT (or ROBODOCK_PORT=...) when more than one board is plugged in.
+
+Needs Python 3.8+ and arduino-cli (https://arduino.github.io/arduino-cli/) for
+setup / build / flash. Standard library only on macOS / Linux; on Windows the
+serial commands need `pip install pyserial`.
+The request protocol is the one the website uses over Bluetooth (net.h):
+"@@G /path?query" in, "@@R <code> <type>" + body + "@@E" out.
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import zlib
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SKETCH = os.path.join(ROOT, "firmware", "robodock")
+BUILD = os.path.join(ROOT, "build", "robodock")
+BIN = os.path.join(ROOT, "build", "robodock.bin")
+FQBN = "arduino:renesas_uno:unor4wifi"
+EXTRA_FLAGS = "-DROBOT_BUILD=1"
+
+
+# --------------------------------------------------------------------------- arduino-cli
+def cli():
+    exe = shutil.which("arduino-cli") or os.path.expanduser("~/.local/bin/arduino-cli")
+    if not os.path.exists(exe):
+        sys.exit("arduino-cli not found. Install it: https://arduino.github.io/arduino-cli/latest/installation/")
+    return exe
+
+
+def version():
+    """git describe (v0.1.0, v0.1.0-3-gabc1234, ...-dirty), or 'dev' outside git."""
+    try:
+        v = subprocess.run(["git", "describe", "--tags", "--always", "--dirty"], cwd=ROOT,
+                           capture_output=True, text=True, check=True).stdout.strip()
+        return v or "dev"
+    except (OSError, subprocess.CalledProcessError):
+        return "dev"
+
+
+def cmd_setup(args):
+    exe = cli()
+    subprocess.run([exe, "core", "update-index"], check=True)
+    # Compiling with the pinned profile (sketch.yaml) installs the exact core and
+    # library versions it names.
+    build(quiet=False)
+    print("setup done: the pinned core and libraries are installed")
+
+
+def build(quiet=True):
+    v = version()
+    with open(os.path.join(SKETCH, "build_id.h"), "w") as f:
+        f.write(f'#define BUILD_ID "{v}"\n')
+    cmd = [cli(), "compile", "--profile", "robodock", "--output-dir", BUILD,
+           "--build-property", "compiler.cpp.extra_flags=" + EXTRA_FLAGS, SKETCH]
+    t0 = time.time()
+    out = subprocess.run(cmd, capture_output=quiet, text=True)
+    if out.returncode != 0:
+        if quiet:
+            print(out.stdout[-6000:], out.stderr[-6000:])
+        sys.exit("build failed")
+    shutil.copyfile(os.path.join(BUILD, "robodock.ino.bin"), BIN)
+    for line in (out.stdout or "").splitlines():
+        if line.startswith(("Sketch uses", "Global variables")):
+            print(line)
+    print(f"built {v} in {time.time() - t0:.0f} s -> {os.path.relpath(BIN)}")
+    return BIN
+
+
+def cmd_build(args):
+    build()
+
+
+def find_port(args):
+    if args.port:
+        return args.port
+    if os.environ.get("ROBODOCK_PORT"):
+        return os.environ["ROBODOCK_PORT"]
+    out = subprocess.run([cli(), "board", "list", "--format", "json"],
+                         capture_output=True, text=True, check=True).stdout
+    data = json.loads(out)
+    ports = data.get("detected_ports", []) if isinstance(data, dict) else data
+    found = [p["port"]["address"] for p in ports
+             if any(b.get("fqbn") == FQBN for b in p.get("matching_boards", []))]
+    if not found:
+        sys.exit("no robot found on USB: is the cable in (a data cable, not charge-only)?")
+    if len(found) > 1:
+        sys.exit("more than one board: pick one with --port " + " / --port ".join(found))
+    return found[0]
+
+
+def cmd_flash(args):
+    path = args.bin or build()
+    port = find_port(args)
+    d = os.path.join(BUILD, "flash")
+    os.makedirs(d, exist_ok=True)
+    shutil.copyfile(path, os.path.join(d, "robodock.ino.bin"))   # upload --input-dir wants this name
+    print(f"uploading {os.path.relpath(path)} to {port} ...")
+    subprocess.run([cli(), "upload", "-p", port, "--fqbn", FQBN, "--input-dir", d], check=True)
+    print("done: the robot restarts with the new firmware")
+
+
+# --------------------------------------------------------------------------- serial
+class Serial:
+    """Raw 115200 serial: termios on macOS / Linux, pyserial on Windows."""
+
+    def __init__(self, port):
+        if os.name == "nt":
+            try:
+                import serial
+            except ImportError:
+                sys.exit("on Windows the serial commands need: pip install pyserial")
+            self.s = serial.Serial(port, 115200, timeout=0)
+            self.fd = None
+        else:
+            import termios
+            self.fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+            a = termios.tcgetattr(self.fd)
+            a[0] = a[1] = a[3] = 0
+            a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+            a[4] = a[5] = termios.B115200
+            termios.tcsetattr(self.fd, termios.TCSANOW, a)
+            termios.tcflush(self.fd, termios.TCIOFLUSH)
+        time.sleep(0.3)
+        while self.read(0.1):
+            pass
+
+    def write(self, b):
+        if self.fd is None:
+            self.s.write(b)
+        else:
+            os.write(self.fd, b)
+
+    def read(self, wait):
+        if self.fd is None:
+            t = time.time()
+            while time.time() - t < wait:
+                b = self.s.read(65536)
+                if b:
+                    return b
+                time.sleep(0.01)
+            return b""
+        import select
+        if select.select([self.fd], [], [], wait)[0]:
+            return os.read(self.fd, 65536)
+        return b""
+
+
+ROBOT = {}
+
+
+def robot(args):
+    if "s" not in ROBOT:
+        ROBOT["s"] = Serial(find_port(args))
+    return ROBOT["s"]
+
+
+def req(args, path, timeout=4.0, ok=(200,)):
+    """One request; returns (code, body). Exits on codes not in `ok` (None: any)."""
+    s = robot(args)
+    s.write(("@@G " + path + "\n").encode())
+    buf, t = b"", time.time()
+    while time.time() - t < timeout:
+        buf += s.read(0.05)
+        i = buf.find(b"@@R ")
+        if i >= 0 and b"\n@@E\n" in buf[i:]:
+            head, _, rest = buf[i:].partition(b"\n")
+            body = rest[:rest.rfind(b"\n@@E\n")].decode(errors="replace")
+            code = int(head.split()[1])
+            if ok is not None and code not in ok:
+                sys.exit(f"{path}: {code} {body}")
+            return code, body
+    sys.exit(f"{path}: no reply (is the firmware robodock? try `robodock monitor`)")
+
+
+def get_json(args, path):
+    return json.loads(req(args, path)[1])
+
+
+def fmt(v, dec):
+    return f"{v / 10 ** dec:.{dec}f}" if dec else str(v)
+
+
+# --------------------------------------------------------------------------- commands
+def cmd_status(args):
+    s = get_json(args, "/status")
+    if s.get("busy"):
+        print(f"running ({s['state']}): only /stop is answered until it is done")
+        return
+    h = get_json(args, "/hello")
+    print(f"{h['name']}  fw {h['fw']}  proto {h['proto']}  state {s['state']}  batt {s['batt']} V"
+          f"  match {'on' if s.get('match') else 'off'}  MJ5 {'on' if s['pad'] else 'off'}")
+    print(f"loop {s['loop'][0]}/s  yaw {s['yaw']}  enc L {s.get('encL')} R {s.get('encR')}"
+          f"  grip {s.get('grip')}  arm {s.get('arm')}")
+    p = get_json(args, "/params")
+    for i, n in enumerate(p["autos"]):
+        print(f"  {'>' if i == s.get('sel') else ' '} {i}: {n}")
+
+
+def cmd_describe(args):
+    print(json.dumps(get_json(args, "/describe"), indent=1))
+
+
+def cmd_params(args):
+    d = get_json(args, "/describe")
+    kind = {p["k"]: p["kind"] for p in d["params"]}
+    for k, v, lo, hi, dec, df in get_json(args, "/params")["params"]:
+        mark = "" if v == df else "   (default " + fmt(df, dec) + ")"
+        print(f"  {k:16} {fmt(v, dec):>9}  {kind.get(k, ''):5}  [{fmt(lo, dec)} .. {fmt(hi, dec)}]{mark}")
+    print("setup settings apply after a restart (`robodock req /reboot`), live ones at once.")
+
+
+def cmd_set(args):
+    dec = {p[0]: p[4] for p in get_json(args, "/params")["params"]}
+    if args.key not in dec:
+        sys.exit(f"unknown setting {args.key}; see `robodock params`")
+    raw = round(float(args.value) * 10 ** dec[args.key])
+    print(req(args, f"/set?k={args.key}&v={raw}")[1])
+
+
+def cmd_save(args):
+    print(req(args, "/save")[1])
+
+
+def cmd_match(args):
+    m = get_json(args, f"/match?on={1 if args.state == 'on' else 0}")
+    print(f"match mode now {'on' if m['now'] else 'off'}, after restart {'on' if m['next'] else 'off'}")
+
+
+def cmd_req(args):
+    for p in args.paths:
+        code, body = req(args, p, ok=None)
+        print(f"{code} {body}")
+
+
+def cmd_console(args):
+    s = robot(args)
+    for line in args.lines:
+        s.write((line + "\n").encode())
+        t, out = time.time(), b""
+        while time.time() - t < args.wait:
+            out += s.read(0.05)
+        print(out.decode(errors="replace"), end="")
+
+
+def cmd_monitor(args):
+    s = robot(args)
+    try:
+        while True:
+            b = s.read(0.2)
+            if b:
+                sys.stdout.write(b.decode(errors="replace"))
+                sys.stdout.flush()
+    except KeyboardInterrupt:
+        pass
+
+
+def cmd_backup(args):
+    h = get_json(args, "/hello")
+    out = {
+        "robodock_backup": 1,
+        "name": h["name"], "fw": h["fw"], "proto": h["proto"],
+        "saved": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "params": {p[0]: p[1] for p in get_json(args, "/params")["params"]},
+        "binds": get_json(args, "/binds"),
+        "slots": [get_json(args, f"/slot?i={s['i']}") for s in get_json(args, "/slots")["slots"]],
+        "match": get_json(args, "/match")["next"],
+    }
+    with open(args.file, "w") as f:
+        json.dump(out, f, indent=1)
+    print(f"saved {len(out['params'])} settings, {len(out['slots'])} path slots, bindings -> {args.file}")
+
+
+def cmd_restore(args):
+    with open(args.file) as f:
+        b = json.load(f)
+    if b.get("robodock_backup") != 1:
+        sys.exit("not a robodock backup file")
+    known = {p[0] for p in get_json(args, "/params")["params"]}
+    skipped = []
+    for k, v in b["params"].items():
+        if k in known:
+            req(args, f"/set?k={k}&v={int(v)}")
+        else:
+            skipped.append(k)
+    for btn, a in enumerate(b["binds"]["map"]):
+        if a and btn not in (12, 13):
+            req(args, f"/bind?b={btn}&a={a}")
+        elif not a and btn not in (12, 13):
+            req(args, f"/bind?b={btn}&a=0")
+    for i, hx in enumerate(b["binds"]["macros"]):
+        req(args, f"/macro?i={i}&d={hx}")
+    have = {s["i"] for s in get_json(args, "/slots")["slots"]}
+    for s in b["slots"]:
+        upload_slot(args, s["i"], bytes.fromhex(s["d"]), s["name"])
+        have.discard(s["i"])
+    for i in have:                          # slots the backup didn't have
+        req(args, f"/slot?i={i}&clear=1")
+    req(args, f"/match?on={1 if b.get('match') else 0}")
+    req(args, "/save")
+    print(f"restored {len(b['params']) - len(skipped)} settings, {len(b['slots'])} path slots, bindings; saved")
+    if skipped:
+        print("not on this firmware (skipped): " + ", ".join(skipped))
+    print("setup settings (ports, directions) apply after a restart: `robodock req /reboot`")
+
+
+def upload_slot(args, i, data, name):
+    """Write steps 20 at a time, then commit with CRC-32 (slots.h)."""
+    n = len(data) // 7
+    for at in range(0, n, 20):
+        req(args, f"/slot?i={i}&at={at}&d={data[at * 7:(at + 20) * 7].hex()}")
+    q = "".join(c if c.isalnum() or c in "-_." else "%%%02X" % ord(c) for c in name)
+    req(args, f"/slot?i={i}&n={n}&crc={zlib.crc32(data):08x}&name={q}")
+
+
+# --------------------------------------------------------------------------- main
+def main():
+    ap = argparse.ArgumentParser(prog="robodock", description=__doc__.split("\n\n")[0],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--port", help="serial port (default: the one board arduino-cli finds)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("setup").set_defaults(f=cmd_setup)
+    sub.add_parser("build").set_defaults(f=cmd_build)
+    p = sub.add_parser("flash"); p.add_argument("--bin"); p.set_defaults(f=cmd_flash)
+    sub.add_parser("status").set_defaults(f=cmd_status)
+    sub.add_parser("describe").set_defaults(f=cmd_describe)
+    sub.add_parser("params").set_defaults(f=cmd_params)
+    p = sub.add_parser("set"); p.add_argument("key"); p.add_argument("value"); p.set_defaults(f=cmd_set)
+    sub.add_parser("save").set_defaults(f=cmd_save)
+    p = sub.add_parser("match"); p.add_argument("state", choices=["on", "off"]); p.set_defaults(f=cmd_match)
+    p = sub.add_parser("req"); p.add_argument("paths", nargs="+"); p.set_defaults(f=cmd_req)
+    p = sub.add_parser("console"); p.add_argument("lines", nargs="+")
+    p.add_argument("--wait", type=float, default=1.0, help="seconds to read after each line")
+    p.set_defaults(f=cmd_console)
+    sub.add_parser("monitor").set_defaults(f=cmd_monitor)
+    p = sub.add_parser("backup"); p.add_argument("file"); p.set_defaults(f=cmd_backup)
+    p = sub.add_parser("restore"); p.add_argument("file"); p.set_defaults(f=cmd_restore)
+    args = ap.parse_args()
+    args.f(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,11 @@
+# Pinned build profile, so local and GitHub builds use identical versions:
+#   arduino-cli compile --profile robodock firmware/robodock
+profiles:
+  robodock:
+    fqbn: arduino:renesas_uno:unor4wifi
+    platforms:
+      - platform: arduino:renesas_uno (1.6.0)
+    libraries:
+      - MatrixMiniR4 (1.2.6)
+      - ArduinoBLE (2.1.0)
+default_profile: robodock

@@ -1,0 +1,5 @@
+build/
+firmware/robodock/build_id.h
+web/firmware/
+__pycache__/
+.DS_Store

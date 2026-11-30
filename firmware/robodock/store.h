@@ -1,0 +1,30 @@
+#pragma once
+/**
+ * @file store.h
+ * @brief Saved data (params, pairing keys, path slots...) in the R4's 8 KB data flash.
+ *
+ * Same addresses as the Arduino EEPROM library, so data saved by either is
+ * read by the other. Why not EEPROM.put: on the UNO R4 the EEPROM library
+ * rewrites the whole 1 KB flash block for every changed byte (erase +
+ * program, ~47 ms and one wear cycle each) and allocates 1 KB on the heap
+ * every time. Store::put changes a block in one static buffer and erases +
+ * programs it once: a 280-byte path is one block write, not 280.
+ *
+ * Map (bytes):
+ *     50..73      MatrixMiniR4 IMU calibration (the library's own, via EEPROM)
+ *    128..       params (params.cpp)
+ *    400..419    picked auto            424..427  mid-match mark
+ *    428..431    match mode             432..447  robot name
+ *    448..535    pairing keys (pair.h)
+ *   1024..3455   path slots (slots.h)  3456..3571  MJ5 bindings (binds.h)
+ */
+#include <Arduino.h>
+
+namespace Store {
+  void read(int addr, void* out, size_t n);
+  /// Write n bytes. Blocks whose bytes are unchanged are not touched.
+  bool write(int addr, const void* data, size_t n);
+
+  template <class T> void get(int addr, T& v) { read(addr, &v, sizeof v); }
+  template <class T> bool put(int addr, const T& v) { return write(addr, &v, sizeof v); }
+}
