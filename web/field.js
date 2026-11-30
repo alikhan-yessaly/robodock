@@ -111,6 +111,40 @@ export function planSteps(p) {
   return out;
 }
 
+// Firmware steps back onto the map, from start pose `start`: each move is a
+// point, servo / wait / face steps are its actions, and a move-then-arc pair
+// becomes a smooth corner with that radius. Steps from planSteps() come back
+// as the same path (up to rounding).
+const OP_ACT = { 1: "open", 2: "close", 3: "arm_up", 4: "arm_down" };
+export function stepsToPlan(steps, start = POSES.redA) {
+  start = [...start];
+  const th = start[2] / DEG, c = Math.cos(th), sn = Math.sin(th);
+  const toField = (a, b) => [start[0] + (a * c - b * sn) / 1000, start[1] + (a * sn + b * c) / 1000];
+  let x = start[0], y = start[1], h = th, rev = true;
+  const pts = [{ x, y, rev: true, speed: 0, acts: [] }];
+  for (const s of steps) {
+    const last = pts[pts.length - 1];
+    if (s.op === 0) {
+      const [fx, fy] = toField(s.a, s.b);
+      rev = !!(s.flags & 1);
+      if (Math.hypot(fx - x, fy - y) > 0.001) h = Math.atan2(fy - y, fx - x) + (rev ? Math.PI : 0);
+      pts.push({ x: +fx.toFixed(4), y: +fy.toFixed(4), rev, speed: s.speed | 0, acts: [] });
+      x = fx; y = fy;
+    } else if (OP_ACT[s.op]) last.acts.push({ a: OP_ACT[s.op], wait: !(s.flags & 2) });
+    else if (s.op === 5) last.acts.push({ a: "wait", ms: s.a });
+    else if (s.op === 6) { last.acts.push({ a: "face", deg: Math.round(wrap180(s.a + start[2])) }); h = (s.a + start[2]) / DEG; }
+    else if (s.op === 7 && pts.length > 1) {          // arc: move the last point out to the corner it rounds
+      const r = Math.abs(s.b) / 1000, hEnd = (s.a / 10 + start[2]) / DEG;
+      const phi = wrap180((hEnd - h) * DEG) / DEG, dir = h + (rev ? Math.PI : 0);
+      const tt = r * Math.tan(Math.abs(phi) / 2);
+      const cx = x + Math.cos(dir) * tt, cy = y + Math.sin(dir) * tt;
+      Object.assign(last, { x: +cx.toFixed(4), y: +cy.toFixed(4), smooth: true, rmax: Math.round(r * 1000) });
+      x = cx + Math.cos(dir + phi) * tt; y = cy + Math.sin(dir + phi) * tt; h = hEnd;
+    }
+  }
+  return { start, pts };
+}
+
 // ------------------------------------------------- kinematics + footprint
 // arm: 1 up (start), 0 down. The gripper only counts while down.
 function robotBoxes(x, y, th, closed, arm = 1) {
@@ -132,15 +166,18 @@ function overlap(a, b) {   // separating axis test for two oriented boxes
   return true;
 }
 const turnDeg = (from, to) => ((to - from) * DEG + 540) % 360 - 180;
+// Rough speeds for Play's clock: only an estimate, the real robot depends on
+// its settings, battery and floor.
+const V_DRIVE = 0.30, W_TURN = 150, T_SERVO = 0.35;   // m/s, deg/s, s
 
 function simulate(p, geo = geometry(p)) {
   const legs = [], samples = [];
   let [x, y] = [p.start[0], p.start[1]];
   let h = p.start[2] / DEG, closed = false, flowing = false, arm = 1;
-  const push = (leg, arc) => samples.push({ x, y, th: h, leg, closed, arm, arc });
+  const push = (leg, arc, dt = 0) => samples.push({ x, y, th: h, leg, closed, arm, arc, dt });
   const turnTo = (target, leg) => {
     const d = turnDeg(h, target), n = Math.ceil(Math.abs(d) / 4);
-    for (let k = 1; k <= n; k++) { h += d / DEG / n; push(leg); }
+    for (let k = 1; k <= n; k++) { h += d / DEG / n; push(leg, false, Math.abs(d / n) / W_TURN); }
     h = target; return d;
   };
   push(0);
@@ -154,7 +191,7 @@ function simulate(p, geo = geometry(p)) {
         if (flowing) h = bearing; else leg.turn = turnTo(bearing, i);
         leg.dist = dist;
         const n = Math.ceil(dist / 0.01), [x0, y0] = [x, y];
-        for (let k = 1; k <= n; k++) { x = x0 + dx * k / n; y = y0 + dy * k / n; push(i); }
+        for (let k = 1; k <= n; k++) { x = x0 + dx * k / n; y = y0 + dy * k / n; push(i, false, dist / n / V_DRIVE); }
       }
     }
     leg.to = [x, y];
@@ -165,6 +202,8 @@ function simulate(p, geo = geometry(p)) {
       if (a.a === "arm_up") arm = 1;
       if (a.a === "arm_down") arm = 0;
       if (a.a === "face") turnTo((+a.deg || 0) / DEG, i);
+      if (isServo(a)) push(i, false, a.wait === false ? 0 : T_SERVO);
+      if (a.a === "wait") push(i, false, (+a.ms || 0) / 1000);
     }
     if (g) {
       const a0 = Math.atan2(g.tIn[1] - g.c[1], g.tIn[0] - g.c[0]), n = Math.max(2, Math.ceil(Math.abs(g.phi) * g.r / 0.01));
@@ -172,7 +211,7 @@ function simulate(p, geo = geometry(p)) {
       for (let k = 1; k <= n; k++) {
         const tt = g.phi * k / n;
         x = g.c[0] + g.r * Math.cos(a0 + tt); y = g.c[1] + g.r * Math.sin(a0 + tt); h = h0 + tt;
-        push(i, true); leg.arcPts.push([x, y]);
+        push(i, true, Math.abs(g.phi) * g.r / n / V_DRIVE); leg.arcPts.push([x, y]);
       }
       h = g.hOut; leg.arc = g;
     }
@@ -220,17 +259,21 @@ function check(p) {
   const note = (leg, msg) => { const k = `${leg}|${msg}`; if (!issues.has(k)) issues.set(k, { leg, msg }); };
   for (const s of sim.samples) s.bad = sampleHits(s, red, note);
   const total = sim.legs.reduce((a, l) => a + l.dist + (l.arc ? Math.abs(l.arc.phi) * l.arc.r : 0), 0);
-  return { ...sim, issues: [...issues.values()], badLegs: new Set([...issues.values()].map(x => x.leg)), total };
+  const time = sim.samples.reduce((a, s) => a + s.dt, 0);
+  return { ...sim, issues: [...issues.values()], badLegs: new Set([...issues.values()].map(x => x.leg)), total, time };
 }
 
 // =================================================================== editor
 // root: an element to fill. plan: edited in place. onChange(plan) after each edit.
 export function fieldEditor(root, plan, onChange) {
-  const P = { wp: 0, drag: null, hover: null, undo: [], redo: [], ck: null, foot: true, dist: true };
+  const P = { wp: 0, drag: null, hover: null, undo: [], redo: [], ck: null, foot: true, dist: true, play: null, speed: 1 };
   try { Object.assign(P, JSON.parse(localStorage.getItem("robodock.mapview") || "{}")); } catch (e) {}
   root.classList.add("map");
   root.innerHTML = `
     <div class="map-bar">
+      <button data-el="play" class="primary">▶ ${t("map.play")}</button>
+      <span class="seg" data-el="speed"><button data-s="1" class="on">1×</button><button data-s="2">2×</button><button data-s="4">4×</button></span>
+      <span class="small" data-el="time"></span>
       <span class="seg" data-el="poses">${Object.entries(POSE_NAME).map(([k, n]) => `<button data-pose="${k}" class="${k.startsWith("red") ? "r" : "b"}">${n}</button>`).join("")}</span>
       <label class="small" title="${esc(t("map.head.tip"))}">${t("map.head")} <input type="number" data-el="head" step="5" style="width:5em"> °</label>
       <span class="grow"></span>
@@ -345,7 +388,8 @@ export function fieldEditor(root, plan, onChange) {
     const p = plan, ck = P.ck, px = 1 / scale;
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(staticLayer, 0, 0);
     worldT(ctx);
-    ctx.save(); ctx.translate(p.start[0], p.start[1]); ctx.rotate(p.start[2] / DEG); ctx.globalAlpha = 0.6;
+    const pl = P.play && ck ? ck.samples[P.play.i] : null;
+    ctx.save(); ctx.translate(p.start[0], p.start[1]); ctx.rotate(p.start[2] / DEG); ctx.globalAlpha = pl ? 0.25 : 0.6;
     RG.draw(ctx, D, { px, flag: isRed(p) ? "#e5484d" : "#3b82f6" }); ctx.restore();
     {                                         // start: an arrow out of the robot's front
       const th = p.start[2] / DEG, ux = Math.cos(th), uy = Math.sin(th), x = p.start[0], y = p.start[1];
@@ -383,6 +427,13 @@ export function fieldEditor(root, plan, onChange) {
         ctx.fillStyle = P.hover?.arc === i ? "#fff" : "#67e8f9";
         ctx.beginPath(); ctx.moveTo(hx + d, hy); ctx.lineTo(hx, hy + d); ctx.lineTo(hx - d, hy); ctx.lineTo(hx, hy - d); ctx.fill();
       });
+    }
+    if (pl) {                                 // Play: the trail so far and the robot, arm and gripper as they are
+      stroke(ck.samples.slice(0, P.play.i + 1).map(s => [s.x, s.y]), "rgba(244,244,245,0.9)", 2.5);
+      ctx.save(); ctx.translate(pl.x, pl.y); ctx.rotate(pl.th);
+      RG.draw(ctx, D, { px, jaw: pl.closed ? CUBE : 0.105, arm: pl.arm, heldCol: pl.closed ? 0 : null, flag: isRed(p) ? "#e5484d" : "#3b82f6",
+                        fill: pl.bad ? "#fecaca" : undefined });
+      ctx.restore();
     }
     const hv = P.hover;                       // add-point preview from the last point
     if (hv?.add && !P.drag) { const a = p.pts[p.pts.length - 1]; stroke([[a.x, a.y], hv.w], "rgba(250,204,21,0.45)", 1.5, [4, 4]); }
@@ -424,6 +475,44 @@ export function fieldEditor(root, plan, onChange) {
     });
   }
 
+  // ---------------------------------------------------------------- play
+  // Drives the robot image through the path at the estimated speed (x the
+  // speed buttons): which way it faces on each leg, where the arm and
+  // gripper move, and where it would hit something.
+  function stopPlay() {
+    if (!P.play) return;
+    cancelAnimationFrame(P.play.raf); P.play = null;
+    root.querySelectorAll(".pt.now").forEach(e => e.classList.remove("now"));
+    $("play").textContent = "▶ " + t("map.play"); draw();
+  }
+  function startPlay() {
+    stopPlay();
+    const ck = P.ck = check(plan), S = ck.samples;
+    if (S.length < 2) return;
+    const T = []; let acc = 0; for (const s of S) { acc += s.dt; T.push(acc); }
+    P.play = { i: 0, t0: performance.now(), raf: 0 };
+    $("play").textContent = "■ " + t("map.stop");
+    const step = now => {
+      if (!P.play) return;
+      const el = (now - P.play.t0) / 1000 * P.speed;
+      let i = P.play.i; while (i < S.length - 1 && T[i] < el) i++;
+      P.play.i = i;
+      root.querySelectorAll(".pt").forEach(e => e.classList.toggle("now", +e.dataset.i === S[i].leg));
+      $("time").textContent = `≈ ${Math.min(el, acc).toFixed(1)} / ${acc.toFixed(1)} s`;
+      draw();
+      if (i >= S.length - 1 && el >= acc) { P.play.raf = 0; setTimeout(() => { if (P.play && P.play.i === i) { P.play = null; $("play").textContent = "▶ " + t("map.play"); renderSide(); } }, 1200); return; }
+      P.play.raf = requestAnimationFrame(step);
+    };
+    P.play.raf = requestAnimationFrame(step);
+  }
+  $("play").onclick = () => (P.play?.raf ? stopPlay() : startPlay());
+  root.querySelectorAll("[data-s]").forEach(b => b.onclick = () => {
+    if (P.play) P.play.t0 -= 0;   // keep going at the new speed from here
+    if (P.play) { const el = (performance.now() - P.play.t0) / 1000 * P.speed; P.speed = +b.dataset.s; P.play.t0 = performance.now() - el * 1000 / P.speed; }
+    else P.speed = +b.dataset.s;
+    root.querySelectorAll("[data-s]").forEach(x => x.classList.toggle("on", x === b));
+  });
+
   // ------------------------------------------------------------- editing
   const snapshot = () => JSON.stringify(plan);
   const restore = s => { const o = JSON.parse(s); for (const k of Object.keys(plan)) delete plan[k]; Object.assign(plan, o); };
@@ -431,6 +520,7 @@ export function fieldEditor(root, plan, onChange) {
   const undo = () => { if (P.undo.length) { P.redo.push(snapshot()); restore(P.undo.pop()); changed(); } };
   const redo = () => { if (P.redo.length) { P.undo.push(snapshot()); restore(P.redo.pop()); changed(); } };
   function changed() {
+    stopPlay();
     if (P.wp >= plan.pts.length) P.wp = plan.pts.length - 1;
     resolveRadii(plan);
     P.ck = check(plan);
@@ -493,6 +583,7 @@ export function fieldEditor(root, plan, onChange) {
 
   canvas.addEventListener("pointerdown", e => {
     if (e.button !== 0) return;
+    stopPlay();
     const sp = screenPos(e), w = S2W(...sp), k = near(e);
     const i = nearestWp(sp, k), arc = i < 0 ? nearestArc(sp, k) : -1;
     if (arc >= 0) {
@@ -574,6 +665,7 @@ export function fieldEditor(root, plan, onChange) {
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === "z" && !typing()) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if (typing() || mod) return;
+    if (e.key === " " && document.activeElement === document.body) { e.preventDefault(); P.play?.raf ? stopPlay() : startPlay(); return; }
     if (e.key === "Delete" || e.key === "Backspace") { if (P.wp > 0) { e.preventDefault(); deletePoint(P.wp); } }
     else if (e.key === "s" || e.key === "S") toggleSmooth(P.wp);
     else if ((e.key === "r" || e.key === "R") && P.wp > 0) { edit(); plan.pts[P.wp].rev = !plan.pts[P.wp].rev; changed(); }
@@ -601,6 +693,10 @@ export function fieldEditor(root, plan, onChange) {
     $("smooth").disabled = !can.length && !p.pts.some(q => q.smooth);
     $("smooth").textContent = can.some(q => !q.smooth) ? t("map.smoothall") : t("map.sharpall");
     root.querySelectorAll("[data-view]").forEach(c => { c.checked = !!P[c.dataset.view]; });
+    if (!P.play && ck) {
+      const tm = $("time"); tm.textContent = `≈ ${ck.time.toFixed(1)} s`;
+      tm.title = t("map.time.tip"); tm.style.color = ck.time > 28.5 ? "var(--bad)" : "";
+    }
 
     $("steps").innerHTML = p.pts.map((q, i) => {
       const l = ck?.legs[i], sel = i === P.wp, bad = ck?.badLegs.has(i), g = ck?.geo[i];

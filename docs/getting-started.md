@@ -104,10 +104,16 @@ arc. The map shows the robot's footprint along the path and marks in red where
 it would hit a base leg, a pillar or cross the Center Line. The robot outline
 is approximate, so try new paths slowly on the real field.
 
+Press **Play** to watch the robot drive the path on the map at a rough real
+speed: which way it faces on each leg, where the arm and gripper move, and
+where it would hit something. The time next to Play is an estimate; it turns
+red past the 28.5 s autonomous period.
+
 The map turns the drawing into the list of steps the robot gets (drive to a
-point, turn, arc, gripper, arm, wait); you can also edit that list by hand.
-Send it to one of 8 slots. Points are in mm from where
-the robot stands when the program starts: x forward, y left. The robot checks
+point, turn, arc, gripper, arm, wait), shown read-only under "Steps the robot
+gets". Send it to one of 8 slots. **Edit** on a slot reads that path back
+from the robot onto the map, from the starting zone picked on the map; so do
+older path files. The robot checks
 every upload with a CRC, so a damaged path never runs. Sent paths appear in
 the robot's program menu (DOWN button); **Delete** takes one off the robot and
 off the menu.

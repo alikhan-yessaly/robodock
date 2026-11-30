@@ -110,15 +110,6 @@ ol.steps li { margin: 4px 0; }
 details { margin: 8px 0; } summary { cursor: pointer; font-weight: 500; }
 .card > h2:first-child, .card > :first-child { margin-top: 0; }
 
-.pv { width: 100%; max-height: 520px; display: block; background: var(--bg); border-radius: 8px; }
-.pv .g { stroke: var(--line); stroke-width: 2; } .pv .g5 { stroke: var(--mut); stroke-width: 2; opacity: .5; }
-.pv .ax { stroke: var(--mut); stroke-width: 3; }
-.pv .trail { fill: none; stroke: var(--acc); stroke-linejoin: round; stroke-linecap: round; }
-.pv .bot rect { fill: color-mix(in srgb, var(--acc) 18%, transparent); stroke: var(--acc); stroke-width: 6; }
-.pv .bot path { fill: var(--acc); }
-.pv .ghost { opacity: .35; }
-.pv text { fill: var(--fg); }
-.pv .mk circle { fill: var(--panel); stroke: var(--warn); stroke-width: 5; }
 tr.now td { background: var(--acc-soft); }
 td label.chk { white-space: nowrap; }
 .card li { margin: 4px 0; }
@@ -142,6 +133,7 @@ main.wide { max-width: 1320px; }
 .map .pt { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; cursor: pointer; }
 .map .pt.sel { border-color: var(--acc); background: var(--acc-soft); }
 .map .pt.bad { border-color: var(--bad); }
+.map .pt.now { border-color: #f4f4f5; box-shadow: 0 0 0 2px var(--acc); }
 .map .pt .main { display: flex; align-items: center; gap: 6px; }
 .map .badge { display: inline-grid; place-items: center; min-width: 22px; height: 22px; border-radius: 50%;
   background: #1f2937; color: #facc15; font: 600 11px ui-monospace, Menlo, monospace; }
