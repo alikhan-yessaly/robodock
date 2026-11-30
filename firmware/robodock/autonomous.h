@@ -22,7 +22,7 @@ namespace Auto {
 
   extern const Routine LIST[];         // built into the firmware
   extern const int COUNT;
-  // The menu: LIST, then the used path slots (slots.h). Use these, not LIST,
+  // The menu: LIST, the used path slots (slots.h), then "Match no auto". Use these, not LIST,
   // for anything that walks the menu.
   int count();
   const char* name(int index);
@@ -30,7 +30,9 @@ namespace Auto {
   // LIST[0] is "Manual drive": starting it goes straight to free driving, with
   // no auto and no match clock (after a reset in a match, or just to drive).
   // Every other entry is a match: auto, wait for teleop, then the teleop clock.
+  // The last entry, "Match no auto", is a match whose auto does nothing.
   inline bool isManual(int index) { return index < COUNT && LIST[index].run == nullptr; }
+  bool isNoAuto(int index);
 
   enum Result { DONE, ESTOP, TIMEOUT };
 

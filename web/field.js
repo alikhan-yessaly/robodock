@@ -1,0 +1,702 @@
+// Field map path editor (Paths page). Click the mat to add points, drag them,
+// add gripper / arm / wait / turn actions at each point; the robot's
+// footprint is checked against the field (base legs, pillars, Center Line).
+//
+// A plan is a start pose plus points (axle centre, field metres):
+//   { start: [x, y, heading deg], pts: [{ x, y, rev, speed, smooth, rmax, acts: [...] }] }
+// pts[0] is the start. Field frame: origin at the Blue Base corner, x right,
+// y up, CCW positive. planSteps() turns it into firmware steps in the start
+// frame (x forward, y left, mm), the same list the step table shows.
+//
+// The robot runs it as Auto::followPath: for every point after the start, turn
+// toward it and drive straight (backwards by default: the arm is on the back),
+// then that point's actions. A smooth point is a rounded corner: the robot
+// drives an arc there without stopping.
+import FIELD from "./field-data.js";
+import RG from "./robotgeo.js";
+import { t } from "./i18n.js";
+
+const F = FIELD.size, CUBE = 0.048, DEG = 180 / Math.PI, SNAP = 0.005;
+const wrap180 = a => ((a + 180) % 360 + 360) % 360 - 180;
+const snap = v => Math.round(v / SNAP) * SNAP;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// Actions at a point. servo: the robot can wait for it or go on while it moves.
+const ACTIONS = {
+  close: { servo: true, op: 2 }, open: { servo: true, op: 1 },
+  arm_up: { servo: true, op: 3 }, arm_down: { servo: true, op: 4 },
+  wait: { op: 5 }, face: { op: 6 },
+};
+const actLabel = a => t("map.act." + a);
+// Starting Zones (Season Rules Fig. 2): robot inside the zone, facing the field.
+export const POSES = { redA: [1.09, 1.71, -90], redB: [1.71, 1.09, 180], blueA: [0.79, 0.17, 90], blueB: [0.17, 0.79, 0] };
+const POSE_NAME = { redA: "Red A", redB: "Red B", blueA: "Blue A", blueB: "Blue B" };
+// Smooth corners: arc radius limits and the straight bits they need.
+const R_MIN = 0.08, R_CAP = 0.40, MIN_STRAIGHT = 0.02, APPROACH = 0.10;
+const BACK_COL = "rgba(251,146,60,0.95)", FWD_COL = "rgba(250,204,21,0.95)";
+const ALLY = { red: [229, 72, 77], blue: [59, 130, 246] };
+const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+
+const D = RG.dims(() => null);              // robot shape (robotgeo.js defaults)
+const isRed = p => p.start[0] + p.start[1] > F;
+const poseName = p => Object.keys(POSES).find(k => Math.abs(POSES[k][0] - p.start[0]) < 1e-3 && Math.abs(POSES[k][1] - p.start[1]) < 1e-3);
+const isServo = a => ACTIONS[a.a]?.servo;
+const newPt = (x, y, rev = true) => ({ x: snap(x), y: snap(y), rev, speed: 0, acts: [] });
+
+export function newPlan(pose = "redA") {
+  const [x, y, th] = POSES[pose], s = newPt(x, y);
+  s.acts.push({ a: "open", wait: true });
+  return { start: [x, y, th], pts: [s] };
+}
+
+// Why point i can't be a smooth corner (a t() key), or null.
+function smoothBlock(pts, i) {
+  if (i === 0 || i === pts.length - 1) return "map.sm.ends";
+  if (pts[i].acts.some(a => !isServo(a) || a.wait !== false)) return "map.sm.waits";
+  if (!!pts[i].rev !== !!pts[i + 1].rev) return "map.sm.dir";
+  const L = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+  if (L(pts[i - 1], pts[i]) < 0.01 || L(pts[i], pts[i + 1]) < 0.01) return "map.sm.short";
+  return null;
+}
+
+// Per point: null (sharp) or its arc {r, rGeo, phi, tIn, tOut, c, hOut}.
+// rOver (i -> m) tries a radius instead of the stored one.
+function geometry(p, rOver) {
+  const pts = p.pts, cand = pts.map((q, i) => !!q.smooth && !smoothBlock(pts, i));
+  return pts.map((q, i) => {
+    if (!cand[i]) return null;
+    const a = pts[i - 1], c = pts[i + 1];
+    const l1 = Math.hypot(q.x - a.x, q.y - a.y), l2 = Math.hypot(c.x - q.x, c.y - q.y);
+    const u1 = [(q.x - a.x) / l1, (q.y - a.y) / l1], u2 = [(c.x - q.x) / l2, (c.y - q.y) / l2];
+    const phi = Math.atan2(u1[0] * u2[1] - u1[1] * u2[0], u1[0] * u2[0] + u1[1] * u2[1]);
+    const room = Math.min(l1 * (cand[i - 1] ? 0.5 : 1) - MIN_STRAIGHT, cand[i + 1] ? l2 * 0.5 - MIN_STRAIGHT : l2 - APPROACH);
+    const th = Math.tan(Math.abs(phi) / 2);
+    let rGeo = th < 1e-6 ? R_CAP : Math.min(R_CAP, room / th);
+    if (q.rmax) rGeo = Math.min(rGeo, q.rmax / 1000);
+    const r = rOver && rOver[i] != null ? Math.min(rGeo, rOver[i]) : q.r ? Math.min(rGeo, q.r / 1000) : rGeo;
+    if (r < R_MIN || room <= 0) return null;
+    const tt = r * th, sg = phi >= 0 ? 1 : -1;
+    const tIn = [q.x - u1[0] * tt, q.y - u1[1] * tt], tOut = [q.x + u2[0] * tt, q.y + u2[1] * tt];
+    return { r, rGeo, phi, tIn, tOut, c: [tIn[0] - u1[1] * r * sg, tIn[1] + u1[0] * r * sg],
+             hOut: Math.atan2(u2[1], u2[0]) + (q.rev ? Math.PI : 0) };
+  });
+}
+
+// ------------------------------------------------------------ plan -> steps
+function toStart(start, x, y) {
+  const th = start[2] / DEG, dx = x - start[0], dy = y - start[1], c = Math.cos(th), s = Math.sin(th);
+  return [Math.round((dx * c + dy * s) * 1000), Math.round((-dx * s + dy * c) * 1000)];
+}
+// Firmware steps {op, flags, a, b, speed}, in the order they run: for each point
+// after the start a move (to the arc's start if it's a smooth corner), then the
+// point's actions, then the arc. `src` maps each step back to its point.
+export function planSteps(p) {
+  const out = [], geo = geometry(p), start = p.start;
+  p.pts.forEach((q, i) => {
+    const g = geo[i];
+    if (i > 0) {
+      const [x, y] = toStart(start, ...(g ? g.tIn : [q.x, q.y]));
+      out.push({ op: 0, flags: (q.rev ? 1 : 0) | (g ? 4 : 0), a: x, b: y, speed: q.speed | 0, src: i });
+    }
+    for (const a of q.acts) {
+      if (isServo(a)) out.push({ op: ACTIONS[a.a].op, flags: a.wait === false ? 2 : 0, a: 0, b: 0, speed: 0, src: i });
+      else if (a.a === "wait") out.push({ op: 5, flags: 0, a: Math.max(0, Math.min(30000, a.ms | 0)), b: 0, speed: 0, src: i });
+      else if (a.a === "face") out.push({ op: 6, flags: 0, a: Math.round(wrap180((a.deg | 0) - start[2])), b: 0, speed: 0, src: i });
+    }
+    if (g) {
+      const h = wrap180(g.hOut * DEG - start[2]), r = Math.round(g.r * 1000) * (g.phi >= 0 ? 1 : -1);
+      out.push({ op: 7, flags: q.rev ? 1 : 0, a: Math.round(h * 10), b: r, speed: q.speed | 0, src: i });
+    }
+  });
+  return out;
+}
+
+// ------------------------------------------------- kinematics + footprint
+// arm: 1 up (start), 0 down. The gripper only counts while down.
+function robotBoxes(x, y, th, closed, arm = 1) {
+  const c = Math.cos(th), s = Math.sin(th);
+  return RG.boxes(D, arm, closed ? CUBE : 0.105, closed).map(b =>
+    ({ cx: x + b.c[0] * c - b.c[1] * s, cy: y + b.c[0] * s + b.c[1] * c, hx: b.hx, hy: b.hy, a: th, what: b.what }));
+}
+function corners(b) {
+  const c = Math.cos(b.a), s = Math.sin(b.a);
+  return [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([u, v]) => [b.cx + u * b.hx * c - v * b.hy * s, b.cy + u * b.hx * s + v * b.hy * c]);
+}
+function overlap(a, b) {   // separating axis test for two oriented boxes
+  const ca = corners(a), cb = corners(b);
+  for (const ang of [a.a, a.a + Math.PI / 2, b.a, b.a + Math.PI / 2]) {
+    const ax = Math.cos(ang), ay = Math.sin(ang);
+    const pa = ca.map(([x, y]) => x * ax + y * ay), pb = cb.map(([x, y]) => x * ax + y * ay);
+    if (Math.max(...pa) < Math.min(...pb) || Math.max(...pb) < Math.min(...pa)) return false;
+  }
+  return true;
+}
+const turnDeg = (from, to) => ((to - from) * DEG + 540) % 360 - 180;
+
+function simulate(p, geo = geometry(p)) {
+  const legs = [], samples = [];
+  let [x, y] = [p.start[0], p.start[1]];
+  let h = p.start[2] / DEG, closed = false, flowing = false, arm = 1;
+  const push = (leg, arc) => samples.push({ x, y, th: h, leg, closed, arm, arc });
+  const turnTo = (target, leg) => {
+    const d = turnDeg(h, target), n = Math.ceil(Math.abs(d) / 4);
+    for (let k = 1; k <= n; k++) { h += d / DEG / n; push(leg); }
+    h = target; return d;
+  };
+  push(0);
+  p.pts.forEach((q, i) => {
+    const g = geo[i], leg = { turn: 0, dist: 0, flow: flowing, from: [x, y], arm };
+    if (i > 0) {
+      const [tx, ty] = g ? g.tIn : [q.x, q.y];
+      const dx = tx - x, dy = ty - y, dist = Math.hypot(dx, dy);
+      if (dist > 0.008) {
+        const bearing = Math.atan2(dy, dx) + (q.rev ? Math.PI : 0);
+        if (flowing) h = bearing; else leg.turn = turnTo(bearing, i);
+        leg.dist = dist;
+        const n = Math.ceil(dist / 0.01), [x0, y0] = [x, y];
+        for (let k = 1; k <= n; k++) { x = x0 + dx * k / n; y = y0 + dy * k / n; push(i); }
+      }
+    }
+    leg.to = [x, y];
+    leg.heading = h;
+    for (const a of q.acts) {
+      if (a.a === "close") closed = true;
+      if (a.a === "open") closed = false;
+      if (a.a === "arm_up") arm = 1;
+      if (a.a === "arm_down") arm = 0;
+      if (a.a === "face") turnTo((+a.deg || 0) / DEG, i);
+    }
+    if (g) {
+      const a0 = Math.atan2(g.tIn[1] - g.c[1], g.tIn[0] - g.c[0]), n = Math.max(2, Math.ceil(Math.abs(g.phi) * g.r / 0.01));
+      const h0 = h; leg.arcPts = [[x, y]];
+      for (let k = 1; k <= n; k++) {
+        const tt = g.phi * k / n;
+        x = g.c[0] + g.r * Math.cos(a0 + tt); y = g.c[1] + g.r * Math.sin(a0 + tt); h = h0 + tt;
+        push(i, true); leg.arcPts.push([x, y]);
+      }
+      h = g.hOut; leg.arc = g;
+    }
+    flowing = !!g;
+    legs.push(leg);
+  });
+  return { legs, samples, end: [x, y, h], geo };
+}
+
+const crossesCentre = (boxes, red) => boxes.some(b => corners(b).some(([cx, cy]) => (red ? cx + cy < F : cx + cy > F)));
+function sampleHits(s, red, note) {
+  let bad = false;
+  const boxes = robotBoxes(s.x, s.y, s.th, s.closed, s.arm);
+  for (const [kind, cx, cy, hx, hy, a] of FIELD.statics) {
+    const o = { cx, cy, hx, hy, a };
+    for (const b of boxes) {
+      if (b.what === "cube" && kind === "bar") continue;   // cubes pass under the base bars
+      if (overlap(b, o)) { bad = true; note?.(s.leg, t("map.ck.hit", { what: t("map.part." + b.what), kind: t("map.kind." + kind) })); }
+    }
+  }
+  if (crossesCentre(boxes, red)) { bad = true; note?.(s.leg, t("map.ck.centre")); }
+  if (s.x < 0 || s.y < 0 || s.x > F || s.y > F) { bad = true; note?.(s.leg, t("map.ck.off")); }
+  return bad;
+}
+
+// A smooth corner's radius: the largest that fits its legs (and rmax), made
+// smaller until the footprint on the arc is clear. Stored as q.r (mm).
+function resolveRadii(p) {
+  const base = geometry(p, Object.fromEntries(p.pts.map((q, i) => [i, Infinity])));
+  const over = {};
+  base.forEach((g, i) => { if (g) over[i] = g.rGeo; });
+  for (const i of Object.keys(over).map(Number)) {
+    for (let r = over[i]; ; r *= 0.85) {
+      if (r < R_MIN) { over[i] = base[i].rGeo; break; }
+      over[i] = r;
+      const sim = simulate(p, geometry(p, over));
+      if (!sim.samples.some(s => s.arc && s.leg === i && sampleHits(s, isRed(p)))) break;
+    }
+  }
+  p.pts.forEach((q, i) => { if (over[i] != null) q.r = Math.round(over[i] * 1000); else delete q.r; });
+}
+
+function check(p) {
+  const sim = simulate(p), red = isRed(p), issues = new Map();
+  const note = (leg, msg) => { const k = `${leg}|${msg}`; if (!issues.has(k)) issues.set(k, { leg, msg }); };
+  for (const s of sim.samples) s.bad = sampleHits(s, red, note);
+  const total = sim.legs.reduce((a, l) => a + l.dist + (l.arc ? Math.abs(l.arc.phi) * l.arc.r : 0), 0);
+  return { ...sim, issues: [...issues.values()], badLegs: new Set([...issues.values()].map(x => x.leg)), total };
+}
+
+// =================================================================== editor
+// root: an element to fill. plan: edited in place. onChange(plan) after each edit.
+export function fieldEditor(root, plan, onChange) {
+  const P = { wp: 0, drag: null, hover: null, undo: [], redo: [], ck: null, foot: true, dist: true };
+  try { Object.assign(P, JSON.parse(localStorage.getItem("robodock.mapview") || "{}")); } catch (e) {}
+  root.classList.add("map");
+  root.innerHTML = `
+    <div class="map-bar">
+      <span class="seg" data-el="poses">${Object.entries(POSE_NAME).map(([k, n]) => `<button data-pose="${k}" class="${k.startsWith("red") ? "r" : "b"}">${n}</button>`).join("")}</span>
+      <label class="small" title="${esc(t("map.head.tip"))}">${t("map.head")} <input type="number" data-el="head" step="5" style="width:5em"> °</label>
+      <span class="grow"></span>
+      <button data-el="undo" title="⌘Z">↶</button><button data-el="redo" title="⇧⌘Z">↷</button>
+      <button data-el="smooth" title="${esc(t("map.smoothall.tip"))}"></button>
+      <label class="chk small"><input type="checkbox" data-view="foot">${t("map.view.foot")}</label>
+      <label class="chk small"><input type="checkbox" data-view="dist">${t("map.view.dist")}</label>
+      <button data-el="clear" class="danger">${t("map.clear")}</button>
+    </div>
+    <div class="map-grid">
+      <div class="map-stage"><canvas></canvas><div class="map-tip"></div></div>
+      <div class="map-side">
+        <div class="map-steps" data-el="steps"></div>
+        <div class="map-check" data-el="check"></div>
+        <details class="small mut"><summary>${t("map.help")}</summary><ul>${[1, 2, 3, 4, 5, 6].map(i => `<li>${t("map.help." + i)}</li>`).join("")}</ul></details>
+      </div>
+    </div>`;
+  const $ = s => root.querySelector(`[data-el="${s}"]`);
+  const canvas = root.querySelector("canvas"), ctx = canvas.getContext("2d"), stage = root.querySelector(".map-stage");
+  const tip = root.querySelector(".map-tip");
+
+  // ---------------------------------------------------------------- view
+  const VIEW = { min: -0.12, max: F + 0.12 };
+  let scale = 300, dpr = 1, size = 0, staticLayer = null;
+  const W2S = (x, y) => [(x - VIEW.min) * scale, (VIEW.max - y) * scale];
+  const S2W = (px, py) => [px / scale + VIEW.min, VIEW.max - py / scale];
+  const worldT = c => c.setTransform(dpr * scale, 0, 0, -dpr * scale, -dpr * VIEW.min * scale, dpr * VIEW.max * scale);
+  function resize() {
+    const w = stage.clientWidth; if (!w || w === size) return;
+    size = w; dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(w * dpr);
+    canvas.style.height = w + "px";
+    scale = w / (VIEW.max - VIEW.min);
+    drawStatic(); draw();
+  }
+  const ro = new ResizeObserver(resize); ro.observe(stage);
+
+  function drawStatic() {
+    staticLayer = document.createElement("canvas");
+    staticLayer.width = canvas.width; staticLayer.height = canvas.height;
+    const c = staticLayer.getContext("2d"), px = 1 / scale, deco = FIELD.deco;
+    c.fillStyle = "#121418"; c.fillRect(0, 0, canvas.width, canvas.height);
+    worldT(c);
+    for (const d of deco.filter(d => d.type === "area")) {
+      const [x0, y0, x1, y1] = d.v; c.fillStyle = rgba(ALLY[d.color], 0.13); c.fillRect(x0, y0, x1 - x0, y1 - y0);
+    }
+    const TILE = 0.30, EDGE = (F - 6 * TILE) / 2;   // EVA mat: 6x6 tiles of 30 cm
+    c.fillStyle = "#1f2126"; c.fillRect(0, 0, F, F);
+    for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) {
+      c.fillStyle = (i + j) % 2 ? "#27292f" : "#25272d"; c.fillRect(EDGE + i * TILE, EDGE + j * TILE, TILE, TILE);
+    }
+    c.strokeStyle = "rgba(0,0,0,0.45)"; c.lineWidth = 1.2 * px;
+    for (let i = 0; i <= 6; i++) {
+      const k = EDGE + i * TILE;
+      c.beginPath(); c.moveTo(k, 0); c.lineTo(k, F); c.stroke();
+      c.beginPath(); c.moveTo(0, k); c.lineTo(F, k); c.stroke();
+    }
+    for (const d of deco.filter(d => d.type === "zone" || d.type === "base")) {
+      const [x0, y0, x1, y1] = d.v;
+      c.fillStyle = rgba(ALLY[d.color], d.type === "base" ? 0.16 : 0.07); c.fillRect(x0, y0, x1 - x0, y1 - y0);
+    }
+    for (const [x0, y0, x1, y1, w, col] of FIELD.tapes) {
+      c.strokeStyle = col; c.lineWidth = w; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke();
+    }
+    c.strokeStyle = "#4b5060"; c.lineWidth = 2 * px; c.strokeRect(0, 0, F, F);
+    for (const [kind, x, y, hx, hy, a] of FIELD.statics) {
+      c.save(); c.translate(x, y); c.rotate(a);
+      c.fillStyle = { leg: "#9aa1ad", bar: "rgba(190,196,206,0.55)", pillar: "#7d7362", trident: "#5d6b7c" }[kind] || "#777";
+      c.fillRect(-hx, -hy, 2 * hx, 2 * hy); c.restore();
+    }
+    for (const d of deco) {
+      const v = d.v;
+      if (d.type === "pillarcube") {
+        c.save(); c.translate(v[0], v[1]); c.rotate(-Math.PI / 4); c.fillStyle = "#d9d4c7"; c.fillRect(-0.022, -0.022, 0.044, 0.044); c.restore();
+      } else if (d.type === "hangcube") {
+        c.save(); c.translate(v[0], v[1]); c.rotate(Math.PI / 4);
+        c.strokeStyle = rgba(ALLY[d.color], 0.8); c.lineWidth = px; c.setLineDash([3 * px, 2 * px]);
+        c.strokeRect(-0.02, -0.02, 0.04, 0.04); c.setLineDash([]); c.restore();
+      }
+    }
+    for (const [x, y, a, col, off] of FIELD.cubes) {
+      if (off) continue;
+      c.save(); c.translate(x, y); c.rotate(a);
+      c.fillStyle = "#e8e2d2"; c.fillRect(-CUBE / 2, -CUBE / 2, CUBE, CUBE);
+      if (col) { c.fillStyle = col === 1 ? "#e5484d" : "#3b82f6"; c.fillRect(-CUBE / 2 + 0.008, -CUBE / 2 + 0.008, CUBE - 0.016, CUBE - 0.016); }
+      c.restore();
+    }
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.font = "600 11px system-ui, sans-serif"; c.textAlign = "center"; c.textBaseline = "middle";
+    const label = (txt, x, y, col) => { const [sx, sy] = W2S(x, y); c.fillStyle = col; c.fillText(txt, sx, sy); };
+    label(t("map.redbase"), 1.715, 1.715, "rgba(255,190,190,.8)"); label(t("map.bluebase"), 0.165, 0.165, "rgba(190,210,255,.8)");
+  }
+
+  const stroke = (pts, color, width, dash) => {
+    if (pts.length < 2) return;
+    ctx.strokeStyle = color; ctx.lineWidth = width / scale; ctx.setLineDash(dash ? dash.map(d => d / scale) : []);
+    ctx.lineJoin = "round"; ctx.lineCap = "round";
+    ctx.beginPath(); ctx.moveTo(...pts[0]); for (let i = 1; i < pts.length; i++) ctx.lineTo(...pts[i]);
+    ctx.stroke(); ctx.setLineDash([]);
+  };
+  function arrowHead(x, y, ux, uy, col) {
+    const s = 7 / scale, nx = -uy, ny = ux;
+    ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(x + ux * s, y + uy * s);
+    ctx.lineTo(x - ux * s + nx * s * 0.8, y - uy * s + ny * s * 0.8); ctx.lineTo(x - ux * s * 0.4, y - uy * s * 0.4);
+    ctx.lineTo(x - ux * s - nx * s * 0.8, y - uy * s - ny * s * 0.8); ctx.fill();
+  }
+  const arcMid = g => { const a0 = Math.atan2(g.tIn[1] - g.c[1], g.tIn[0] - g.c[0]) + g.phi / 2; return [g.c[0] + g.r * Math.cos(a0), g.c[1] + g.r * Math.sin(a0)]; };
+  const actText = a => a.a === "wait" ? `${actLabel("wait")} ${((+a.ms || 0) / 1000).toFixed(1)}s` : a.a === "face" ? `${actLabel("face")} ${+a.deg || 0}°` : actLabel(a.a);
+
+  function draw() {
+    if (!staticLayer) return;
+    const p = plan, ck = P.ck, px = 1 / scale;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(staticLayer, 0, 0);
+    worldT(ctx);
+    ctx.save(); ctx.translate(p.start[0], p.start[1]); ctx.rotate(p.start[2] / DEG); ctx.globalAlpha = 0.6;
+    RG.draw(ctx, D, { px, flag: isRed(p) ? "#e5484d" : "#3b82f6" }); ctx.restore();
+    {                                         // start: an arrow out of the robot's front
+      const th = p.start[2] / DEG, ux = Math.cos(th), uy = Math.sin(th), x = p.start[0], y = p.start[1];
+      const a = [x + ux * (D.fx + 0.015), y + uy * (D.fx + 0.015)], b = [x + ux * (D.fx + 0.10), y + uy * (D.fx + 0.10)];
+      stroke([a, b], "rgba(255,255,255,0.85)", 2); arrowHead(b[0], b[1], ux, uy, "rgba(255,255,255,0.85)");
+    }
+    if (ck) {
+      ck.samples.forEach((s, k) => {          // footprint every ~4 cm, always red where something is wrong
+        if (!s.bad && (k % 4 || !P.foot)) return;
+        for (const b of robotBoxes(s.x, s.y, s.th, s.closed, s.arm)) {
+          const c = corners(b);
+          ctx.strokeStyle = s.bad ? "rgba(239,68,68,0.55)" : "rgba(250,204,21,0.09)"; ctx.lineWidth = px;
+          ctx.beginPath(); c.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke();
+        }
+      });
+      if (P.foot) ck.legs.forEach(leg => {     // in-place turn sweeps
+        if (Math.abs(leg.turn) < 3) return;
+        ctx.strokeStyle = "rgba(250,204,21,0.22)"; ctx.lineWidth = px; ctx.setLineDash([3 * px, 3 * px]);
+        ctx.beginPath(); ctx.arc(leg.from[0], leg.from[1], RG.sweep(D, leg.arm), 0, 7); ctx.stroke(); ctx.setLineDash([]);
+      });
+      p.pts.forEach((q, i) => { const g = ck.geo[i]; if (g) stroke([g.tIn, [q.x, q.y], g.tOut], "rgba(250,204,21,0.25)", 1, [3, 3]); });
+      for (let i = 1; i < p.pts.length; i++) {
+        const leg = ck.legs[i], b = p.pts[i], hot = P.hover?.leg === i;
+        const col = ck.badLegs.has(i) ? "rgba(248,113,113,0.95)" : hot ? "#fff" : b.rev ? BACK_COL : FWD_COL;
+        stroke([leg.from, leg.to], col, hot ? 3 : 2, b.rev ? [6, 4] : null);
+        if (leg.arcPts) stroke(leg.arcPts, col, hot ? 3 : 2, b.rev ? [6, 4] : null);
+        if (leg.dist > 0.03) {
+          const ux = (leg.to[0] - leg.from[0]) / leg.dist, uy = (leg.to[1] - leg.from[1]) / leg.dist;
+          for (const f of [0.3, 0.8]) arrowHead(leg.from[0] + ux * leg.dist * f, leg.from[1] + uy * leg.dist * f, ux, uy, col);
+        }
+      }
+      p.pts.forEach((q, i) => {               // radius handle at the middle of each arc
+        const g = ck.geo[i]; if (!g) return;
+        const [hx, hy] = arcMid(g), d = 5 / scale;
+        ctx.fillStyle = P.hover?.arc === i ? "#fff" : "#67e8f9";
+        ctx.beginPath(); ctx.moveTo(hx + d, hy); ctx.lineTo(hx, hy + d); ctx.lineTo(hx - d, hy); ctx.lineTo(hx, hy - d); ctx.fill();
+      });
+    }
+    const hv = P.hover;                       // add-point preview from the last point
+    if (hv?.add && !P.drag) { const a = p.pts[p.pts.length - 1]; stroke([[a.x, a.y], hv.w], "rgba(250,204,21,0.45)", 1.5, [4, 4]); }
+    // labels and points, in screen space
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.font = "600 10px ui-monospace, Menlo, monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    if (P.dist && ck) p.pts.forEach((q, i) => {
+      const leg = ck.legs[i];
+      if (i > 0 && leg && leg.dist > 0.03) {
+        const [mx, my] = W2S((leg.from[0] + leg.to[0]) / 2, (leg.from[1] + leg.to[1]) / 2);
+        const tx = `${leg.flow || Math.abs(leg.turn) < 1 ? "" : `${leg.turn > 0 ? "+" : ""}${leg.turn.toFixed(0)}° `}${t(q.rev ? "map.back" : "map.fwd")} ${(leg.dist * 1000).toFixed(0)}`;
+        const w = ctx.measureText(tx).width + 8;
+        ctx.fillStyle = "rgba(15,17,21,0.8)"; ctx.fillRect(mx - w / 2, my - 7, w, 14);
+        ctx.fillStyle = q.rev ? "#fdba74" : "#fde68a"; ctx.fillText(tx, mx, my + 0.5);
+      }
+      const g = ck.geo[i];
+      if (g) {
+        const [hx, hy] = W2S(...arcMid(g)), tx = `r ${Math.round(g.r * 1000)}`, w = ctx.measureText(tx).width + 8;
+        ctx.fillStyle = "rgba(15,17,21,0.8)"; ctx.fillRect(hx + 8, hy - 7, w, 14);
+        ctx.fillStyle = "#a5f3fc"; ctx.fillText(tx, hx + 8 + w / 2, hy + 0.5);
+      }
+    });
+    p.pts.forEach((q, i) => {
+      const [sx, sy] = W2S(q.x, q.y), sel = i === P.wp, sm = ck?.geo[i];
+      ctx.fillStyle = i === 0 ? "#facc15" : "#1f2937";
+      ctx.strokeStyle = sel ? "#fff" : sm ? "#67e8f9" : "#facc15"; ctx.lineWidth = sel ? 2.5 : 1.5;
+      if (sm) ctx.setLineDash([3, 2]);
+      ctx.beginPath(); ctx.arc(sx, sy, sel ? 9 : 8, 0, 7); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = i === 0 ? "#111" : "#facc15"; ctx.fillText(i === 0 ? "S" : String(i), sx, sy + 0.5);
+      let ox = sx + 12; ctx.textAlign = "left";
+      for (const a of q.acts) {               // green: the robot waits for it; cyan: happens while it drives on
+        const go = isServo(a) && a.wait === false;
+        const tx = actText(a) + (go ? " ⇢" : ""), w = ctx.measureText(tx).width + 8;
+        ctx.fillStyle = "rgba(15,17,21,0.85)"; ctx.fillRect(ox, sy - 17, w, 13);
+        ctx.fillStyle = go ? "#67e8f9" : "#86efac"; ctx.fillText(tx, ox + 4, sy - 10);
+        ox += w + 3;
+      }
+      ctx.textAlign = "center";
+    });
+  }
+
+  // ------------------------------------------------------------- editing
+  const snapshot = () => JSON.stringify(plan);
+  const restore = s => { const o = JSON.parse(s); for (const k of Object.keys(plan)) delete plan[k]; Object.assign(plan, o); };
+  const edit = () => { P.undo.push(snapshot()); if (P.undo.length > 200) P.undo.shift(); P.redo = []; };
+  const undo = () => { if (P.undo.length) { P.redo.push(snapshot()); restore(P.undo.pop()); changed(); } };
+  const redo = () => { if (P.redo.length) { P.undo.push(snapshot()); restore(P.redo.pop()); changed(); } };
+  function changed() {
+    if (P.wp >= plan.pts.length) P.wp = plan.pts.length - 1;
+    resolveRadii(plan);
+    P.ck = check(plan);
+    renderSide(); draw();
+    onChange(plan);
+  }
+  function deletePoint(i) {
+    if (i <= 0) return;
+    edit(); plan.pts.splice(i, 1); P.wp = Math.min(i, plan.pts.length - 1); changed();
+  }
+  function movePoint(i, d) {
+    const j = i + d; if (i <= 0 || j <= 0 || j >= plan.pts.length) return;
+    edit(); [plan.pts[i], plan.pts[j]] = [plan.pts[j], plan.pts[i]]; P.wp = j; changed();
+  }
+  function toggleSmooth(i) {
+    if (i <= 0 || i >= plan.pts.length - 1) return;
+    const q = plan.pts[i];
+    if (!q.smooth && smoothBlock(plan.pts, i)) { P.wp = i; renderSide(); return; }
+    edit(); q.smooth = !q.smooth; if (!q.smooth) delete q.r; changed();
+  }
+
+  // ------------------------------------------------------- pointer input
+  const screenPos = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const near = (e) => e.pointerType === "touch" ? 2 : 1;   // fingers: bigger targets
+  function nearestWp(sp, k = 1) {
+    let best = -1, bd = 11 * k;
+    plan.pts.forEach((q, i) => { const [sx, sy] = W2S(q.x, q.y), d = Math.hypot(sx - sp[0], sy - sp[1]); if (d < bd) { bd = d; best = i; } });
+    return best;
+  }
+  function nearestLeg(sp, k = 1) {   // leg i runs pts[i-1] -> pts[i]
+    let best = -1, bd = 7 * k;
+    for (let i = 1; i < plan.pts.length; i++) {
+      const [ax, ay] = W2S(plan.pts[i - 1].x, plan.pts[i - 1].y), [bx, by] = W2S(plan.pts[i].x, plan.pts[i].y);
+      const L = (bx - ax) ** 2 + (by - ay) ** 2; if (L < 1) continue;
+      const tt = Math.max(0, Math.min(1, ((sp[0] - ax) * (bx - ax) + (sp[1] - ay) * (by - ay)) / L));
+      if (tt < 0.08 || tt > 0.92) continue;
+      const d = Math.hypot(sp[0] - ax - tt * (bx - ax), sp[1] - ay - tt * (by - ay));
+      if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+  }
+  function nearestArc(sp, k = 1) {
+    let best = -1, bd = 9 * k;
+    P.ck?.geo.forEach((g, i) => { if (!g) return; const [hx, hy] = W2S(...arcMid(g)), d = Math.hypot(hx - sp[0], hy - sp[1]); if (d < bd) { bd = d; best = i; } });
+    return best;
+  }
+  // The arc's middle sits on the corner's bisector at r (1/cos(phi/2) - 1) from the corner.
+  function radiusAt(i, w) {
+    const q = plan.pts[i], g = P.ck.geo[i], k = 1 / Math.cos(Math.abs(g.phi) / 2) - 1;
+    return k < 1e-3 ? g.r : Math.hypot(w[0] - q.x, w[1] - q.y) / k;
+  }
+  const onMat = w => w[0] >= 0 && w[1] >= 0 && w[0] <= F && w[1] <= F;
+  function legText(i) {
+    const l = P.ck?.legs[i]; if (!l) return "";
+    const q = plan.pts[i];
+    return `${i}: ${(q.x * 1000).toFixed(0)}, ${(q.y * 1000).toFixed(0)} mm` + (l.dist ? ` · ${l.turn > 0 ? "+" : ""}${l.turn.toFixed(0)}° ${t(q.rev ? "map.back" : "map.fwd")} ${(l.dist * 1000).toFixed(0)}` : "");
+  }
+  const showTip = (sp, s) => { tip.textContent = s; tip.style.display = s ? "block" : "none"; tip.style.left = Math.min(sp[0] + 14, size - 160) + "px"; tip.style.top = sp[1] + 14 + "px"; };
+  const hideTip = () => { tip.style.display = "none"; };
+
+  canvas.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    const sp = screenPos(e), w = S2W(...sp), k = near(e);
+    const i = nearestWp(sp, k), arc = i < 0 ? nearestArc(sp, k) : -1;
+    if (arc >= 0) {
+      if (e.detail === 2) { edit(); delete plan.pts[arc].rmax; changed(); return; }   // double-click: back to auto
+      P.wp = arc; P.drag = { arc, before: snapshot(), moved: false };
+    } else if (i >= 0) {
+      if (e.shiftKey) { deletePoint(i); return; }
+      P.wp = i; P.drag = { i, before: snapshot(), moved: false };
+    } else {
+      if (!onMat(w)) return;
+      edit();
+      const leg = nearestLeg(sp, k), at = leg > 0 ? leg : plan.pts.length;   // on a leg: insert there, else append
+      plan.pts.splice(at, 0, newPt(w[0], w[1], leg > 0 ? !!plan.pts[at].rev : true));
+      P.wp = at; P.drag = { i: at, before: null, moved: true };
+      changed();
+    }
+    canvas.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    renderSide(); draw();
+  });
+  canvas.addEventListener("pointermove", e => {
+    const sp = screenPos(e), w = S2W(...sp), k = near(e);
+    if (P.drag?.arc != null) {
+      const q = plan.pts[P.drag.arc];
+      const r = Math.round(Math.max(R_MIN, Math.min(R_CAP, radiusAt(P.drag.arc, w))) * 1000 / 5) * 5;
+      if (r === q.rmax) return;
+      if (!P.drag.moved) { P.undo.push(P.drag.before); P.redo = []; }
+      P.drag.moved = true; q.rmax = r; delete q.r;
+      P.ck = check(plan); draw();
+      const g = P.ck.geo[P.drag.arc];
+      showTip(sp, g ? `r ${Math.round(g.r * 1000)} mm` : t("map.sm.tight"));
+      return;
+    }
+    if (P.drag) {
+      const q = plan.pts[P.drag.i];
+      const x = snap(Math.max(0, Math.min(F, w[0]))), y = snap(Math.max(0, Math.min(F, w[1])));
+      if (x === q.x && y === q.y) return;
+      if (!P.drag.moved && P.drag.before) { P.undo.push(P.drag.before); P.redo = []; }
+      P.drag.moved = true; q.x = x; q.y = y;
+      if (P.drag.i === 0) { plan.start[0] = x; plan.start[1] = y; }
+      P.ck = check(plan); draw();
+      showTip(sp, legText(P.drag.i));
+      return;
+    }
+    if (e.pointerType === "touch") return;
+    const i = nearestWp(sp, k), arc = i < 0 ? nearestArc(sp, k) : -1, leg = i < 0 && arc < 0 ? nearestLeg(sp, k) : -1;
+    P.hover = { w, leg, arc, add: i < 0 && arc < 0 && leg < 0 && onMat(w) };
+    canvas.style.cursor = i >= 0 || arc >= 0 ? "grab" : leg > 0 || P.hover.add ? "crosshair" : "default";
+    if (arc >= 0) showTip(sp, t("map.tip.arc", { r: Math.round(P.ck.geo[arc].r * 1000) }));
+    else if (i >= 0) showTip(sp, i === 0 ? t("map.tip.start", { h: plan.start[2].toFixed(0) }) : legText(i));
+    else if (leg > 0) showTip(sp, t("map.tip.insert"));
+    else if (P.hover.add) {
+      const a = plan.pts[plan.pts.length - 1], heading = P.ck ? P.ck.end[2] : plan.start[2] / DEG;
+      const d = Math.hypot(w[0] - a.x, w[1] - a.y), turn = turnDeg(heading, Math.atan2(w[1] - a.y, w[0] - a.x) + Math.PI);
+      showTip(sp, t("map.tip.add", { n: plan.pts.length, turn: `${turn > 0 ? "+" : ""}${turn.toFixed(0)}`, d: (d * 1000).toFixed(0) }));
+    } else hideTip();
+    draw();
+  });
+  const up = () => {
+    if (!P.drag) return;
+    const moved = P.drag.moved; P.drag = null; hideTip();
+    if (moved) changed(); else { renderSide(); draw(); }
+  };
+  canvas.addEventListener("pointerup", up);
+  canvas.addEventListener("pointercancel", up);
+  canvas.addEventListener("pointerleave", () => { if (!P.drag) { P.hover = null; hideTip(); draw(); } });
+  canvas.addEventListener("wheel", e => {
+    if (nearestWp(screenPos(e)) !== 0) return;
+    e.preventDefault();
+    if (!P.wheelT || performance.now() - P.wheelT > 800) edit();
+    P.wheelT = performance.now();
+    plan.start[2] = wrap180(Math.round(plan.start[2] + (e.deltaY > 0 ? -1 : 1) * (e.shiftKey ? 1 : 5)));
+    changed(); showTip(screenPos(e), t("map.tip.start", { h: plan.start[2] }));
+  }, { passive: false });
+
+  const typing = () => ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName);
+  function onKey(e) {
+    if (!root.isConnected) { document.removeEventListener("keydown", onKey); ro.disconnect(); return; }
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === "z" && !typing()) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+    if (typing() || mod) return;
+    if (e.key === "Delete" || e.key === "Backspace") { if (P.wp > 0) { e.preventDefault(); deletePoint(P.wp); } }
+    else if (e.key === "s" || e.key === "S") toggleSmooth(P.wp);
+    else if ((e.key === "r" || e.key === "R") && P.wp > 0) { edit(); plan.pts[P.wp].rev = !plan.pts[P.wp].rev; changed(); }
+    else if (e.key.startsWith("Arrow") && document.activeElement === document.body) {   // nudge 5 mm (Shift: 1 mm)
+      e.preventDefault();
+      const d = e.shiftKey ? 0.001 : SNAP, q = plan.pts[P.wp];
+      if (!P.nudgeT || performance.now() - P.nudgeT > 800) edit();
+      P.nudgeT = performance.now();
+      if (e.key === "ArrowLeft") q.x -= d; if (e.key === "ArrowRight") q.x += d;
+      if (e.key === "ArrowUp") q.y += d; if (e.key === "ArrowDown") q.y -= d;
+      q.x = +Math.max(0, Math.min(F, q.x)).toFixed(4); q.y = +Math.max(0, Math.min(F, q.y)).toFixed(4);
+      if (P.wp === 0) { plan.start[0] = q.x; plan.start[1] = q.y; }
+      changed();
+    }
+  }
+  document.addEventListener("keydown", onKey);
+
+  // ---------------------------------------------------------- side panel
+  function renderSide() {
+    const p = plan, ck = P.ck, n = p.pts.length, pn = poseName(p);
+    root.querySelectorAll("[data-pose]").forEach(b => b.classList.toggle("on", b.dataset.pose === pn));
+    if (document.activeElement !== $("head")) $("head").value = Math.round(p.start[2]);
+    $("undo").disabled = !P.undo.length; $("redo").disabled = !P.redo.length;
+    const can = p.pts.filter((q, i) => i > 0 && i < n - 1 && !smoothBlock(p.pts, i));
+    $("smooth").disabled = !can.length && !p.pts.some(q => q.smooth);
+    $("smooth").textContent = can.some(q => !q.smooth) ? t("map.smoothall") : t("map.sharpall");
+    root.querySelectorAll("[data-view]").forEach(c => { c.checked = !!P[c.dataset.view]; });
+
+    $("steps").innerHTML = p.pts.map((q, i) => {
+      const l = ck?.legs[i], sel = i === P.wp, bad = ck?.badLegs.has(i), g = ck?.geo[i];
+      const what = i === 0 ? `${t("map.start")} · ${pn ? POSE_NAME[pn] : t("map.custom")} · ${Math.round(p.start[2])}°`
+        : !l || !l.dist ? t("map.stay")
+        : `${!l.flow && Math.abs(l.turn) >= 1 ? t("map.turn", { d: `${l.turn > 0 ? "+" : ""}${l.turn.toFixed(0)}` }) + ", " : ""}${t(q.rev ? "map.back" : "map.drive")} ${(l.dist * 1000).toFixed(0)} mm${l.flow ? " " + t("map.rolling") : ""}`;
+      const arcRow = g ? `<div class="act arc"><span class="ar">↷</span><span>${t("map.curve")} ${g.phi > 0 ? "+" : ""}${(g.phi * DEG).toFixed(0)}°</span><span class="mut">r ${Math.round(g.r * 1000)} mm</span></div>` : "";
+      const acts = q.acts.map((a, k) => {
+        let ctl = "";
+        if (isServo(a)) ctl = `<button class="wt ${a.wait === false ? "go" : ""}" data-op="wait" title="${esc(t("map.wait.tip"))}">${a.wait === false ? t(i + 1 < n ? "map.whilemoving" : "map.nowait") : t("map.waits")}</button>`;
+        else if (a.a === "wait") ctl = `<input type="number" data-op="ms" value="${+a.ms || 0}" min="0" max="30000" step="100"> ms`;
+        else if (a.a === "face") ctl = `<input type="number" data-op="deg" value="${+a.deg || 0}" step="5" title="${esc(t("map.face.tip"))}"> °`;
+        return `<div class="act ${isServo(a) && a.wait === false ? "go" : ""}" data-k="${k}"><span class="ar">↳</span><span>${actLabel(a.a)}</span>${ctl}<button class="x" data-op="delact" title="✕">✕</button></div>`;
+      }).join("");
+      const blk = i > 0 && i < n - 1 ? smoothBlock(p.pts, i) : null;
+      const tools = !sel ? "" : `<div class="tools">
+          ${i > 0 && i < n - 1 ? `<label class="chk small" title="${esc(t("map.smooth.tip"))}"><input type="checkbox" data-op="smooth" ${q.smooth ? "checked" : ""} ${blk && !q.smooth ? "disabled" : ""}>${t("map.smooth")}</label>` : ""}
+          ${i > 0 ? `<label class="small" title="${esc(t("map.power.tip"))}">${t("map.power")} <input type="number" data-op="speed" value="${q.speed || 0}" min="0" max="100" style="width:4.5em"></label>` : ""}
+          <span class="grow"></span>
+          ${i > 0 ? `<button data-op="up" ${i <= 1 ? "disabled" : ""}>↑</button><button data-op="down" ${i === n - 1 ? "disabled" : ""}>↓</button><button data-op="del" class="danger">✕</button>` : ""}
+        </div>
+        ${blk && !q.smooth ? `<div class="mut small">${t("map.sm.cant")} ${t(blk)}</div>` : ""}
+        <div class="add"><span class="mut small">${t("map.then")}</span>${Object.keys(ACTIONS).map(a => `<button data-add="${a}">${actLabel(a)}</button>`).join("")}</div>`;
+      return `<div class="pt ${sel ? "sel" : ""} ${bad ? "bad" : ""}" data-i="${i}">
+        <div class="main"><b class="badge">${i === 0 ? "S" : i}</b>${i > 0 ? `<button class="dir ${q.rev ? "back" : "fwd"}" data-op="dir" title="${esc(t("map.dir.tip"))}">${q.rev ? "◀ " + t("map.back") : t("map.fwd") + " ▶"}</button>` : ""}<span class="what">${what}</span></div>
+        ${acts}${arcRow}${tools}</div>`;
+    }).join("") + (n < 2 ? `<p class="mut small">${t("map.empty")}</p>` : "");
+
+    const warns = [];
+    p.pts.forEach((q, i) => { if (q.smooth && ck) { const b = smoothBlock(p.pts, i); if (b || !ck.geo[i]) warns.push({ leg: i, msg: t("map.sm.stops") + " " + t(b || "map.sm.tight") }); } });
+    const where = x => `<b>${x.leg ? t("map.point") + " " + x.leg : t("map.start")}</b>`;
+    $("check").innerHTML = !ck ? "" : ck.issues.map(x => `<div class="issue bad" data-leg="${x.leg}">✕ ${where(x)} ${esc(x.msg)}</div>`).join("") +
+      warns.map(x => `<div class="issue warn" data-leg="${x.leg}">! ${where(x)} ${esc(x.msg)}</div>`).join("") +
+      (!ck.issues.length ? `<div class="issue ok">✓ ${t("map.ck.ok")} · ${ck.total.toFixed(2)} m</div>` : "");
+  }
+
+  $("steps").addEventListener("click", e => {
+    const row = e.target.closest(".pt[data-i]"); if (!row) return;
+    const i = +row.dataset.i, q = plan.pts[i];
+    const actEl = e.target.closest(".act"), k = actEl ? +actEl.dataset.k : -1;
+    const op = e.target.dataset.op, add = e.target.dataset.add;
+    if (add) {
+      edit();
+      const a = { a: add };
+      if (ACTIONS[add].servo) a.wait = true;
+      if (add === "wait") a.ms = 500;
+      if (add === "face") a.deg = Math.round(wrap180((P.ck ? P.ck.legs[i].heading : plan.start[2] / DEG) * DEG));
+      q.acts.push(a); changed(); return;
+    }
+    if (op === "dir") { edit(); q.rev = !q.rev; changed(); return; }
+    if (op === "del") return deletePoint(i);
+    if (op === "up") return movePoint(i, -1);
+    if (op === "down") return movePoint(i, 1);
+    if (op === "delact") { edit(); q.acts.splice(k, 1); changed(); return; }
+    if (op === "wait") { edit(); q.acts[k].wait = q.acts[k].wait === false; changed(); return; }
+    if (P.wp !== i && !["INPUT", "SELECT", "BUTTON", "LABEL"].includes(e.target.tagName)) { P.wp = i; renderSide(); draw(); }
+  });
+  $("steps").addEventListener("change", e => {
+    const row = e.target.closest(".pt[data-i]"); if (!row) return;
+    const q = plan.pts[+row.dataset.i], op = e.target.dataset.op, actEl = e.target.closest(".act");
+    edit();
+    if (op === "smooth") { q.smooth = e.target.checked; if (!q.smooth) delete q.r; }
+    else if (op === "speed") q.speed = Math.max(0, Math.min(100, +e.target.value || 0));
+    else if (actEl && op === "ms") q.acts[+actEl.dataset.k].ms = Math.max(0, Math.min(30000, +e.target.value || 0));
+    else if (actEl && op === "deg") q.acts[+actEl.dataset.k].deg = wrap180(+e.target.value || 0);
+    changed();
+  });
+  $("check").addEventListener("click", e => {
+    const el = e.target.closest("[data-leg]"); if (el) { P.wp = +el.dataset.leg; renderSide(); draw(); }
+  });
+  root.querySelectorAll("[data-pose]").forEach(b => b.onclick = () => {
+    edit();
+    const [x, y, th] = POSES[b.dataset.pose];
+    plan.start = [x, y, th]; plan.pts[0].x = x; plan.pts[0].y = y;
+    changed();
+  });
+  $("head").onchange = e => { edit(); plan.start[2] = wrap180(+e.target.value || 0); changed(); };
+  $("undo").onclick = undo; $("redo").onclick = redo;
+  $("smooth").onclick = () => {
+    const can = plan.pts.map((q, i) => i > 0 && i < plan.pts.length - 1 && !smoothBlock(plan.pts, i));
+    const on = can.some((c, i) => c && !plan.pts[i].smooth);
+    edit();
+    plan.pts.forEach((q, i) => { if (on ? can[i] : q.smooth) { q.smooth = on; if (!on) delete q.r; } });
+    changed();
+  };
+  $("clear").onclick = () => {
+    if (plan.pts.length < 2 || !confirm(t("map.clear.ask"))) return;
+    edit(); plan.pts.splice(1); P.wp = 0; changed();
+  };
+  root.querySelectorAll("[data-view]").forEach(c => c.onchange = () => {
+    P[c.dataset.view] = c.checked;
+    try { localStorage.setItem("robodock.mapview", JSON.stringify({ foot: P.foot, dist: P.dist })); } catch (e) {}
+    draw();
+  });
+
+  P.ck = check(plan);
+  renderSide();
+  resize();
+}

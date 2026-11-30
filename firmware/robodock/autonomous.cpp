@@ -133,48 +133,6 @@ static bool driveUntilColor(int colorId, int speed, long maxDegs, bool& found) {
   return true;
 }
 
-// ===========================================================================
-// Routines — TEST versions. All distances are placeholders: measure on the
-// real field (188 x 188 cm, see Season Rules §2) and update.
-// Never let a routine cross the white Center Line during auto (−100 / −300).
-// ===========================================================================
-
-// Tracking-line cube → Alliance Base (300 pts at Exploration end).
-// Start: robot in Robot Starting Zone, facing along the Tracking Line
-// toward the cube at its end.
-static void lineCubeToBase() {
-  bool found;
-  STEP(release());
-  // Distances are live-tunable from the web page (Tuning card).
-  STEP(driveUntilNear(get(Params::P_DRIVE_SPEED) / 2, get(Params::P_CUBE_MAX_DEGS), found));
-  if (!found) return;                                  // no cube: stay put
-  STEP(grab());
-  STEP(back(get(Params::P_CUBE_BACK_DEGS)));
-  STEP(turn(get(Params::P_CUBE_TURN_DEG)));
-  STEP(fwd(get(Params::P_CUBE_BASE_DEGS)));
-  STEP(release());
-  STEP(back(200));  // let go so the cube counts (must not be supported by robot)
-}
-
-// Simple motion check: forward, turn, return. Good first test on the mat.
-static void driveSquareTest() {
-  for (int i = 0; i < 4; i++) {
-    STEP(fwd(500));
-    STEP(turn(90));
-  }
-}
-
-// Mechanism check without driving.
-static void gripperTest() {
-  STEP(grab());
-  STEP(waitMs(500));
-  STEP(release());
-  UI::beep(1500, 80);
-}
-
-// Legal "do nothing" auto: robot stays parked in its Starting Zone.
-static void doNothing() {}
-
 // ---------------------------------------------------------------------------
 // Path follower (see autonomous.h). Headings here are odometry headings:
 // start frame, CCW positive, the same frame the simulator's editor uses.
@@ -384,19 +342,17 @@ void Auto::followPath(const PathStep* steps, int n) {
 
 const Auto::Routine Auto::LIST[] = {
   { "Manual drive", nullptr },          // first: see Auto::isManual
-  { "Cube->Base",  lineCubeToBase },
-  { "Square test", driveSquareTest },
-  { "Grip test",   gripperTest },
-  { "Do nothing",  doNothing },
   PATH_ROUTINES
 };
 const int Auto::COUNT = sizeof(Auto::LIST) / sizeof(Auto::LIST[0]);
 
-int Auto::count() { return COUNT + Slots::used(); }
+// Menu: LIST, the used slots, then "Match no auto" last.
+int Auto::count() { return COUNT + Slots::used() + 1; }
+bool Auto::isNoAuto(int i) { return i == count() - 1; }
 const char* Auto::name(int i) {
   if (i < COUNT) return LIST[i].name;
-  const char* n = Slots::name(Slots::slotOf(i - COUNT));
-  return n;
+  if (isNoAuto(i)) return "Match no auto";
+  return Slots::name(Slots::slotOf(i - COUNT));
 }
 
 // ---------------------------------------------------------------------------
@@ -405,7 +361,7 @@ Auto::Result Auto::run(int index, unsigned long activatedAt) {
 
   if (index < COUNT) {
     if (LIST[index].run) LIST[index].run();
-  } else {                                // a path slot from the website
+  } else if (!isNoAuto(index)) {                                // a path slot from the website
     static PathStep steps[Slots::MAX_STEPS];   // static: 320 B off the stack
     int n = Slots::read(Slots::slotOf(index - COUNT), steps);
     if (n) followPath(steps, n);

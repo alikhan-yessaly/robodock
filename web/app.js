@@ -1,6 +1,7 @@
 // robodock site: one page (no reloads), so a Bluetooth robot picked once stays
 // connected while you move between tabs, and reconnects without the picker.
 import { t, LANGS, getLang, setLang } from "./i18n.js";
+import { fieldEditor, planSteps, newPlan } from "./field.js";
 import { BleLink, UsbLink, DemoLink, Keys, login, startPairing, finishPairing } from "./link.js";
 import { DemoRobot } from "./demo.js";
 import { flash, canFlash, sha256 } from "./flash.js";
@@ -146,6 +147,7 @@ function render() {
   pageUpdate = null;
   const m = $("main");
   m.replaceChildren();
+  m.classList.toggle("wide", page === "paths");
   ({ start: pStart, install: pInstall, robot: pRobot, settings: pSettings, controller: pController,
      paths: pPaths, match: pMatch, help: pHelp })[page](m);
 }
@@ -577,76 +579,104 @@ async function sendSlot(i, data, name) {
   if (r.code !== 200) throw new Error(r.body);
 }
 
-let draft = (() => { try { return JSON.parse(localStorage.getItem("robodock.draft")); } catch (e) { return null; } })()
-  || { name: "My path", steps: [{ op: 0, flags: 0, a: 500, b: 0, speed: 0 }, { op: 2, flags: 0, a: 0, b: 0, speed: 0 }] };
+// The path being edited. With `plan` it is drawn on the field map and `steps`
+// follow from it; without, the steps are edited by hand.
+const mapDraft = () => { const plan = newPlan(); return { name: "My path", plan, steps: stepsOf(plan) }; };
+const stepsOf = plan => planSteps(plan).map(({ src, ...s }) => s);
+let draft = (() => {
+  try {
+    const d = JSON.parse(localStorage.getItem("robodock.draft"));
+    const oldDefault = d && !d.plan && JSON.stringify(d.steps) === '[{"op":0,"flags":0,"a":500,"b":0,"speed":0},{"op":2,"flags":0,"a":0,"b":0,"speed":0}]';
+    return oldDefault ? null : d;
+  } catch (e) { return null; }
+})() || mapDraft();
 const keepDraft = () => { try { localStorage.setItem("robodock.draft", JSON.stringify(draft)); } catch (e) {} };
 
 function pPaths(m) {
   m.append(h("h1", {}, t("paths.title")), h("p", { class: "lead" }, t("paths.lead")));
+  const mapCard = h("div", { class: "card wide" });
   const ed = h("div", { class: "card" });
   const pvBox = h("div", { class: "pv-box" });
   let pv = null, curRows = [];
   const redraw = () => {
     pv?.stop();
+    if (draft.plan) return;
     pv = preview(pvBox, draft.steps, { length: 200, width: 180,
       onStep: k => curRows.forEach((r, i) => r.classList.toggle("now", i === k)) });
   };
   const pvCard = h("div", { class: "card" }, h("h2", {}, t("paths.preview")), pvBox,
     h("div", { class: "row" }, h("button", { onclick: () => pv?.play() }, t("paths.play")),
       h("span", { class: "mut small" }, t("paths.preview.note"))));
+  const drawMap = () => {
+    pvCard.hidden = !!draft.plan;
+    if (!draft.plan) {
+      mapCard.replaceChildren(h("h2", {}, t("map.title")), h("p", { class: "mut" }, t("map.handmode")),
+        h("button", { onclick: () => { if (draft.steps.length && !confirm(t("map.redraw.ask"))) return; const d = mapDraft(); draft = { ...d, name: draft.name }; keepDraft(); drawMap(); drawEditor(); } }, t("map.draw")));
+      return;
+    }
+    const box = h("div");
+    mapCard.replaceChildren(h("h2", {}, t("map.title")), h("p", { class: "mut small" }, t("map.lead")), box);
+    fieldEditor(box, draft.plan, plan => { draft.steps = stepsOf(plan); keepDraft(); drawEditor(); });
+  };
+  const loadDraft = d => { draft = d; keepDraft(); drawMap(); drawEditor(); };
   const drawEditor = () => {
+    const fromMap = !!draft.plan;
     const name = h("input", { value: draft.name, maxlength: 15, oninput: () => { draft.name = name.value; keepDraft(); } });
     const rows = draft.steps.map((s, k) => {
-      const num = (key, lo, hi) => h("input", { type: "number", min: lo, max: hi, value: s[key], onchange: e => { s[key] = Math.max(lo, Math.min(hi, +e.target.value | 0)); keepDraft(); redraw(); } });
-      const op = h("select", { onchange: () => { s.op = +op.value; keepDraft(); drawEditor(); } }, OPS.map((o, i) => h("option", { value: i, selected: s.op === i }, t("pop." + o))));
-      const flag = (bit, key) => h("label", { class: "chk small" }, h("input", { type: "checkbox", checked: !!(s.flags & bit), onchange: e => { s.flags = e.target.checked ? s.flags | bit : s.flags & ~bit; keepDraft(); redraw(); } }), t("flag." + key));
+      const num = (key, lo, hi) => h("input", { type: "number", min: lo, max: hi, value: s[key], disabled: fromMap, onchange: e => { s[key] = Math.max(lo, Math.min(hi, +e.target.value | 0)); keepDraft(); redraw(); } });
+      const op = h("select", { disabled: fromMap, onchange: () => { s.op = +op.value; keepDraft(); drawEditor(); } }, OPS.map((o, i) => h("option", { value: i, selected: s.op === i }, t("pop." + o))));
+      const flag = (bit, key) => h("label", { class: "chk small" }, h("input", { type: "checkbox", disabled: fromMap, checked: !!(s.flags & bit), onchange: e => { s.flags = e.target.checked ? s.flags | bit : s.flags & ~bit; keepDraft(); redraw(); } }), t("flag." + key));
       const uses = { a: [0, 5, 6, 7].includes(s.op), b: [0, 7].includes(s.op), sp: [0, 7].includes(s.op) };
       return h("tr", {}, h("td", {}, k + 1), h("td", {}, op),
         h("td", {}, uses.a ? num("a", -32000, 32000) : ""), h("td", {}, uses.b ? num("b", -32000, 32000) : ""),
         h("td", {}, uses.sp ? num("speed", 0, 100) : ""),
         h("td", {}, s.op === 0 ? [flag(1, "rev"), flag(4, "flow")] : s.op === 7 ? flag(1, "rev") : s.op >= 1 && s.op <= 4 ? flag(2, "nowait") : ""),
-        h("td", {}, h("button", { onclick: () => { draft.steps.splice(k, 1); keepDraft(); drawEditor(); } }, "×")));
+        h("td", {}, fromMap ? "" : h("button", { onclick: () => { draft.steps.splice(k, 1); keepDraft(); drawEditor(); } }, "×")));
     });
     const slot = h("select", {}, [...Array(8)].map((_, i) => {
       const u = S.slots?.slots.find(s => s.i === i);
       return h("option", { value: i }, `${i + 1}: ${u ? u.name : t("paths.empty")}`);
     }));
-    const send = h("button", { class: "primary", disabled: S.state !== "on" }, t("paths.send"));
+    const tooMany = draft.steps.length > 40;
+    const send = h("button", { class: "primary", disabled: S.state !== "on" || tooMany || !draft.steps.length }, t("paths.send"));
     send.onclick = async () => {
       try {
-        if (!draft.steps.length) return;
-        await sendSlot(+slot.value, encodeSteps(draft.steps.slice(0, 40)), draft.name || "Path");
-        S.slots = await rj("/slots"); toast(t("paths.sent")); render();
+        await sendSlot(+slot.value, encodeSteps(draft.steps), draft.name || "Path");
+        S.slots = await rj("/slots"); S.params = await rj("/params"); toast(t("paths.sent")); render();
       } catch (e) { toast(e.message); }
     };
     ed.replaceChildren(h("h2", {}, t("paths.editor")),
       h("div", { class: "row" }, h("label", {}, t("paths.name")), name,
-        h("button", { onclick: async () => { const f = await pickFile(".json"); if (!f) return; try { const j = JSON.parse(await f.text()); draft = { name: j.name || "Path", steps: j.steps }; keepDraft(); drawEditor(); } catch (e) { toast(e.message); } } }, t("paths.open")),
+        h("button", { onclick: async () => { const f = await pickFile(".json"); if (!f) return; try { const j = JSON.parse(await f.text()); loadDraft({ name: j.name || "Path", steps: j.plan ? stepsOf(j.plan) : j.steps, plan: j.plan }); } catch (e) { toast(e.message); } } }, t("paths.open")),
         h("button", { onclick: () => download((draft.name || "path") + ".json", JSON.stringify({ robodock_path: 1, ...draft }, null, 1)) }, t("paths.save"))),
-      h("div", { class: "steps-wrap" }, h("table", {},
-        h("tr", {}, h("th", {}, "#"), h("th", {}, t("paths.col.op")), h("th", {}, t("paths.col.a")), h("th", {}, t("paths.col.b")), h("th", {}, t("paths.col.speed")), h("th", {}, t("paths.col.flags")), h("th")),
-        rows)),
-      h("div", { class: "row" },
-        draft.steps.length < 40 && h("button", { onclick: () => { draft.steps.push({ op: 0, flags: 0, a: 0, b: 0, speed: 0 }); keepDraft(); drawEditor(); } }, t("paths.add")),
-        h("span", { class: "mut small" }, `${draft.steps.length} / 40 ${t("paths.steps")}`)),
-      S.state === "on" ? h("div", { class: "row" }, slot, send) : h("p", { class: "mut small" }, t("settings.connect")));
+      S.state === "on" ? h("div", { class: "row" }, slot, send) : h("p", { class: "mut small" }, t("settings.connect")),
+      tooMany ? h("p", { class: "small", style: "color:var(--bad)" }, t("map.toomany", { n: draft.steps.length })) : "",
+      h("details", { open: !fromMap }, h("summary", {}, `${t("paths.steplist")} · ${draft.steps.length} / 40 ${t("paths.steps")}`),
+        fromMap && h("p", { class: "mut small" }, t("map.fromplan"), " ",
+          h("button", { onclick: () => { if (!confirm(t("map.detach.ask"))) return; delete draft.plan; keepDraft(); drawMap(); drawEditor(); } }, t("map.detach"))),
+        h("div", { class: "steps-wrap" }, h("table", {},
+          h("tr", {}, h("th", {}, "#"), h("th", {}, t("paths.col.op")), h("th", {}, t("paths.col.a")), h("th", {}, t("paths.col.b")), h("th", {}, t("paths.col.speed")), h("th", {}, t("paths.col.flags")), h("th")),
+          rows)),
+        !fromMap && h("div", { class: "row" },
+          draft.steps.length < 40 && h("button", { onclick: () => { draft.steps.push({ op: 0, flags: 0, a: 0, b: 0, speed: 0 }); keepDraft(); drawEditor(); } }, t("paths.add")))));
     curRows = rows;
     redraw();
   };
+  drawMap();
   drawEditor();
 
+  m.append(mapCard, ed, pvCard);
   if (S.state === "on" && S.slots) {
     const list = h("div", { class: "card" }, h("h2", {}, t("paths.slots")));
     for (let i = 0; i < S.slots.max; i++) {
       const u = S.slots.slots.find(s => s.i === i);
       list.append(h("div", { class: "row", style: "padding:4px 0;border-bottom:1px solid var(--line)" },
         h("b", {}, i + 1 + "."), h("span", { class: u ? "" : "mut" }, u ? `${u.name} · ${u.n} ${t("paths.steps")}` : t("paths.empty")),
-        u && h("button", { onclick: async () => { const s = await rj("/slot?i=" + i); draft = { name: s.name, steps: decodeSteps(unhex(s.d)) }; keepDraft(); drawEditor(); window.scrollTo(0, 0); } }, t("paths.edit")),
-        u && h("button", { class: "danger", onclick: async () => { await rx(`/slot?i=${i}&clear=1`); S.slots = await rj("/slots"); render(); } }, t("paths.delete"))));
+        u && h("button", { onclick: async () => { const s = await rj("/slot?i=" + i); loadDraft({ name: s.name, steps: decodeSteps(unhex(s.d)) }); window.scrollTo(0, 0); } }, t("paths.edit")),
+        u && h("button", { class: "danger", onclick: async () => { if (!confirm(t("paths.delete.ask").replace("{n}", u.name))) return; await rx(`/slot?i=${i}&clear=1`); S.slots = await rj("/slots"); S.params = await rj("/params"); render(); } }, t("paths.delete"))));
     }
     m.append(list);
   }
-  m.append(ed, pvCard);
 }
 
 function pMatch(m) {

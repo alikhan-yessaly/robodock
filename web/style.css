@@ -122,3 +122,42 @@ details { margin: 8px 0; } summary { cursor: pointer; font-weight: 500; }
 tr.now td { background: var(--acc-soft); }
 td label.chk { white-space: nowrap; }
 .card li { margin: 4px 0; }
+
+/* Paths: field map editor (field.js) */
+main.wide { max-width: 1320px; }
+.map-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+.map-bar .grow, .map .tools .grow { flex: 1; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; margin: 0; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on.r { background: #e5484d; color: #fff; } .seg button.on.b { background: #3b82f6; color: #fff; }
+.map-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 14px; align-items: start; }
+@media (max-width: 900px) { .map-grid { grid-template-columns: 1fr; } }
+.map-stage { position: relative; width: 100%; max-width: 820px; }
+.map-stage canvas { display: block; width: 100%; border-radius: 8px; touch-action: none; user-select: none; -webkit-user-select: none; }
+.map-tip { position: absolute; display: none; pointer-events: none; background: rgba(15,17,21,.92); color: #fff;
+  font: 12px ui-monospace, Menlo, monospace; padding: 3px 7px; border-radius: 6px; white-space: nowrap; z-index: 2; }
+.map-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.map-steps { display: flex; flex-direction: column; gap: 4px; max-height: 640px; overflow: auto; }
+.map .pt { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; cursor: pointer; }
+.map .pt.sel { border-color: var(--acc); background: var(--acc-soft); }
+.map .pt.bad { border-color: var(--bad); }
+.map .pt .main { display: flex; align-items: center; gap: 6px; }
+.map .badge { display: inline-grid; place-items: center; min-width: 22px; height: 22px; border-radius: 50%;
+  background: #1f2937; color: #facc15; font: 600 11px ui-monospace, Menlo, monospace; }
+.map .pt[data-i="0"] .badge { background: #facc15; color: #111; }
+.map .what { font-size: .9rem; }
+.map button.dir { padding: 1px 7px; font-size: .8rem; }
+.map button.dir.back { color: #c2410c; border-color: #fdba74; } .map button.dir.fwd { color: #a16207; border-color: #fde047; }
+.map .act { display: flex; align-items: center; gap: 6px; font-size: .85rem; padding: 2px 0 2px 26px; color: var(--ok); }
+.map .act.go { color: #0891b2; } .map .act.arc { color: #0891b2; }
+.map .act input { width: 5.5em; padding: 2px 4px; }
+.map .act .x { margin-left: auto; padding: 0 6px; border: 0; background: none; color: var(--mut); }
+.map .act button.wt { padding: 0 6px; font-size: .78rem; }
+.map .tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; padding-left: 26px; }
+.map .tools input { padding: 2px 4px; }
+.map .add { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 6px; padding-left: 26px; }
+.map .add button { padding: 2px 8px; font-size: .8rem; }
+.map-check .issue { font-size: .85rem; padding: 3px 0; cursor: pointer; }
+.map-check .bad { color: var(--bad); } .map-check .warn { color: var(--warn); } .map-check .ok { color: var(--ok); cursor: default; }
+.map details ul { padding-left: 18px; margin: 6px 0; }

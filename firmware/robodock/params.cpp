@@ -29,10 +29,10 @@ namespace {
     { "grip_close",     GRIP_CLOSE_DEF,  0,  180, 0 },
     { "arm_up",         ARM_UP_ANGLE,    0,  180, 0 },
     { "arm_down",       ARM_DOWN_ANGLE,  0,  180, 0 },
-    { "cube_max_degs",  1500,          100, 5000, 0 },
-    { "cube_back_degs", 300,             0, 3000, 0 },
-    { "cube_turn_deg",  90,           -360,  360, 0 },
-    { "cube_base_degs", 900,             0, 5000, 0 },
+    { "_unused1",       1500,          100, 5000, 0 },
+    { "_unused2",       300,             0, 3000, 0 },
+    { "_unused3",       90,           -360,  360, 0 },
+    { "_unused4",       900,             0, 5000, 0 },
     { "cal_wheel",  (int)(WHEEL_DIAMETER_MM * 100), 3000, 12000, 2, 1 },
     { "cal_track",  (int)(TRACK_WIDTH_MM * 10),      500,  3500, 1, 1 },
     { "cal_imu",    IMU_YAW_LEFT_POSITIVE ? 1 : -1,   -1,     1, 0, 1 },
@@ -131,6 +131,7 @@ int Params::minOf(int idx) { return TABLE[idx].lo; }
 int Params::maxOf(int idx) { return TABLE[idx].hi; }
 int Params::decOf(int idx) { return TABLE[idx].dec; }
 int Params::defOf(int idx) { return TABLE[idx].def; }
+bool Params::hidden(int idx) { return idx >= 0 && idx < COUNT && TABLE[idx].key[0] == '_'; }
 bool Params::isSetup(int idx) { return idx >= 0 && idx < COUNT && TABLE[idx].setup; }
 
 uint8_t Ports::motL, Ports::motR, Ports::grip, Ports::arm;

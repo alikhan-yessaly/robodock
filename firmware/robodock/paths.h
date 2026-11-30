@@ -1,5 +1,5 @@
 // Built-in paths: programs compiled into the firmware. They show in the robot's
-// program menu after the built-in routines, before the slots sent from the
+// program menu after "Manual drive", before the slots sent from the
 // website. Most teams only need website slots; add paths here to ship them
 // with your fork's firmware.
 //

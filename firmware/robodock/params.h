@@ -6,7 +6,8 @@
  * (pid_turn_p = 22750 with dec 3 means 22.750). Defaults come from config.h.
  * Add a parameter: add an enum entry here and a row in TABLE in params.cpp.
  * Key prefixes group them in the app: cal_ calibration, pid_ motor-board
- * PID gains, cube_ the Cube->Base routine, port_ / has_ wiring.
+ * PID gains, port_ / has_ wiring. Keys starting with _ are unused rows kept so
+ * stored values stay in place; they are hidden everywhere.
  */
 #pragma once
 #include <Arduino.h>
@@ -20,10 +21,10 @@ namespace Params {
     P_GRIP_CLOSE,
     P_ARM_UP,            // arm servo angles (moving the slider moves the arm)
     P_ARM_DOWN,
-    P_CUBE_MAX_DEGS,     // Cube->Base: max creep distance to the cube
-    P_CUBE_BACK_DEGS,    //             back off after grabbing
-    P_CUBE_TURN_DEG,     //             turn toward the Base
-    P_CUBE_BASE_DEGS,    //             drive to the Base
+    P_UNUSED_1,          // free rows (were an old built-in routine's); reuse
+    P_UNUSED_2,          // one by renaming it in params.cpp
+    P_UNUSED_3,
+    P_UNUSED_4,
     // calibration (Robot tab wizard writes these)
     P_CAL_WHEEL,         // wheel diameter, 0.01 mm
     P_CAL_TRACK,         // effective track width, 0.1 mm
@@ -74,6 +75,7 @@ namespace Params {
   // Setup params (ports, devices, calibration) are changed on the setup page
   // with the robot idle and take effect after a restart; the rest are live.
   bool isSetup(int idx);
+  bool hidden(int idx);    // key starts with _: not listed anywhere
   // Bumped by every set/load/reset, so code can notice a change cheaply.
   unsigned version();
   // True when the live values equal what EEPROM holds (nothing to Save).

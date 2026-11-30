@@ -209,8 +209,10 @@ static void paramsJson(Net::Out& o) {
   o.raw(",\"autos\":[");
   for (int i = 0; i < Auto::count(); i++) { if (i) o.ch(','); o.str(Auto::name(i)); }
   o.raw("],\"params\":[");
+  bool first = true;
   for (int i = 0; i < Params::COUNT; i++) {
-    if (i) o.ch(',');
+    if (Params::hidden(i)) continue;
+    if (!first) o.ch(','); first = false;
     o.ch('['); o.str(Params::key(i));
     o.ch(','); o.num(Params::get((Params::Id)i)); o.ch(','); o.num(Params::minOf(i));
     o.ch(','); o.num(Params::maxOf(i)); o.ch(','); o.num(Params::decOf(i));
@@ -228,8 +230,10 @@ static void describeJson(Net::Out& o) {
   o.raw(",\"proto\":"); o.num(PROTO_VERSION);
   o.raw(",\"fw\":");    o.str(BUILD_ID);
   o.raw(",\"params\":[");
+  bool first = true;
   for (int i = 0; i < Params::COUNT; i++) {
-    if (i) o.ch(',');
+    if (Params::hidden(i)) continue;
+    if (!first) o.ch(','); first = false;
     o.raw("{\"k\":"); o.str(Params::key(i));
     o.raw(",\"min\":"); o.num(Params::minOf(i));
     o.raw(",\"max\":"); o.num(Params::maxOf(i));
@@ -433,7 +437,7 @@ static void conCommand(String line) {
   }
   if (cmd == "params") {
     for (int i = 0; i < Params::COUNT; i++)
-      con(String(Params::key(i)) + " " + String(Params::get((Params::Id)i)));
+      if (!Params::hidden(i)) con(String(Params::key(i)) + " " + String(Params::get((Params::Id)i)));
     con("ok"); return;
   }
   if (cmd == "set" && n == 3) {
@@ -588,6 +592,7 @@ void loop() {
           UI::show("READY  " + String(MiniR4.PWR.getBattVoltage(), 2) + "V",
                    resetInMatch ? String("RESET: Manual drive")
                    : Auto::isManual(autoIndex) ? String("Manual drive")
+                   : Auto::isNoAuto(autoIndex) ? String("Match, no auto")
                                                : "Auto: " + String(Auto::name(autoIndex)),
                    Gamepad::connected() ? "Pad OK  \x1e=start" : "Pad NOT connected", l4);
         }

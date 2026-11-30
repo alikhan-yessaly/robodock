@@ -96,11 +96,29 @@ R2 gripper open, d-pad down ascend, square slow mode, select sensor screen.
 
 ## 5. Paths
 
-On the **Paths** page, build a list of steps (drive to a point, turn, arc,
-gripper, arm, wait) and send it to one of 8 slots. Points are in mm from where
+On the **Paths** page, draw the path on the **field map**: pick the starting
+zone (Red A / B, Blue A / B), click the mat to add points, drag them, and add
+gripper, arm, wait and turn actions at each point. Legs drive backwards by
+default (the arm leads); a point can be a smooth corner the robot drives as an
+arc. The map shows the robot's footprint along the path and marks in red where
+it would hit a base leg, a pillar or cross the Center Line. The robot outline
+is approximate, so try new paths slowly on the real field.
+
+The map turns the drawing into the list of steps the robot gets (drive to a
+point, turn, arc, gripper, arm, wait); you can also edit that list by hand.
+Send it to one of 8 slots. Points are in mm from where
 the robot stands when the program starts: x forward, y left. The robot checks
 every upload with a CRC, so a damaged path never runs. Sent paths appear in
-the robot's program menu (DOWN button) after the built-in programs.
+the robot's program menu (DOWN button); **Delete** takes one off the robot and
+off the menu.
+
+The menu is:
+
+- **Manual drive**: drive with the MJ5, no match clock.
+- your paths, in slot order: each one runs as a match (the path in the
+  autonomous period, then teleop on the match clock).
+- **Match no auto**: a match with no autonomous movement (the robot waits,
+  then teleop on the match clock with the end-of-match beeps).
 
 ## 6. Match mode
 

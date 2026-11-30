@@ -119,7 +119,7 @@ Actions and macro ops are listed by name in `/describe` (`binds.actions`,
 ### Path slots
 
 8 slots of up to 40 steps each. A used slot appears in the robot's program
-menu after the built-in programs.
+menu, between "Manual drive" and "Match no auto"; clearing it removes it.
 
 | Request | Reply |
 | --- | --- |
@@ -187,7 +187,6 @@ site without changes there, as long as `PROTO_VERSION` stays the same.
 | `near_mm` | 20..500 | distance sensor "object near" threshold |
 | `grip_open`, `grip_close` | 0..180° | gripper servo angles |
 | `arm_up`, `arm_down`, `arm_dip`, `arm_ascend` | 0..180° | arm servo angles |
-| `cube_*` | | built-in cube routine distances (encoder degrees) and turn |
 | `cal_wheel` | 30.00..120.00 mm | wheel diameter (setup) |
 | `cal_track` | 50.0..350.0 mm | distance between the wheels (setup) |
 | `cal_imu`, `cal_enc_l`, `cal_enc_r` | −1 / 1 | gyro and encoder directions (setup) |
