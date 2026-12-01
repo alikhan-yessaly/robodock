@@ -3,7 +3,7 @@
 LogOut Log;
 
 namespace {
-  const unsigned long RING = 1024;
+  const unsigned long RING = 512;    // the site polls often; 512 B holds a boot's worth
   char ring[RING];
   unsigned long total = 0;   // bytes ever written
 }

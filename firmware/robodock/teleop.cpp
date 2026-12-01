@@ -1,8 +1,15 @@
 #include "teleop.h"
 #include "net.h"
 #include "binds.h"
+#include "params.h"
 
 static bool slowOn = false;
+// Param value -> stick reading: 1 LX, 2 LY, 3 RX, 4 RY; negative reverses, 0 = none.
+static int stickAxis(int a) {
+  int n = a < 0 ? -a : a;
+  int v = n == 1 ? Gamepad::lx() : n == 2 ? Gamepad::ly() : n == 3 ? Gamepad::rx() : n == 4 ? Gamepad::ry() : 0;
+  return a < 0 ? -v : v;
+}
 bool Teleop::slow() { return slowOn; }
 
 void Teleop::step(bool allowWeb) {
@@ -14,10 +21,11 @@ void Teleop::step(bool allowWeb) {
     return;
   }
 
-  // Buttons do what the bindings say (binds.h); the sticks always drive.
+  // Buttons do what the bindings say (binds.h); the sticks drive as the
+  // stick_fwd / stick_turn params say.
   if (Binds::pressed(Binds::SLOW)) slowOn = !slowOn;
-  int power = Gamepad::ly();
-  int steer = Gamepad::rx();
+  int power = stickAxis(Params::get(Params::P_STICK_FWD));
+  int steer = stickAxis(Params::get(Params::P_STICK_TURN));
   if (slowOn) {
     power = power * SLOW_PERCENT / 100;
     steer = steer * SLOW_PERCENT / 100;

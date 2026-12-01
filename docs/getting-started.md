@@ -87,10 +87,13 @@ later connections need only the Connect click.
   name (A–Z, 0–9, _, up to 8, like ARM or WRIST), its position at start, its
   angle limits and how long a move takes. A role tells Grab which servo is the
   gripper (needs positions OPEN and CLOSED) and which is the arm (UP, DOWN, DIP;
-  ASCEND to hang). Paths and buttons refer to servos and positions by name.
-- **Tuning** panel (applies at once): speeds; for each servo its named
-  positions (up to 6: rename, add, delete; drag an angle and the servo follows,
-  **Go** moves it there) and a "try an angle" slider; sensor thresholds; curve and PID settings fold under
+  ASCEND to hang; one button adds the positions a role needs). Each servo card
+  also lists its named positions (up to 6: rename, add, delete; drag an angle
+  and the real servo follows, **Go** moves it there, while the robot is idle or
+  in free play) and a "try an angle" slider. Paths and buttons refer to servos
+  and positions by name. **Save to robot** keeps them after power-off.
+- **Tuning** panel (applies at once): speeds; the same servo positions, for
+  quick changes at practice; sensor thresholds; curve and PID settings fold under
   their own headings. **Save to robot** in the toolbar keeps them after
   power-off; a dot on it means something isn't saved yet.
 - Line sensor, in the **Robot** panel: **Calibrate**, slide it over the line
@@ -102,7 +105,13 @@ In the **Controller** panel, every button is listed with what it does; pick
 another action from its list, or click a button in the drawing to jump to it.
 **Servo → position** moves a servo to one named position; **Servo: switch
 between two positions** toggles between two on each press. Held buttons light up in the drawing. Triangle (start the program) and
-circle (emergency stop) are fixed by the LOM rules; the sticks always drive.
+circle (emergency stop) are fixed by the LOM rules. L3 / R3 are the sticks
+pressed down; the MODE (logo) button only switches the MJ5 between analog and
+digital and can't be bound (keep it in analog, LED solid).
+
+**Sticks** picks which stick moves drive: left drives and right turns (the
+default), the other way round, or one stick for both. You can also pick each
+axis yourself and reverse it. Arrows on the drawing show the current choice.
 
 Only the macros in use are shown; **New macro** adds one. A macro is up to 8 steps: servo to a position, Grab, wait, beep. Bind a button to Macro 1-4
 to run it while driving; press the button again to stop it.

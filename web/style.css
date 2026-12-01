@@ -241,12 +241,41 @@ th { font-weight: 500; color: var(--mut); }
 svg text { font-family: system-ui, sans-serif; }
 .pad svg { width: 100%; display: block; margin: 4px auto; }
 .pad .b { cursor: pointer; outline: none; }
-.pad .b rect, .pad .b circle { fill: var(--panel); stroke: var(--mut); stroke-width: 1.5; }
-.pad .b text { fill: var(--fg); font-size: 11px; pointer-events: none; }
+.pad .b .k { fill: var(--panel); stroke: var(--mut); stroke-width: 1.5; transition: fill .1s; }
+.pad .b text { fill: var(--fg); font: 600 10px var(--mono); pointer-events: none; }
+.pad .b .g { fill: none; stroke: var(--acc); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.pad .b .g.thin { stroke-width: 1.6; } .pad .b .g.fill { fill: var(--acc); stroke: none; }
+.pad .b.unused .g { stroke: var(--mut); opacity: .55; } .pad .b.unused .g.fill { fill: var(--mut); }
 .pad .b.unused text { fill: var(--mut); }
-.pad .b.sel rect, .pad .b.sel circle, .pad .b:focus-visible rect, .pad .b:focus-visible circle { stroke: var(--acc); stroke-width: 3; }
-.pad .b.held rect, .pad .b.held circle { fill: var(--hold); }
-.pad .b.fixed rect, .pad .b.fixed circle { stroke-dasharray: 3 3; }
+.pad .b.sel .k, .pad .b:focus-visible .k { stroke: var(--acc); stroke-width: 3; }
+.pad .b:hover .k { stroke: var(--acc); }
+.pad .b.held .k { fill: var(--hold); }
+.pad .b.fixed .k { stroke-dasharray: 3 3; }
+.pad .b .k.sh { fill: color-mix(in srgb, var(--fg) 82%, var(--bg)); stroke: none; }
+.pad .b .k.sh.front { fill: color-mix(in srgb, var(--fg) 65%, var(--bg)); }
+.pad .b .k.sh + text { fill: var(--bg); }
+.pad .b.sel .k.sh, .pad .b:focus-visible .k.sh { stroke: var(--acc); stroke-width: 3; }
+.pad .b.held .k.sh { fill: var(--hold); }
+.pad .b .k.cap { fill: color-mix(in srgb, var(--fg) 85%, var(--bg)); stroke: none; }
+.pad .b.sel .k.cap, .pad .b:focus-visible .k.cap { stroke: var(--acc); stroke-width: 3; }
+.pad .b.held .k.cap { fill: var(--hold); }
+.pad .cap2 { fill: none; stroke: color-mix(in srgb, var(--bg) 25%, transparent); stroke-width: 1.5; pointer-events: none; }
+.pad .b text.on-cap { fill: var(--bg); }
+.pad .b text.pl { font-size: 7.5px; letter-spacing: .04em; }
+.pad .ring { fill: color-mix(in srgb, var(--panel) 60%, var(--bg)); stroke: var(--line); stroke-width: 1.5; }
+.pad .x-deco { fill: none; stroke: var(--line); stroke-width: 5; stroke-linecap: round; opacity: .7; }
+.pad .brand-mj { fill: var(--mut); font: 700 11px var(--mono); letter-spacing: .12em; }
+.pad .mode circle { fill: var(--panel); stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 2 2; }
+.pad .mode text { fill: var(--mut); font: 700 10px var(--mono); }
+.pad .ax { pointer-events: none; }
+.pad .ax.f, .stkico .f { fill: var(--acc); stroke: var(--acc); } .pad .ax.t, .stkico .t { fill: var(--warn); stroke: var(--warn); }
+.stkpre { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin-bottom: 8px; }
+.stkpre button { display: flex; align-items: center; gap: 8px; text-align: left; font-size: .85rem; padding: 6px 8px; }
+.stkpre button.on { background: var(--acc-soft); border-color: var(--acc); }
+.stkico svg { width: 48px; height: 22px; display: block; } .stkico circle { fill: none; stroke: var(--mut); stroke-width: 1.5; }
+.stkico path { stroke-width: 2.5; stroke-linecap: round; }
+.stkdot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; } .stkdot.f { background: var(--acc); } .stkdot.t { background: var(--warn); }
+.pctl label.chk { font-size: .85rem; white-space: nowrap; }
 .pad .body { fill: var(--bg); stroke: var(--line); stroke-width: 2; }
 .binds { display: flex; flex-direction: column; gap: 2px; }
 .bind { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: var(--r); }
@@ -262,10 +291,29 @@ svg text { font-family: system-ui, sans-serif; }
 .mrow { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
 .mrow select { flex: 1; min-width: 0; padding: 3px 6px; }
 .mrow .num { width: 4.5rem; padding: 3px 6px; }
-.board svg { width: 100%; display: block; }
-.board .pcb { fill: #1f5130; } .board .port rect { fill: #222; stroke: #999; }
-.board .port text { fill: #fff; font-size: 11px; } .board .port .lab { fill: var(--fg); font-size: 11px; }
-.board .port.used rect { fill: var(--acc); stroke: var(--acc); }
+.board svg { width: 100%; max-width: 440px; display: block; margin: 0 auto; font-family: var(--mono); }
+.board .rail { fill: #1f8a8c; } .board .hole { fill: var(--bg); }
+.board .shell { fill: #eeeae2; stroke: #d6cfc2; stroke-width: 2; }
+.board .blk { fill: none; stroke: #2b7f86; stroke-width: 2; }
+.board .tab, .board .tri, .board .bar { fill: #2b7f86; } .board .tabt, .board .bart { fill: #fff; font: 700 15px var(--mono); }
+.board .bart.v { font-size: 13px; letter-spacing: .12em; }
+.board .jst { fill: #f6f1e6; stroke: #b4a88f; stroke-width: 2; } .board .pin { fill: #d9cfb8; }
+.board .hdr { fill: #1d1d1d; } .board .hpin { fill: #555; }
+.board .silk { fill: #2b5f66; font: 700 12px var(--mono); } .board .onum { fill: #f26b3a; font: 700 16px var(--mono); }
+.board .led { fill: none; stroke: #2b7f86; stroke-width: 2; }
+.board .arm { fill: #6b6f86; } .board .mtx { fill: #5d6177; font: 900 34px var(--mono); letter-spacing: .04em; } .board .mtx2 { fill: #5d6177; font: 700 9px var(--mono); letter-spacing: .3em; }
+.board .partner { fill: #b9b0a0; font: 600 13px var(--mono); }
+.board .ard { fill: none; stroke: #4c9aa0; stroke-width: 9; } .board .ardm { stroke: #4c9aa0; stroke-width: 5; fill: none; }
+.board .ardt { fill: #4c9aa0; font: 900 22px var(--mono); letter-spacing: .06em; }
+.board .edu { fill: #f58d62; } .board .edut { fill: #fde6da; font: 800 14px var(--mono); letter-spacing: .14em; }
+.board .pwr { fill: none; stroke: #2b7f86; stroke-width: 3.5; stroke-linecap: round; }
+.board .key { fill: #f3efe7; stroke: #cfc7b8; stroke-width: 2; } .board .oled { fill: #2a2a2e; } .board .scr { fill: #d8d2f2; }
+.board .bport.used .jst, .board .bport.used .hdr { fill: var(--acc); stroke: var(--acc); }
+.board .bport.used .pin, .board .bport.used .hpin { fill: color-mix(in srgb, var(--acc) 45%, #fff); }
+.board .bport.hi .jst, .board .bport.hi .hdr { stroke: var(--hot, #f26b3a); stroke-width: 5; }
+.blegend { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 8px 0 4px; }
+.blegend .bl { font-size: .85rem; padding: 3px 8px; border: 1px solid var(--acc); border-radius: 999px; background: var(--acc-soft); cursor: default; }
+.blegend .bl b { color: var(--acc); font-family: var(--mono); }
 
 /* map (field.js) */
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
@@ -372,3 +420,5 @@ svg text { font-family: system-ui, sans-serif; }
 .map .act.lost .svsel { border-color: var(--bad); }
 .bctl:has(.svsel) > select:first-child { flex-basis: 100%; }
 .tag.beta { color: var(--acc); border-color: var(--acc); margin-right: 8px; }
+.svposwrap { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.svposh { text-transform: uppercase; letter-spacing: .08em; margin-bottom: 4px; }

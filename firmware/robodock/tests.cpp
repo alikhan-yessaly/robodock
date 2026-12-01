@@ -4,16 +4,19 @@
 #include "params.h"
 #include "odom.h"
 #include "log.h"
+#include "store.h"
 
 // ===========================================================================
 // Recorder: filled from Odom::update (which already reads both encoders and
 // the yaw), so recording costs no extra trips to the lower controller.
 // 100 samples x 10 B = 1 KB (2 s at 20 ms; pass a longer period for longer
-// tests). The R4 has 32 KB of RAM; BLE and the flash write buffer need the rest.
+// tests), kept in the flash write buffer (Store::scratch) to save RAM.
 // ===========================================================================
 namespace {
   const int REC_N = 100;
-  Rec::Sample buf[REC_N];
+  static_assert(REC_N * sizeof(Rec::Sample) <= Store::SCRATCH, "recorder does not fit the scratch buffer");
+  // Samples live in Store's shared 1 KB buffer; a flash write may take it back.
+  Rec::Sample* buf() { return (Rec::Sample*)Store::scratch(); }
   int recN = 0;
   bool recOn = false;
   unsigned long recT0 = 0, recLast = 0;
@@ -25,6 +28,7 @@ namespace {
 
 void Rec::start(uint16_t periodMs) {
   recN = 0;
+  Store::scratchHeld = true;
   recOn = true;
   recPeriod = periodMs;
   recT0 = millis();
@@ -35,16 +39,19 @@ void Rec::start(uint16_t periodMs) {
 }
 void Rec::stop() { recOn = false; }
 void Rec::mark(int l, int r) { markL = (int8_t)constrain(l, -100, 100); markR = (int8_t)constrain(r, -100, 100); }
-int Rec::count() { return recN; }
-const Rec::Sample& Rec::at(int i) { return buf[constrain(i, 0, REC_N - 1)]; }
+int Rec::count() {
+  if (!Store::scratchHeld) recN = 0, recOn = false;   // a flash write took the buffer
+  return recN;
+}
+const Rec::Sample& Rec::at(int i) { return buf()[constrain(i, 0, REC_N - 1)]; }
 
 void Rec::sample(long l, long r, float yaw) {
-  if (!recOn || recN >= REC_N) return;
+  if (!recOn || !Store::scratchHeld || recN >= REC_N) return;
   unsigned long t = millis() - recT0;
   if (recN && t - recLast < recPeriod) return;
   if (recFirst) { recFirst = false; recL0 = l; recR0 = r; }
   recLast = t;
-  buf[recN++] = { (uint16_t)t, markL, markR, (int16_t)constrain(l - recL0, -32000L, 32000L),
+  buf()[recN++] = { (uint16_t)t, markL, markR, (int16_t)constrain(l - recL0, -32000L, 32000L),
                   (int16_t)constrain(r - recR0, -32000L, 32000L), (int16_t)lroundf(yaw * 10) };
 }
 

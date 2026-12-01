@@ -509,14 +509,21 @@ function showPanel(p, user) {
   map?.resize();
 }
 function closeSheet() { document.body.classList.remove("panel-open"); }
+let lastPanel = null;
 function renderPanel() {
   panelUpdate = null;
   const el = $("panel");
+  // Redrawing the same panel (after + position, a role change, a robot update...)
+  // keeps where the user had scrolled to; opening another panel starts at the top.
+  const old = el.querySelector(".pbody");
+  const keep = old && lastPanel === UI.panel ? old.scrollTop : 0;
+  lastPanel = UI.panel;
   if (!UI.panel) { el.replaceChildren(); return; }
   const body = h("div", { class: "pbody" });
   el.replaceChildren(h("div", { class: "phead" }, h("h2", {}, t("panel." + UI.panel)),
     h("button", { class: "ico-btn", "aria-label": t("common.close"), title: t("common.close"), onclick: () => narrow() ? closeSheet() : showPanel(null) }, icEl("x"))), body);
   ({ paths: pPaths, tuning: pTuning, setup: pSetup, controller: pController, robot: pRobot })[UI.panel](body);
+  if (keep) body.scrollTop = keep;
   panelUpdate?.();
 }
 function needRobot(m) {
@@ -632,7 +639,7 @@ function pTuning(m) {
     else m.append(section(t("grp." + g.id), rows));
   }
   // anything a fork added that this site doesn't know yet
-  const extra = S.desc.params.filter(d => d.kind === "live" && !used.has(d.k) && !d.k.startsWith("port_"));
+  const extra = S.desc.params.filter(d => d.kind === "live" && !used.has(d.k) && !d.k.startsWith("port_") && !GROUPS.controller.includes(d.k));
   if (extra.length) m.append(h("details", { class: "sec adv" }, h("summary", {}, t("grp.other")), extra.map(d => paramRow(d.k))));
 }
 
@@ -658,7 +665,9 @@ function pSetup(m) {
   const extra = S.desc.params.filter(d => d.kind === "setup" && !known.has(d.k));
   if (extra.length) m.append(h("details", { class: "sec adv" }, h("summary", {}, t("grp.other")), extra.map(d => paramRow(d.k))));
   drawBoard();
+  const prevU = panelUpdate;   // servo cards mark their current position
   panelUpdate = () => {
+    prevU?.();
     const tt = S.status?.test;
     if (!tt || tt[1] !== "pulse" || tt[0] === seq || !tt[2]) return;
     seq = tt[0];
@@ -696,55 +705,67 @@ function angleCtl(v, lo, hi, onSet) {
   return { num, rng, set };
 }
 
-function servoTuning(m) {
-  const cat = S.servos.servos;
-  const rows = [];   // [s, p, row el]
-  cat.forEach((c, s) => {
-    if (!c.name) return;
-    const sec = section("");
-    sec.append(h("h3", {}, c.name, h("small", { class: "mut" }, " · RC" + (s + 1) + (c.role ? " · " + SV.ROLES[c.role] : ""))));
-    // try any angle (the servo moves, nothing is kept)
-    const tryA = angleCtl(S.status?.servos?.[s]?.[1] ?? 90, c.lo, c.hi, a => later("try" + s, () => rx(`/servo?s=${s}&a=${a}`)));
-    sec.append(h("div", { class: "param" }, h("div", { class: "ptop" }, h("label", { class: "pl" }, t("sv.try")), h("div", { class: "pctl" }, tryA.num, h("span", { class: "unit" }, "°"))),
-      h("div", { class: "prow" }, tryA.rng)));
-    const list = h("div", { class: "svpos" });
-    c.pos.forEach(([name, ang], p) => {
-      if (!name) return;
-      const go = () => rx(`/servo?s=${s}&p=${p}`);
-      const A = angleCtl(ang, c.lo, c.hi, a => {
-        c.pos[p][1] = a; svDirty();
-        later(`pos${s}.${p}`, async () => {
-          await rx(`/pos?s=${s}&p=${p}&a=${a}`);
-          if (S.status?.servos?.[s]?.[0] !== p) go();   // show it: move there while tuning
-        });
+// A servo's positions: try any angle, then each named position with its
+// angle, Go (moves the real servo now), rename and delete, plus "+ position".
+// Setting an angle also moves the servo there, so the result shows on the robot.
+// Used on Setup (each servo card) and Tuning. rows collects [s, p, el] so the
+// panel can mark the position the servo is at.
+function servoPosEditor(c, s, rows) {
+  const out = [];
+  const tryA = angleCtl(S.status?.servos?.[s]?.[1] ?? 90, c.lo, c.hi, a => later("try" + s, () => rx(`/servo?s=${s}&a=${a}`)));
+  out.push(h("div", { class: "param" }, h("div", { class: "ptop" }, h("label", { class: "pl" }, t("sv.try")), h("div", { class: "pctl" }, tryA.num, h("span", { class: "unit" }, "°"))),
+    h("div", { class: "prow" }, tryA.rng)));
+  const list = h("div", { class: "svpos" });
+  c.pos.forEach(([name, ang], p) => {
+    if (!name) return;
+    const go = async () => { const r = await rx(`/servo?s=${s}&p=${p}`); if (r.code !== 200) toast(r.body, true); };
+    const A = angleCtl(ang, c.lo, c.hi, a => {
+      c.pos[p][1] = a; svDirty();
+      later(`pos${s}.${p}`, async () => {
+        await rx(`/pos?s=${s}&p=${p}&a=${a}`);
+        go();   // show it: move there while tuning (re-sent so a new angle applies)
       });
-      const nm = h("input", { type: "text", class: "svname", value: name, maxlength: 8, spellcheck: false, autocapitalize: "characters", "aria-label": t("sv.posname") });
-      nm.oninput = () => { const v = cleanName(nm.value); if (v !== nm.value) nm.value = v; };
-      nm.onchange = () => {
-        const v = cleanName(nm.value);
-        if (!v || v === c.pos[p][0]) { nm.value = c.pos[p][0]; return; }
-        svReq(`/pos?s=${s}&p=${p}&name=${v}`, () => { c.pos[p][0] = v; });
-      };
-      const del = h("button", { class: "ico-btn", title: t("paths.delete"), "aria-label": t("paths.delete"), onclick: () => {
-        if (!confirm(t("sv.pos.del", { n: c.pos[p][0] }))) return;
-        svReq(`/pos?s=${s}&p=${p}&name=`, () => { c.pos[p] = ["", 0]; renderPanel(); });
-      } }, icEl("x"));
-      const row = h("div", { class: "param svp" }, h("div", { class: "ptop" }, nm, h("div", { class: "pctl" }, A.num, h("span", { class: "unit" }, "°"),
-        h("button", { class: "small", title: t("sv.go.tip"), onclick: go }, t("sv.go")), del)), h("div", { class: "prow" }, A.rng));
-      rows.push([s, p, row]);
-      list.append(row);
     });
-    sec.append(list);
-    const free = c.pos.findIndex(q => !q[0]);
-    if (free >= 0) sec.append(h("button", { class: "link small", onclick: () => {
-      let n = 1; while (c.pos.some(q => q[0] === "POS" + n)) n++;
-      const a = S.status?.servos?.[s]?.[1] ?? 90;
-      svReq(`/pos?s=${s}&p=${free}&name=POS${n}&a=${a}`, () => { c.pos[free] = ["POS" + n, a]; renderPanel(); });
-    } }, "+ " + t("sv.pos.add")));
-    m.append(sec);
+    const nm = h("input", { type: "text", class: "svname", value: name, maxlength: 8, spellcheck: false, autocapitalize: "characters", "aria-label": t("sv.posname") });
+    nm.oninput = () => { const v = cleanName(nm.value); if (v !== nm.value) nm.value = v; };
+    nm.onchange = () => {
+      const v = cleanName(nm.value);
+      if (!v || v === c.pos[p][0]) { nm.value = c.pos[p][0]; return; }
+      svReq(`/pos?s=${s}&p=${p}&name=${v}`, () => { c.pos[p][0] = v; });
+    };
+    const del = h("button", { class: "ico-btn", title: t("paths.delete"), "aria-label": t("paths.delete"), onclick: () => {
+      if (!confirm(t("sv.pos.del", { n: c.pos[p][0] }))) return;
+      svReq(`/pos?s=${s}&p=${p}&name=`, () => { c.pos[p] = ["", 0]; renderPanel(); });
+    } }, icEl("x"));
+    const row = h("div", { class: "param svp" }, h("div", { class: "ptop" }, nm, h("div", { class: "pctl" }, A.num, h("span", { class: "unit" }, "°"),
+      h("button", { class: "small", title: t("sv.go.tip"), onclick: go }, t("sv.go")), del)), h("div", { class: "prow" }, A.rng));
+    rows.push([s, p, row]);
+    list.append(row);
   });
-  if (SV.byRole("arm") >= 0 && SV.byRole("gripper") >= 0)
-    m.append(section("", h("div", { class: "row" }, h("button", { onclick: () => rx("/servo?grab=1") }, t("op2.grab")), h("span", { class: "mut small" }, t("sv.grab.h")))));
+  out.push(list);
+  const add = async names => {   // new positions at the servo's current angle (or the kit's, for role names)
+    const kit = SV.factory().find(f => f.role === c.role)?.pos || [];
+    for (const n of names) {
+      const free = c.pos.findIndex(q => !q[0]);
+      if (free < 0) break;
+      const a = Math.max(c.lo, Math.min(c.hi, kit.find(q => q[0] === n)?.[1] ?? S.status?.servos?.[s]?.[1] ?? 90));
+      if (!await svReq(`/pos?s=${s}&p=${free}&name=${n}&a=${a}`, () => { c.pos[free] = [n, a]; })) return;
+    }
+    renderPanel();
+  };
+  const need = SV.ROLE_POS[SV.ROLES[c.role]]?.filter(n => !c.pos.some(q => q[0] === n)) || [];
+  const freeN = c.pos.filter(q => !q[0]).length;
+  const btns = h("div", { class: "row" });
+  if (need.length && freeN) btns.append(h("button", { class: "small", onclick: () => add(need) }, "+ " + need.join(", ")));
+  if (freeN) btns.append(h("button", { class: "link small", onclick: () => {
+    let n = 1; while (c.pos.some(q => q[0] === "POS" + n)) n++;
+    add(["POS" + n]);
+  } }, "+ " + t("sv.pos.add")));
+  out.push(btns);
+  return out;
+}
+// mark the position each servo is at (after the panel's own update)
+function markServoRows(rows) {
   const prev = panelUpdate;
   panelUpdate = () => {
     prev?.();
@@ -752,9 +773,25 @@ function servoTuning(m) {
   };
 }
 
-function servoSetup(onChange) {
-  const sec = section(t("sv.title"), h("p", { class: "mut small" }, t("sv.lead")));
+function servoTuning(m) {
   const cat = S.servos.servos;
+  const rows = [];   // [s, p, row el]
+  cat.forEach((c, s) => {
+    if (!c.name) return;
+    const sec = section("");
+    sec.append(h("h3", {}, c.name, h("small", { class: "mut" }, " · RC" + (s + 1) + (c.role ? " · " + SV.ROLES[c.role] : ""))));
+    sec.append(...servoPosEditor(c, s, rows));
+    m.append(sec);
+  });
+  if (SV.byRole("arm") >= 0 && SV.byRole("gripper") >= 0)
+    m.append(section("", h("div", { class: "row" }, h("button", { onclick: () => rx("/servo?grab=1") }, t("op2.grab")), h("span", { class: "mut small" }, t("sv.grab.h")))));
+  markServoRows(rows);
+}
+
+function servoSetup(onChange) {
+  const sec = section(t("sv.title"), h("p", { class: "mut small" }, t("sv.lead")), h("p", { class: "mut small" }, t("sv.move.h")));
+  const cat = S.servos.servos;
+  const rows = [];
   const field = (lab, el) => h("label", { class: "svf" }, h("span", { class: "mut small" }, lab), el);
   cat.forEach((c, s) => {
     const cfg = (q, after) => svReq(`/servocfg?s=${s}&${q}`, () => { after(); onChange?.(); });
@@ -776,9 +813,11 @@ function servoSetup(onChange) {
         field(t("sv.lo"), num(c.lo, 0, 180, "lo")), field(t("sv.hi"), num(c.hi, 0, 180, "hi")), field(t("sv.ms"), num(c.ms, 0, 3000, "ms"))));
       const need = SV.ROLE_POS[SV.ROLES[c.role]]?.filter(n => !c.pos.some(q => q[0] === n));
       if (need?.length) box.append(h("p", { class: "msg warn small" }, t("sv.needpos", { r: SV.ROLES[c.role], n: need.join(", ") })));
+      box.append(h("div", { class: "svposwrap" }, h("div", { class: "mut small svposh" }, t("sv.positions")), ...servoPosEditor(c, s, rows)));
     }
     sec.append(box);
   });
+  markServoRows(rows);
   return sec;
 }
 
@@ -847,7 +886,7 @@ function pController(m) {
     list.querySelectorAll(".bind").forEach(r => r.classList.toggle("held", !!(held & (1 << +r.dataset.b))));
   };
   draw();
-  m.append(h("p", { class: "mut small" }, t("ctl.lead")), pad, section(t("ctl.buttons"), list,
+  m.append(h("p", { class: "mut small" }, t("ctl.lead")), pad, h("p", { class: "mut small" }, t("ctl.sticks")), sticksSection(drawPadOnly), section(t("ctl.buttons"), list,
     h("div", { class: "row" }, h("button", { onclick: async () => { if (!confirm(t("ctl.defaults.ask"))) return; await rx("/bind?defaults=1"); S.binds = await rj("/binds"); draw(); } }, t("ctl.defaults")))));
   // macros: the ones in use, plus "new"
   const mc = section(t("ctl.macros"), h("p", { class: "mut small" }, t("ctl.macros.lead")));
@@ -861,6 +900,38 @@ function pController(m) {
   drawMacros();
   m.append(mc);
 }
+// Which stick axis drives and which turns (params stick_fwd / stick_turn):
+// 1 left X, 2 left Y, 3 right X, 4 right Y; negative = reversed, 0 = none.
+const STICK_PRESETS = [["stk.p.split", 2, 3], ["stk.p.swap", 4, 1], ["stk.p.left", 2, 1], ["stk.p.right", 4, 3]];
+function stickIcon(f, tr) {   // two small sticks with the axes they use
+  const ln = (a, cls) => { if (!a) return ""; const n = Math.abs(a), cx = n <= 2 ? 11 : 37;
+    return n % 2 ? `<path class="${cls}" d="M${cx - 7} 11H${cx + 7}"/>` : `<path class="${cls}" d="M${cx} 4V18"/>`; };
+  return h("span", { class: "stkico", html: `<svg viewBox="0 0 48 22" aria-hidden="true"><circle cx="11" cy="11" r="9"/><circle cx="37" cy="11" r="9"/>${ln(f, "f")}${ln(tr, "t")}</svg>` });
+}
+function sticksSection(redrawPad) {
+  if (!pv("stick_fwd") || !pv("stick_turn")) return null;   // older firmware: sticks are fixed
+  const AXN = ["stk.none", "stk.lx", "stk.ly", "stk.rx", "stk.ry"];
+  const box = h("div");
+  const set = (k, v) => { setParam(k, v); draw(); redrawPad(); };
+  const draw = () => {
+    const f = pv("stick_fwd")[1], tr = pv("stick_turn")[1];
+    const row = (k, lab, cls) => { const v = pv(k)[1];
+      const s = h("select", { "aria-label": t(lab), onchange: () => set(k, +s.value * (v < 0 ? -1 : 1)) },
+        AXN.map((n, i) => h("option", { value: i, selected: Math.abs(v) === i }, t(n))));
+      const rev = h("input", { type: "checkbox", checked: v < 0, disabled: !v, onchange: () => set(k, -v) });
+      return h("div", { class: "param" }, h("div", { class: "ptop" }, h("label", { class: "pl" }, h("i", { class: "stkdot " + cls }), t(lab)),
+        h("div", { class: "pctl" }, s, h("label", { class: "chk small" }, rev, t("prm.reversed"))))); };
+    box.replaceChildren(...[
+      h("div", { class: "stkpre" }, STICK_PRESETS.map(([key, a, b]) => h("button", { class: Math.abs(f) === a && Math.abs(tr) === b ? "on" : "", onclick: () => { setParam("stick_fwd", a); set("stick_turn", b); } },
+        stickIcon(a, b), h("span", {}, t(key))))),
+      row("stick_fwd", "stk.fwd", "f"), row("stick_turn", "stk.turn", "t"),
+      f && tr && Math.abs(f) === Math.abs(tr) ? h("p", { class: "msg warn small" }, t("stk.same")) : null,
+      !f ? h("p", { class: "msg warn small" }, t("stk.nofwd")) : null].filter(Boolean));
+  };
+  draw();
+  return section(t("stk.title"), h("p", { class: "mut small" }, t("stk.lead")), box);
+}
+
 const ORDER = [10, 8, 11, 9, 4, 6, 7, 5, 12, 13, 14, 15, 0, 3, 1, 2];   // L1 L2 R1 R2, d-pad, shapes, select start, sticks
 function macroEditor(mi, B, redraw) {
   const decode = hx => (hx.match(/.{6}/g) || []).map(s => ({ op: parseInt(s.slice(0, 2), 16), arg: parseInt(s.slice(4, 6) + s.slice(2, 4), 16) }));
@@ -1026,24 +1097,84 @@ async function restore() {
 }
 
 // ------------------------------------------------------------------ drawings
-// Mini R4 board, ports labelled; `used` maps "M1" -> "left motor".
+// MATRIX Mini R4 controller, drawn after the real board (top view): I2C 1-4 on
+// top, motor blocks 4 / 3 above and 1 / 2 below (MOTOR, ENCODER, SERVO each),
+// DIGITAL 1-4 left, UART + ANALOG 1-3 right, OLED and buttons at the bottom.
+// `used` maps "M1" -> "left motor"; used ports are highlighted and listed under it.
 function boardSvg(used) {
-  const svg = [`<svg viewBox="0 0 600 330" role="img" aria-label="Mini R4 ports">`,
-    `<rect class="pcb" x="20" y="50" width="380" height="190" rx="12"/>`,
-    `<text x="210" y="135" text-anchor="middle" fill="#cfe" font-size="16">MATRIX Mini R4</text>`,
-    `<text x="210" y="157" text-anchor="middle" fill="#9cb" font-size="11">UNO R4 WiFi underneath</text>`];
-  const ports = [];
-  for (let i = 1; i <= 4; i++) ports.push(["M" + i, 40 + (i - 1) * 90, 20, 70 + (i - 1) * 90, 12, "middle"]);
-  for (let i = 1; i <= 4; i++) ports.push(["RC" + i, 410, 70 + (i - 1) * 40, 480, 88 + (i - 1) * 40, "start"]);
-  for (let i = 1; i <= 4; i++) ports.push(["I2C" + i, 40 + (i - 1) * 90, 250, 70 + (i - 1) * 90, 296, "middle"]);
-  for (const [id, x, y, lx, ly, anc] of ports) {
-    const u = used[id];
-    svg.push(`<g class="port${u ? " used" : ""}"><rect x="${x}" y="${y}" width="60" height="28" rx="4"/>` +
-      `<text x="${x + 30}" y="${y + 18}" text-anchor="middle">${id}</text>` +
-      (u ? `<text class="lab" x="${lx}" y="${ly}" text-anchor="${anc}">${u}</text>` : "") + `</g>`);
+  const W = 860;   // drawn in the photo's coordinates; right half mirrors the left
+  const o = [`<svg viewBox="52 18 756 760" role="img" aria-label="MATRIX Mini R4 ports">`];
+  // side rails with mounting holes
+  for (const x of [58, 724]) {
+    o.push(`<rect class="rail" x="${x}" y="26" width="78" height="742" rx="16"/>`);
+    for (let i = 0; i < 12; i++) o.push(`<circle class="hole" cx="${x + 39}" cy="${58 + i * 60}" r="${i % 2 ? 9 : 11}"/>`);
   }
-  svg.push("</svg>");
-  return h("div", { class: "board", html: svg.join("") });
+  o.push(`<path class="shell" d="M140 22H720L736 40V752L720 770H140L124 752V40Z"/>`);
+  const port = (id, inner, title) => { const u = used[id];
+    return `<g class="bport${u ? " used" : ""}" data-port="${id}"><title>${id}${u ? ": " + u : ""}</title>${inner}</g>`; };
+  // white JST socket (horizontal or vertical), black pin header
+  const jst = (x, y, w, hgt) => { const v = hgt > w; let p = `<rect class="jst" x="${x}" y="${y}" width="${w}" height="${hgt}" rx="3"/>`;
+    for (let k = 0; k < 4; k++) p += v ? `<rect class="pin" x="${x + w / 2 - 6}" y="${y + 14 + k * (hgt - 28) / 3 - 4}" width="12" height="8" rx="1"/>`
+      : `<rect class="pin" x="${x + 14 + k * (w - 28) / 3 - 4}" y="${y + hgt / 2 - 6}" width="8" height="12" rx="1"/>`;
+    return p; };
+  const hdr = (x, y, n) => { let p = `<rect class="hdr" x="${x}" y="${y}" width="${n * 20 + 6}" height="24" rx="2"/>`;
+    for (let k = 0; k < n; k++) p += `<rect class="hpin" x="${x + 6 + k * 20}" y="${y + 6}" width="14" height="12" rx="1"/>`;
+    return p; };
+  const mx = (x, w = 0) => W - x - w;   // mirror a left-side x to the right half
+  // I2C 1-4
+  for (let n = 1; n <= 4; n++) { const x = 318 + (n - 1) * 60;
+    o.push(port("I2C" + n, jst(x, 48, 38, 92)), `<text class="onum" x="${x + 19}" y="162" text-anchor="middle">${n}</text>`); }
+  o.push(`<rect class="bar" x="314" y="170" width="210" height="22" rx="3"/><text class="bart" x="419" y="187" text-anchor="middle">I²C</text>`);
+  // motor blocks: 4 top-left, 3 top-right, 1 bottom-left, 2 bottom-right
+  const block = (n, right, top) => {
+    const X = (x, w) => right ? mx(x, w) : x;
+    const y0 = top ? 84 : 464;
+    o.push(`<rect class="blk" x="${X(142, 144)}" y="${y0}" width="144" height="${top ? 156 : 158}" rx="10"/>`);
+    // number tab: top corner on the upper blocks, bottom corner on the lower ones
+    const ty = top ? y0 : y0 + 158 - 18;
+    o.push(`<path class="tab" d="M${X(right ? 142 : 142, 0) + (right ? -60 : 0)} ${ty}h60v18h-60z"/>`,
+      `<text class="tabt" x="${right ? X(142, 0) - 12 : 154}" y="${ty + 14}" text-anchor="middle">${n}</text>`);
+    if (!top) o.push(`<path class="tri" d="M${X(240, 0)} ${y0 + 150}L${X(280, 0)} ${y0 + 112}V${y0 + 150}Z"/>`);
+    const mY = top ? y0 + 26 : y0 + 108, eY = top ? y0 + 70 : y0 + 50, sY = top ? y0 + 124 : y0 + 14;
+    o.push(port("M" + n, hdr(X(156, 46), mY, 2) + jst(X(150, 96), eY, 96, 40)));
+    o.push(port("RC" + n, hdr(X(150, 66), sY, 3)));
+    o.push(`<text class="silk" x="${X(212, 0)}" y="${mY + 17}" text-anchor="${right ? "end" : "start"}">• MOTOR</text>`,
+      `<text class="silk" x="${X(224, 0)}" y="${sY + 17}" text-anchor="${right ? "end" : "start"}">• SERVO</text>`,
+      `<text class="silk" transform="translate(${X(262, 0)} ${eY + 20}) rotate(90)" text-anchor="middle">ENCODER</text>`);
+    if (top) o.push(`<circle class="led" cx="${X(266, 0)}" cy="${y0 + 26}" r="11"/>`);
+  };
+  block(4, false, true); block(3, true, true); block(1, false, false); block(2, true, false);
+  // DIGITAL 1-4 (left), UART + ANALOG 1-3 (right)
+  for (let n = 1; n <= 4; n++) { const y = 248 + (n - 1) * 52;
+    o.push(jst(150, y, 96, 40), `<text class="onum" x="256" y="${y + 26}" text-anchor="middle">${n}</text>`); }
+  o.push(`<rect class="bar" x="266" y="246" width="20" height="200" rx="3"/><text class="bart v" transform="translate(271 346) rotate(90)" text-anchor="middle">DIGITAL</text>`);
+  ["UART", "1", "2", "3"].forEach((lab, k) => { const y = 248 + k * 52;
+    o.push(jst(mx(150, 96), y, 96, 40), lab === "UART" ? `<text class="silk b" x="${mx(256)}" y="${y + 24}" text-anchor="end">UART</text>`
+      : `<text class="onum" x="${mx(256)}" y="${y + 26}" text-anchor="middle">${lab}</text>`); });
+  o.push(`<rect class="bar" x="${mx(266, 20)}" y="298" width="20" height="148" rx="3"/><text class="bart v" transform="translate(${mx(266, 20) + 15} 372) rotate(-90)" text-anchor="middle">ANALOG</text>`);
+  // logos
+  o.push(`<path class="arm" d="M316 372l10-30 18-6 14 12-8 6-10-6-8 4-6 22zM350 334l14-8 6 6-12 9z"/>`,
+    `<text class="mtx" x="466" y="368" text-anchor="middle">MATRIX</text><text class="mtx2" x="466" y="384" text-anchor="middle">ROBOTICS SYSTEM</text>`,
+    `<text class="partner" x="430" y="458" text-anchor="middle">in partnership with</text>`,
+    `<circle class="ard" cx="400" cy="502" r="28"/><circle class="ard" cx="460" cy="502" r="28"/>`,
+    `<path class="ardm" d="M388 502h24M448 502h24M460 490v24"/>`,
+    `<text class="ardt" x="430" y="562" text-anchor="middle">ARDUINO</text>`,
+    `<rect class="edu" x="358" y="578" width="144" height="26" rx="2"/><text class="edut" x="430" y="597" text-anchor="middle">EDUCATION</text>`);
+  // bottom: power + button, OLED, two buttons
+  o.push(`<path class="pwr" d="M162 670a12 12 0 1 0 16 0M170 662v12"/>`,
+    `<rect class="key" x="204" y="654" width="72" height="50" rx="6"/>`,
+    `<rect class="oled" x="318" y="642" width="200" height="76" rx="6"/><rect class="scr" x="338" y="660" width="160" height="40" rx="2"/>`,
+    `<rect class="key" x="562" y="626" width="70" height="48" rx="6"/><rect class="key" x="562" y="686" width="70" height="48" rx="6"/>`);
+  o.push("</svg>");
+  const ids = [1, 2, 3, 4].map(n => "M" + n).concat([1, 2, 3, 4].map(n => "RC" + n), [1, 2, 3, 4].map(n => "I2C" + n)).filter(id => used[id]);
+  const legend = h("div", { class: "blegend" }, ids.map(id => h("span", { class: "bl", "data-port": id }, h("b", {}, id), " " + used[id])));
+  const el = h("div", { class: "board", html: o.join("") });
+  el.append(legend);
+  // hovering a legend item lights its port
+  legend.addEventListener("mouseover", e => { const id = e.target.closest(".bl")?.dataset.port;
+    el.querySelectorAll(".bport").forEach(g => g.classList.toggle("hi", g.dataset.port === id)); });
+  legend.addEventListener("mouseleave", () => el.querySelectorAll(".bport.hi").forEach(g => g.classList.remove("hi")));
+  return el;
 }
 function portsFromParams(get) {
   const u = {};
@@ -1057,25 +1188,55 @@ function portsFromParams(get) {
   if (get("has_dist")) put("I2C" + get("port_dist"), t("part.dist"));
   return u;
 }
-// MJ5 controller; button index = PSB bit (firmware binds.h).
+// MJ5 controller, drawn after the real one; button index = PSB bit
+// (MJ5 datasheet: SELECT 0x0001, L3 0x0002 ... SQUARE 0x8000; firmware binds.h).
+// L3 / R3 are the sticks pressed down. MODE (the logo button) only switches
+// the MJ5 between analog and digital and isn't readable, so it can't be bound.
+// [list label, x, y, kind]
 const PADB = [
-  ["Select", 225, 112, "r"], ["L3", 205, 200, "c"], ["R3", 335, 200, "c"], ["Start", 295, 112, "r"],
-  ["▲", 120, 92, "c"], ["▶", 152, 122, "c"], ["▼", 120, 152, "c"], ["◀", 88, 122, "c"],
-  ["L2", 85, 18, "s"], ["R2", 395, 18, "s"], ["L1", 85, 48, "s"], ["R1", 395, 48, "s"],
-  ["△", 420, 92, "c"], ["○", 452, 122, "c"], ["✕", 420, 152, "c"], ["□", 388, 122, "c"],
+  ["Select", 270, 177, "pill"], ["L3", 186, 180, "stick"], ["R3", 354, 180, "stick"], ["Start", 270, 197, "pill"],
+  ["▲", 111, 80, "dpad"], ["▶", 139, 108, "dpad"], ["▼", 111, 136, "dpad"], ["◀", 83, 108, "dpad"],
+  ["L2", 120, -14, "shoulder"], ["R2", 420, -14, "shoulder"], ["L1", 120, 6, "shoulder"], ["R1", 420, 6, "shoulder"],
+  ["△", 420, 66, "act"], ["○", 457, 103, "act"], ["✕", 420, 140, "act"], ["□", 383, 103, "act"],
 ];
+const DPAD_ROT = { 4: 0, 5: 90, 6: 180, 7: 270 };
+const GLYPH = {   // action-button marks, as printed on the MJ5
+  12: `<path class="g" d="M0 1V-9M0 1L8.5 6M0 1L-8.5 6"/>`,
+  13: `<circle class="g" r="8"/>`,
+  14: `<path class="g" d="M-7-7L7 7M7-7L-7 7"/>`,
+  15: `<rect class="g" x="-7.5" y="-7.5" width="15" height="15" rx="1.5"/><path class="g thin" d="M-3.5-3.5V3.5H3.5"/>`,
+};
 function padSvg(sel) {
-  const parts = [`<svg viewBox="0 0 540 250" role="img" aria-label="MJ5 controller">`,
-    `<path class="body" d="M70 70 Q40 70 30 120 L20 200 Q20 240 60 240 Q95 240 120 200 L160 170 L380 170 L420 200 Q445 240 480 240 Q520 240 520 200 L510 120 Q500 70 470 70 Z"/>`];
-  PADB.forEach(([lab, x, y, shape], i) => {
+  const parts = [`<svg viewBox="0 -16 540 328" role="img" aria-label="MJ5 controller">`];
+  const btn = (i, inner) => {
     const cls = "b" + (i === sel ? " sel" : "") + (i === 12 || i === 13 ? " fixed" : "") + (S.binds && !S.binds.map[i]?.[0] && i !== 12 && i !== 13 ? " unused" : "");
-    let g;
-    if (shape === "s") g = `<rect x="${x}" y="${y}" width="60" height="24" rx="8"/><text x="${x + 30}" y="${y + 16}" text-anchor="middle">${lab}</text>`;
-    else if (shape === "r") g = `<rect x="${x}" y="${y}" width="40" height="16" rx="8"/><text x="${x + 20}" y="${y + 12}" text-anchor="middle" font-size="9">${lab}</text>`;
-    else g = `<circle cx="${x}" cy="${y}" r="${lab.length > 1 ? 22 : 15}"/><text x="${x}" y="${y + 4}" text-anchor="middle">${lab}</text>`;
-    parts.push(`<g class="${cls}" data-b="${i}" tabindex="0">${g}</g>`);
-  });
-  parts.push(`<circle cx="205" cy="200" r="30" fill="none" stroke="var(--line)"/><circle cx="335" cy="200" r="30" fill="none" stroke="var(--line)"/></svg>`);
+    return `<g class="${cls}" data-b="${i}" tabindex="0" role="button" aria-label="${PADB[i][0]}">${inner}</g>`;
+  };
+  // shoulders sit behind the body: L2 further back, L1 in front
+  [8, 9, 10, 11].forEach(i => { const [lab, x, y] = PADB[i];
+    parts.push(btn(i, `<rect class="k sh${i > 9 ? " front" : ""}" x="${x - 40}" y="${y}" width="80" height="20" rx="9"/><text x="${x}" y="${y + 14}" text-anchor="middle">${lab}</text>`)); });
+  parts.push(`<path class="body" d="M96 30Q270 14 444 30Q500 36 507 82L520 222Q528 304 470 304Q432 304 402 258Q384 230 352 226H188Q156 230 138 258Q108 304 70 304Q12 304 20 222L33 82Q40 36 96 30Z"/>`,
+    `<path class="x-deco" d="M160 46Q232 62 270 104Q308 62 380 46M232 140Q252 120 270 104Q288 120 308 140"/>`,
+    `<text class="brand-mj" x="270" y="60" text-anchor="middle">MATRIX</text>`);
+  // d-pad: four keys pointing at the centre
+  [4, 5, 6, 7].forEach(i => { const [, x, y] = PADB[i];
+    parts.push(btn(i, `<g transform="translate(${x} ${y}) rotate(${DPAD_ROT[i]})"><path class="k" d="M-13-11Q-13-15-9-15H9Q13-15 13-11V5L0 15L-13 5Z"/><path class="g fill" d="M0-10L5-3H-5Z"/></g>`)); });
+  [12, 13, 14, 15].forEach(i => { const [, x, y] = PADB[i];
+    parts.push(btn(i, `<g transform="translate(${x} ${y})"><circle class="k" r="17"/>${GLYPH[i]}</g>`)); });
+  // MODE (logo): not bindable
+  parts.push(`<g class="mode"><title>MODE: analog / digital (keep analog, LED solid). Not a robot button.</title><circle cx="270" cy="148" r="14"/><text x="270" y="152" text-anchor="middle">M</text></g>`);
+  [0, 3].forEach(i => { const [lab, x, y] = PADB[i];
+    parts.push(btn(i, `<rect class="k" x="${x - 25}" y="${y - 7}" width="50" height="14" rx="7"/><text class="pl" x="${x}" y="${y + 3}" text-anchor="middle">${lab.toUpperCase()}</text>`)); });
+  // sticks: drive; pressing one down is L3 / R3
+  [1, 2].forEach(i => { const [lab, x, y] = PADB[i];
+    parts.push(`<circle class="ring" cx="${x}" cy="${y}" r="46"/>`,
+      btn(i, `<circle class="k cap" cx="${x}" cy="${y}" r="33"/><circle class="cap2" cx="${x}" cy="${y}" r="24"/><text class="on-cap" x="${x}" y="${y + 4}" text-anchor="middle">${lab}</text>`)); });
+  // what each stick does (stick_fwd / stick_turn): arrows on the ring
+  const mark = (p, cls) => { const v = pv(p)?.[1]; if (!v) return;
+    const n = Math.abs(v), [cx, cy] = n <= 2 ? [PADB[1][1], PADB[1][2]] : [PADB[2][1], PADB[2][2]];
+    (n % 2 ? [90, 270] : [0, 180]).forEach(r => parts.push(`<path class="ax ${cls}" transform="rotate(${r} ${cx} ${cy})" d="M${cx} ${cy - 45}l6 7h-12z"/>`)); };
+  mark("stick_fwd", "f"); mark("stick_turn", "t");
+  parts.push(`</svg>`);
   return parts.join("");
 }
 

@@ -213,5 +213,7 @@ site without changes there, as long as `PROTO_VERSION` stays the same.
 | `port_line`, `port_mj5`, `port_color`, `port_dist` | 1..4 | I2C ports (setup; defaults 1, 2, 3, 4) |
 | `has_line`, `has_color`, `has_dist` | 0 / 1 | which sensors are fitted (setup) |
 | `line_thr` | 0..100 | line sensor threshold |
+| `stick_fwd` | -4..4 | MJ5 axis for forward/back: 1 left X, 2 left Y, 3 right X, 4 right Y; negative = reversed, 0 = none |
+| `stick_turn` | -4..4 | MJ5 axis for turning (same codes) |
 
 `/describe` is the source of truth; this table is a guide.

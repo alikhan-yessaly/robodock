@@ -45,6 +45,10 @@ namespace Params {
     P_HAS_COLOR,         // 1 = colour sensor fitted
     P_HAS_DIST,          // 1 = distance sensor fitted
     P_LINE_THR,          // line sensor: darkness (0..100) that counts as "on the line"
+    // MJ5 sticks -> driving: axis 1 = left X, 2 = left Y, 3 = right X, 4 = right Y;
+    // negative = that axis reversed, 0 = not used.
+    P_STICK_FWD,         // axis for forward / back (default left Y)
+    P_STICK_TURN,        // axis for turning (default right X)
     COUNT
   };
 

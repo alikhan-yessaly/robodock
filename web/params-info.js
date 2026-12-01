@@ -19,6 +19,7 @@ export const GROUPS = {
   ],
   ports: ["port_mot_l", "port_mot_r", "port_mj5", "port_line", "port_color", "port_dist"],
   sensors: ["has_line", "has_color", "has_dist"],
+  controller: ["stick_fwd", "stick_turn"],   // Controller panel, not Tuning
   dirs: ["cal_mot_l", "cal_mot_r", "cal_enc_l", "cal_enc_r", "cal_imu"],
   size: ["cal_wheel", "cal_track"],
 };

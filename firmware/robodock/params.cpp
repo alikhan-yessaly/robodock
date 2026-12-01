@@ -51,6 +51,8 @@ namespace {
     { "has_color",   HAS_COLOR_SENSOR,    0, 1, 0, 1 },
     { "has_dist",    HAS_DISTANCE_SENSOR, 0, 1, 0, 1 },
     { "line_thr",    50, 0, 100, 0, 0 },
+    { "stick_fwd",    2, -4, 4, 0, 0 },
+    { "stick_turn",   3, -4, 4, 0, 0 },
   };
 
   int values[Params::COUNT];

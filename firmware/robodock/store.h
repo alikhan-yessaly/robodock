@@ -26,6 +26,14 @@ namespace Store {
   /// Write n bytes. Blocks whose bytes are unchanged are not touched.
   bool write(int addr, const void* data, size_t n);
 
+  // One shared 1 KB buffer (RAM is tight): a write's copy of the flash block,
+  // and between writes the test recorder's samples (tests.cpp). A write while
+  // the recorder holds data mallocs its own copy; only if that fails does it
+  // take the shared one, which clears scratchHeld (the recording is lost).
+  const size_t SCRATCH = 1024;
+  uint8_t* scratch();
+  extern bool scratchHeld;
+
   template <class T> void get(int addr, T& v) { read(addr, &v, sizeof v); }
   template <class T> bool put(int addr, const T& v) { return write(addr, &v, sizeof v); }
 }
