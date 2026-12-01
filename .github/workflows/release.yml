@@ -1,4 +1,4 @@
-# A tag like v0.1.0 makes a GitHub Release with the firmware, its SHA-256 and
+# A tag like v0.1.0 (or v0.2.0-beta.1, marked pre-release) makes a GitHub Release with the firmware, its SHA-256 and
 # manifest.json (what the website's flasher reads). No secrets needed: the
 # built-in token is enough, so this works the same in a fork.
 name: robodock release
@@ -43,4 +43,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" build/robodock.bin build/robodock.bin.sha256 build/manifest.json \
-            --title "robodock $GITHUB_REF_NAME" --generate-notes
+            --title "robodock $GITHUB_REF_NAME" --generate-notes \
+            $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease)   # v0.2.0-beta.1: a pre-release

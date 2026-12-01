@@ -1,4 +1,4 @@
-# robodock protocol (PROTO_VERSION 1)
+# robodock protocol (PROTO_VERSION 2)
 
 The website and `tools/robodock` both talk to the robot with the same small
 request/reply protocol. Bump `PROTO_VERSION` in `firmware/robodock/config.h`
@@ -71,7 +71,7 @@ The robot remembers 4 browsers; a fifth replaces the oldest. Forget all:
 | Request | Reply |
 | --- | --- |
 | `/hello` | `{"name","proto","fw","link","auth"[,"nonce"]}` (always allowed) |
-| `/status` | JSON: `state`, `batt` (V), `build`, `sel` (program), `pad` (MJ5 seen), `btns` (MJ5 button bits), `macro`, `color`, `hue`, `dist` (mm), `yaw`, `odom` ([x mm, y mm, heading, slip]), `grip`, `arm`, `match`, `pver`, `oled` (screen lines), `ok` (fitted sensors answering), `line`/`lerr`/`ljn` (line sensor, if fitted), plus diagnostics (`loop`, `heap`, `enc`, `test`, `rec`, `wdt`). While a program runs: `{"busy":true,"state","ms"}` |
+| `/status` | JSON: `state`, `batt` (V), `build`, `sel` (program), `pad` (MJ5 seen), `btns` (MJ5 button bits), `macro`, `color`, `hue`, `dist` (mm), `yaw`, `odom` ([x mm, y mm, heading, slip]), `servos` ([[position, angle] x4]; position −1 = sent to a raw angle), `sver` (servo table version), `match`, `pver`, `psaved` (false: unsaved params or servo changes), `oled` (screen lines), `ok` (fitted sensors answering), `line`/`lerr`/`ljn` (line sensor, if fitted), plus diagnostics (`loop`, `heap`, `enc`, `test`, `rec`, `wdt`). While a program runs: `{"busy":true,"state","ms"}` |
 | `/describe` | what this firmware can do; the site builds its forms from it (see below) |
 | `/params` | parameter values and the program list (`autos`) |
 | `/select?i=N` | choose program N (as the robot's DOWN button) |
@@ -89,9 +89,8 @@ The robot remembers 4 browsers; a fifth replaces the oldest. Forget all:
 | Request | Reply |
 | --- | --- |
 | `/set?k=KEY&v=INT` | set one parameter now (clamped to its range); 400 if unknown |
-| `/save` | save parameters and button bindings to flash; 500 if the flash write failed |
+| `/save` | save parameters, button bindings and servos to flash; 500 if the flash write failed |
 | `/defaults` | all parameters back to defaults (not saved until `/save`) |
-| `/action?g=1..5` | servo preview: 1 open, 2 grab, 3 arm up, 4 arm down, 5 ascend |
 | `/line?cal=1` / `cal=0` | start / finish line-sensor calibration (409 without a sensor) |
 
 Values are integers. A parameter with `dec: 2` is shown as value / 100 (for
@@ -99,14 +98,32 @@ example `cal_wheel` 6500 = 65.00 mm). Parameters of kind `setup` (ports,
 sensors, directions, wheel/track) take effect after a restart; `live` ones
 apply at once.
 
+### Servos and positions
+
+Servo S (0..3) is the one on RC(S+1); a servo with an empty name is not used.
+Each has up to 6 named positions in fixed slots (an empty name = empty slot,
+so deleting one never renumbers the others). Names: A–Z, 0–9, `_`, at most 8.
+`role` 1 = gripper (positions `OPEN`, `CLOSED`), 2 = arm (`UP`, `DOWN`, `DIP`,
+`ASCEND`): Grab (dip, close, rise) uses them. At boot each used servo goes to
+its `boot` position. Changes apply at once; `/save` keeps them.
+
+| Request | Reply |
+| --- | --- |
+| `/servos` | `{"ver","servos":[{"name","role","boot","lo","hi","ms","at","angle","pos":[[name,angle] x6]} x4]}` |
+| `/servo?s=S&p=P` | move servo S to position P now (READY and free play) |
+| `/servo?s=S&a=ANGLE` | move to a raw angle (clamped to `lo`..`hi`) |
+| `/servo?grab=1` | run Grab now |
+| `/servocfg?s=S&name=&role=&boot=&lo=&hi=&ms=` | change any of these; `name=` (empty) frees the servo; a role moves from any other servo |
+| `/pos?s=S&p=P&name=NAME&a=ANGLE` | set a position (moving the servo if it is there now); `name=` (empty) deletes it |
+
 ### Button bindings and macros
 
 | Request | Reply |
 | --- | --- |
-| `/binds` | `{"map":[16 action ids],"macros":["hex",x4]}` |
-| `/bind?b=0..15&a=ACTION` | bind a button now; 403 for the fixed buttons (triangle = activate, circle = emergency stop, LOM rules) |
+| `/binds` | `{"map":[[action, servo, position, position2] x16],"macros":["hex",x4]}` |
+| `/bind?b=0..15&a=ACTION&s=&p=&q=` | bind a button now; `servo_go` uses `s`, `p`; `servo_toggle` flips `s` between `p` and `q`; 403 for the fixed buttons (triangle = activate, circle = emergency stop, LOM rules) |
 | `/bind?defaults=1` | default layout |
-| `/macro?i=0..3&d=HEX` | set a macro: 6 hex digits per step (op, arg low byte, arg high byte), up to 8 steps |
+| `/macro?i=0..3&d=HEX` | set a macro: 6 hex digits per step (op, arg low byte, arg high byte), up to 8 steps. `servo`: low = servo, high = position; `wait` / `beep`: ms |
 | `/macro?i=0..3&run=1` | try it now; 409 unless the robot is driving (free play / teleop) |
 
 Button bits (also in `/status` `btns`): 0 select, 1 L3, 2 R3, 3 start, 4 up,
@@ -138,35 +155,36 @@ Names are at most 15 characters.
 | op | Step | a | b |
 | --- | --- | --- | --- |
 | 0 | move to a point | x mm (forward) | y mm (left) |
-| 1 | gripper open | | |
-| 2 | gripper close | | |
-| 3 | arm up | | |
-| 4 | arm down | | |
-| 5 | wait | ms | |
-| 6 | turn to heading | degrees, left positive | |
-| 7 | arc | end heading in 0.1° | radius mm (+ left, − right) |
+| 1 | servo | servo 0..3 | position 0..5 (angle with flag 8) |
+| 2 | grab (dip, close, rise; a plain close with the arm not down) | | |
+| 3 | wait | ms | |
+| 4 | turn to heading | degrees, left positive | |
+| 5 | arc | end heading in 0.1° | radius mm (+ left, − right) |
 
 Coordinates and headings are in the start frame: where the robot stood when
 the program was activated, x forward, y left.
 
 Flags: 1 drive backwards, 2 don't wait for the servo (it moves while the robot
-drives on), 4 flow (don't stop at the end of this move; an arc follows).
+drives on), 4 flow (don't stop at the end of this move; an arc follows),
+8 angle (a servo step's `b` is an angle, not a position).
 `speed` caps the drive power for moves and arcs; 0 uses `drive_speed`.
 
 ## /describe
 
 ```json
 {
-  "name": "robodock-5C8D", "proto": 1, "fw": "v0.1.0",
+  "name": "robodock-5C8D", "proto": 2, "fw": "v0.1.0",
   "params": [{"k":"drive_speed","min":10,"max":100,"dec":0,"def":50,"kind":"live"}, ...],
-  "ports": {"motor":["port_mot_l","port_mot_r"], "servo":["port_grip","port_arm"],
+  "ports": {"motor":["port_mot_l","port_mot_r"],
             "i2c":["port_line","port_mj5","port_color","port_dist"]},
-  "actions": ["open","grab","arm_up","arm_down","ascend"],
+  "servos": {"n":4, "positions":6, "name":8, "roles":["none","gripper","arm"],
+             "role_pos":{"gripper":["OPEN","CLOSED"],"arm":["UP","DOWN","DIP","ASCEND"]}},
   "slots": {"n":8, "steps":40, "name":15,
-            "ops":["move","open","close","arm_up","arm_down","wait","face","arc"],
-            "flags":{"rev":1,"nowait":2,"flow":4}},
+            "ops":["move","servo","grab","wait","face","arc"],
+            "flags":{"rev":1,"nowait":2,"flow":4,"angle":8}},
   "binds": {"buttons":["select",...], "fixed":{"triangle":"activate","circle":"estop"},
-            "actions":["none",...], "ops":["end","open",...], "macros":4, "steps":8}
+            "actions":["none","servo_go","servo_toggle","grab",...],
+            "ops":["end","servo","grab","wait","beep"], "macros":4, "steps":8}
 }
 ```
 
@@ -185,8 +203,6 @@ site without changes there, as long as `PROTO_VERSION` stays the same.
 | --- | --- | --- |
 | `drive_speed`, `turn_speed` | 10..100 | power for drives and turns in programs |
 | `near_mm` | 20..500 | distance sensor "object near" threshold |
-| `grip_open`, `grip_close` | 0..180° | gripper servo angles |
-| `arm_up`, `arm_down`, `arm_dip`, `arm_ascend` | 0..180° | arm servo angles |
 | `cal_wheel` | 30.00..120.00 mm | wheel diameter (setup) |
 | `cal_track` | 50.0..350.0 mm | distance between the wheels (setup) |
 | `cal_imu`, `cal_enc_l`, `cal_enc_r` | −1 / 1 | gyro and encoder directions (setup) |
@@ -194,7 +210,6 @@ site without changes there, as long as `PROTO_VERSION` stays the same.
 | `pid_turn_*`, `pid_move_*`, `pid_sync_*` | | the library's PID gains (×1000) |
 | `arc_k`, `flow_ramp`, `flow_kp`, `arc_kp` | | smooth-path tuning |
 | `port_mot_l`, `port_mot_r` | 1..4 | motor ports M1..M4 (setup) |
-| `port_grip`, `port_arm` | 1..4 | servo ports RC1..RC4 (setup) |
 | `port_line`, `port_mj5`, `port_color`, `port_dist` | 1..4 | I2C ports (setup; defaults 1, 2, 3, 4) |
 | `has_line`, `has_color`, `has_dist` | 0 / 1 | which sensors are fitted (setup) |
 | `line_thr` | 0..100 | line sensor threshold |

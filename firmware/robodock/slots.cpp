@@ -4,7 +4,7 @@
 
 namespace {
   const int ADDR = 1024;
-  const uint16_t MAGIC = 0x5350;         // "PS"
+  const uint16_t MAGIC = 0x5351;         // "QS": servo steps (protocol 2)
   struct Header { uint16_t magic; uint8_t n; uint8_t pad; uint32_t crc; char name[Slots::NAME_LEN + 1]; };
   const int SLOT_BYTES = sizeof(Header) + Slots::MAX_STEPS * Slots::STEP_BYTES;   // 24 + 280
 
@@ -104,7 +104,7 @@ int Slots::read(int slot, Auto::PathStep* out) {
     out[k].a = (int16_t)(b[2] | b[3] << 8);
     out[k].b = (int16_t)(b[4] | b[5] << 8);
     out[k].speed = (int8_t)b[6];
-    if (out[k].op > Auto::S_ARC) return 0;   // unknown op (newer site?): don't run it
+    if (out[k].op >= Auto::S_OP_COUNT) return 0;   // unknown op (newer site?): don't run it
   }
   return n;
 }

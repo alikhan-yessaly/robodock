@@ -7,7 +7,7 @@ LOM 2027 Undersea Core Contest.
 - **Install from the browser**: Chrome or Edge flashes the robot over USB. No
   Arduino IDE needed.
 - **Set up over Bluetooth**: ports, motor / encoder / gyro directions, wheel
-  and track, servo angles and line-sensor calibration. Each browser pairs once
+  and track, named servos and positions, and line-sensor calibration. Each browser pairs once
   with a code on the robot's screen.
 - **MJ5 buttons and macros**: map any button to an action or a short macro.
   Triangle (start) and circle (emergency stop) stay fixed, per the rules.

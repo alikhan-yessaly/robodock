@@ -75,7 +75,8 @@ namespace Net {
   Cmd take();                      ///< next queued command, CMD_NONE if none
   String takeConsoleLine();        ///< a USB line that is not an API request
   void setRunning(const char* state);  ///< non-null: busy, Bluetooth not polled
-  int takeAction();                ///< servo action from the site: 1 open, 2 grab, 3 arm up, 4 arm down, 5 ascend, 0 none
+  /// Run the servo move the site asked for (/servo), if any. Main loop: READY and free play.
+  void runServoCmd();
 
   const char* mode();              ///< "off", "ble" (advertising) or "ble-linked"
   bool linked();                   ///< a phone / laptop is connected over Bluetooth

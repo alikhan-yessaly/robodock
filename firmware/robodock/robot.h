@@ -8,6 +8,7 @@
 #pragma once
 #include <MatrixMiniR4.h>
 #include "config.h"
+#include "servos.h"
 
 // Called repeatedly while a motion runs; return true to abort it.
 typedef bool (*AbortFn)();
@@ -16,7 +17,8 @@ namespace Robot {
   // Call once in setup(): MiniR4.begin(), battery, drive, gripper, sensors,
   // joystick. Returns false if a sensor failed to initialise.
   bool init();
-  void stopAll();  // drive + gripper motor off (safe state)
+  void stopAll();  // drive motors off (safe state)
+  void servo(uint8_t port, int angle);   // raw: RC port 1..4, 0..180 (use Servos::)
 }
 
 namespace Drive {
@@ -48,14 +50,14 @@ namespace Drive {
   float heading();                      // IMU yaw, -180..180
 }
 
+// The servos with the gripper / arm role (servos.h), by position name:
+// gripper OPEN / CLOSED, arm UP / DOWN / DIP. A missing servo or position
+// makes the call do nothing.
 namespace Gripper {
-  void setup();
   void open(bool wait = true);
   void close(bool wait = true);
-  bool isClosed();
-  // Teleop: call every loop with the open/close button states.
-  void teleop(bool openBtn, bool closeBtn);
-  void applyParams();   // grip_open/close changed: move the servo there now
+  bool isClosed();          // last sent to CLOSED
+  int  moveMs();
 }
 
 // Hardware watchdog (~5 s): if the code hangs (e.g. heap exhausted), the
@@ -68,23 +70,20 @@ namespace Watchdog {
 }
 
 namespace Arm {
-  void setup();             // goes to UP at boot
   void up(bool wait = true);
   void down(bool wait = true);
-  void dip();               // lower than down: prongs at the floor (arm_dip)
-  void ascend();            // past up, swung forward: hang on the rails (arm_ascend)
-  bool isUp();              // up only (not down, dipped or ascend)
-  bool isDown();            // down or dipped
-  const char* name();       // "up" / "down" / "dip" / "ascend"
-  void teleop(bool upBtn, bool downBtn);
-  void applyParams();       // arm_up/down/dip changed: move the servo there now
+  void dip();               // lower than down: prongs at the floor
+  bool isDown();            // at DOWN or DIP
+  int  moveMs();
+  bool canDip();            // arm has DIP and there is a gripper
 
-  // Grip close, the way the driver means it: arm down and gripper open ->
-  // dip-grab (dip, close, rise back to down), never blocking; otherwise a plain
-  // close. Call update() every loop to run the sequence.
+  // Grab, the way the driver means it: arm down and gripper open -> dip-grab
+  // (dip, close, rise back to down), never blocking; otherwise a plain close.
+  // Call update() every loop to run the sequence.
   void gripClose();
   void update();
   bool grabbing();          // a dip-grab is running
+  void cancelGrab();        // another command took the servos
 }
 
 namespace Sensors {

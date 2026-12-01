@@ -16,7 +16,8 @@
  *    400..419    picked auto            424..427  mid-match mark
  *    428..431    match mode             432..447  robot name
  *    448..535    pairing keys (pair.h)
- *   1024..3455   path slots (slots.h)  3456..3571  MJ5 bindings (binds.h)
+ *   1024..3455   path slots (slots.h)  3456..3711  MJ5 bindings (binds.h)
+ *   3712..4031   servos and positions (servos.h)
  */
 #include <Arduino.h>
 

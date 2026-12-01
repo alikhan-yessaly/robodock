@@ -10,7 +10,7 @@ robodock: build, flash and talk to a robodock robot over the USB cable.
   tools/robodock params                all settings with ranges and defaults
   tools/robodock set KEY VALUE         change a setting now (decimals ok); `save` keeps it
   tools/robodock save                  keep settings + MJ5 bindings after power-off
-  tools/robodock backup FILE.json      settings, bindings, macros, path slots, match mode
+  tools/robodock backup FILE.json      settings, servos, bindings, macros, path slots, match mode
   tools/robodock restore FILE.json     put a backup back (then saves)
   tools/robodock match on|off          match mode (Bluetooth off) from the next restart
   tools/robodock req /path?query ...   raw request, prints the reply
@@ -213,7 +213,7 @@ def cmd_status(args):
     print(f"{h['name']}  fw {h['fw']}  proto {h['proto']}  state {s['state']}  batt {s['batt']} V"
           f"  match {'on' if s.get('match') else 'off'}  MJ5 {'on' if s['pad'] else 'off'}")
     print(f"loop {s['loop'][0]}/s  yaw {s['yaw']}  enc L {s.get('encL')} R {s.get('encR')}"
-          f"  grip {s.get('grip')}  arm {s.get('arm')}")
+          f"  servos {s.get('servos')}")
     p = get_json(args, "/params")
     for i, n in enumerate(p["autos"]):
         print(f"  {'>' if i == s.get('sel') else ' '} {i}: {n}")
@@ -280,23 +280,26 @@ def cmd_monitor(args):
 def cmd_backup(args):
     h = get_json(args, "/hello")
     out = {
-        "robodock_backup": 1,
+        "robodock_backup": 2,
         "name": h["name"], "fw": h["fw"], "proto": h["proto"],
         "saved": time.strftime("%Y-%m-%d %H:%M:%S"),
         "params": {p[0]: p[1] for p in get_json(args, "/params")["params"]},
+        "servos": get_json(args, "/servos")["servos"],
         "binds": get_json(args, "/binds"),
         "slots": [get_json(args, f"/slot?i={s['i']}") for s in get_json(args, "/slots")["slots"]],
         "match": get_json(args, "/match")["next"],
     }
     with open(args.file, "w") as f:
         json.dump(out, f, indent=1)
-    print(f"saved {len(out['params'])} settings, {len(out['slots'])} path slots, bindings -> {args.file}")
+    print(f"saved {len(out['params'])} settings, {len(out['slots'])} path slots, servos, bindings -> {args.file}")
 
 
 def cmd_restore(args):
     with open(args.file) as f:
         b = json.load(f)
-    if b.get("robodock_backup") != 1:
+    if b.get("robodock_backup") == 1:
+        sys.exit("backup from protocol 1 firmware: servos and bindings changed, set this robot up fresh")
+    if b.get("robodock_backup") != 2:
         sys.exit("not a robodock backup file")
     known = {p[0] for p in get_json(args, "/params")["params"]}
     skipped = []
@@ -305,11 +308,18 @@ def cmd_restore(args):
             req(args, f"/set?k={k}&v={int(v)}")
         else:
             skipped.append(k)
-    for btn, a in enumerate(b["binds"]["map"]):
-        if a and btn not in (12, 13):
-            req(args, f"/bind?b={btn}&a={a}")
-        elif not a and btn not in (12, 13):
-            req(args, f"/bind?b={btn}&a=0")
+    for s in range(4):                      # names must stay unique: clear them first
+        req(args, f"/servocfg?s={s}&name=")
+    for s, c in enumerate(b.get("servos", [])[:4]):
+        for p, (n, a) in enumerate(c["pos"]):
+            req(args, f"/pos?s={s}&p={p}&name={n}&a={a}" if n else f"/pos?s={s}&p={p}&name=")
+        if c["name"]:
+            req(args, f"/servocfg?s={s}&name={c['name']}&role={c['role']}&boot={c['boot']}"
+                      f"&lo={c['lo']}&hi={c['hi']}&ms={c['ms']}")
+    for btn, v in enumerate(b["binds"]["map"]):
+        if btn not in (12, 13):
+            a, sv, p, q = v
+            req(args, f"/bind?b={btn}&a={a}&s={sv}&p={p}&q={q}")
     for i, hx in enumerate(b["binds"]["macros"]):
         req(args, f"/macro?i={i}&d={hx}")
     have = {s["i"] for s in get_json(args, "/slots")["slots"]}
@@ -320,7 +330,7 @@ def cmd_restore(args):
         req(args, f"/slot?i={i}&clear=1")
     req(args, f"/match?on={1 if b.get('match') else 0}")
     req(args, "/save")
-    print(f"restored {len(b['params']) - len(skipped)} settings, {len(b['slots'])} path slots, bindings; saved")
+    print(f"restored {len(b['params']) - len(skipped)} settings, {len(b['slots'])} path slots, servos, bindings; saved")
     if skipped:
         print("not on this firmware (skipped): " + ", ".join(skipped))
     print("setup settings (ports, directions) apply after a restart: `robodock req /reboot`")

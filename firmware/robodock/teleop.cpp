@@ -6,14 +6,7 @@ static bool slowOn = false;
 bool Teleop::slow() { return slowOn; }
 
 void Teleop::step(bool allowWeb) {
-  if (allowWeb) {  // servo "Go" buttons on the tuning page (free play only)
-    int g = Net::takeAction();
-    if (g == 1) Gripper::open(false);
-    if (g == 2) Arm::gripClose();
-    if (g == 3) Arm::up(false);
-    if (g == 4) Arm::down(false);
-    if (g == 5) Arm::ascend();
-  }
+  if (allowWeb) Net::runServoCmd();   // servo buttons on the website (free play only)
 
   if (!Gamepad::connected()) {  // fail-safe
     Binds::cancelMacro();         // (no update(): a macro can't be started either)
@@ -38,13 +31,5 @@ void Teleop::step(bool allowWeb) {
   }
   Binds::update();
 
-  bool closeBtn = Binds::held(Binds::GRIP_CLOSE);
-  if (closeBtn && !Gripper::isClosed() && Arm::isDown()) {   // arm down: dip-grab
-    Arm::gripClose();
-    closeBtn = false;
-  }
-  if (Binds::pressed(Binds::GRAB)) Arm::gripClose();
-  if (!Arm::grabbing()) Gripper::teleop(Binds::held(Binds::GRIP_OPEN), closeBtn);
-  Arm::teleop(Binds::held(Binds::ARM_UP), Binds::held(Binds::ARM_DOWN));
-  if (Binds::pressed(Binds::ASCEND)) Arm::ascend();   // arm forward: hang on the rails
+  Binds::servoButtons();          // servo go / toggle / grab: one move per press
 }

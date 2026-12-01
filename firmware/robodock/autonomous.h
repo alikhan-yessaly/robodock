@@ -57,9 +57,11 @@ namespace Auto {
   // point in the start frame (mm, x forward, y left of where the robot stood
   // at activation): turn in place toward it, then drive straight with the
   // gyro holding heading; turn and distance are recomputed from odometry
-  // before every move, so errors don't pile up. Servo steps (open, close,
-  // arm) normally wait for the servo; with F_NOWAIT the next step starts at
-  // once, so the servo moves WHILE the robot turns and drives. Paths drawn
+  // before every move, so errors don't pile up. S_SERVO sends servo a to
+  // position b (or to angle b with F_ANGLE) and normally waits the servo's
+  // move time; with F_NOWAIT the next step starts at once, so the servo moves
+  // WHILE the robot turns and drives. S_GRAB is the dip-grab (arm DOWN, DIP,
+  // gripper CLOSED, back to DOWN) or a plain close with the arm elsewhere. Paths drawn
   // for Red A also run unchanged from Blue A (180-degree symmetric field).
   //
   // Smooth corners: an S_MOVE with F_FLOW ends at speed, at the start of the
@@ -67,13 +69,15 @@ namespace Auto {
   // (gyro) without stopping; the next S_MOVE goes on from there at speed,
   // steering at its point. These run on an own loop (Drive::move + odometry)
   // with a speed ramp; plain moves keep the library's gyro moves.
-  enum StepOp : uint8_t { S_MOVE, S_OPEN, S_CLOSE, S_ARM_UP, S_ARM_DOWN, S_WAIT, S_FACE, S_ARC };
-  enum StepFlag : uint8_t { F_REV = 1, F_NOWAIT = 2, F_FLOW = 4 };
+  enum StepOp : uint8_t { S_MOVE, S_SERVO, S_GRAB, S_WAIT, S_FACE, S_ARC, S_OP_COUNT };
+  enum StepFlag : uint8_t { F_REV = 1, F_NOWAIT = 2, F_FLOW = 4, F_ANGLE = 8 };
   struct PathStep {
     uint8_t op;        // StepOp
     uint8_t flags;     // F_REV: drive backwards; F_NOWAIT: don't wait for the servo;
-                       // F_FLOW: don't stop at the end of this move (an arc follows)
+                       // F_FLOW: don't stop at the end of this move (an arc follows);
+                       // F_ANGLE: S_SERVO b is an angle, not a position
     int16_t a, b;      // S_MOVE: x, y mm; S_WAIT: a = ms; S_FACE: a = heading deg (start frame, CCW+)
+                       // S_SERVO: a = servo 0..3 (RC1..RC4), b = position 0..5 (or angle)
                        // S_ARC: a = end heading in 0.1 deg (start frame), b = radius mm (+ left, - right)
     int8_t  speed;     // S_MOVE / S_ARC: drive power cap, 0 = drive_speed
   };

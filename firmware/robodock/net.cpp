@@ -11,6 +11,7 @@
 #include "slots.h"
 #include "binds.h"
 #include "store.h"
+#include "servos.h"
 
 #ifndef SIMULATOR
 #include <ArduinoBLE.h>
@@ -25,7 +26,8 @@ namespace {
   const int QSIZE = 8;
   Net::Cmd queue[QSIZE];
   int qHead = 0, qTail = 0;
-  int actionCmd = 0;
+  // /servo: one pending move for the main loop. kind 1 position, 2 angle, 3 grab.
+  struct { uint8_t kind, s; int v; } servoCmd = { 0, 0, 0 };
 
   void push(Net::CmdType t, int arg = 0, int a = 0, int b = 0) {
     int next = (qTail + 1) % QSIZE;
@@ -73,7 +75,7 @@ namespace {
   bool readOnly(const String& path) {
     return path == "/status" || path == "/params" || path == "/describe" ||
            path == "/rec" || path == "/log" || path == "/hello" || path == "/slots" ||
-           path == "/binds";
+           path == "/binds" || path == "/servos";
   }
 
   bool viaBle = false;                     // set while serving a Bluetooth request
@@ -154,22 +156,77 @@ namespace {
       c.ch('\n');
       for (unsigned long i = from; i < to; i++) c.ch(Log.at(i));
       tail(c);
-    } else if (path == "/action") {        // servo preview from the tuning page
-      int g = arg(query, "g").toInt();     // 1 open, 2 grab, 3 arm up, 4 arm down, 5 ascend
-      if (g < 1 || g > 5) replyText(c, "g=1..5", 400);
-      else { actionCmd = g; replyText(c, "OK"); }
+    } else if (path == "/servos") {        // servo table and where each one is
+      head(c, 200, "application/json");
+      c.raw("{\"ver\":"); c.num(Servos::version());
+      c.raw(",\"servos\":[");
+      for (int s = 0; s < Servos::COUNT; s++) {
+        if (s) c.ch(',');
+        c.raw("{\"name\":"); c.str(Servos::name(s));
+        c.raw(",\"role\":"); c.num(Servos::role(s));
+        c.raw(",\"boot\":"); c.num(Servos::boot(s));
+        c.raw(",\"lo\":"); c.num(Servos::lo(s));
+        c.raw(",\"hi\":"); c.num(Servos::hi(s));
+        c.raw(",\"ms\":"); c.num(Servos::moveMs(s));
+        c.raw(",\"at\":"); c.num(Servos::at(s) == Servos::NONE ? -1 : Servos::at(s));
+        c.raw(",\"angle\":"); c.num(Servos::angle(s));
+        c.raw(",\"pos\":[");
+        for (int p = 0; p < Servos::POSITIONS; p++) {
+          if (p) c.ch(',');
+          c.ch('['); c.str(Servos::posName(s, p)); c.ch(','); c.num(Servos::posAngle(s, p)); c.ch(']');
+        }
+        c.raw("]}");
+      }
+      c.raw("]}");
+      tail(c);
+    } else if (path == "/servo") {         // move now (READY / free play): s & p, s & a, or grab=1
+      int s = arg(query, "s").toInt();
+      String p = arg(query, "p"), a = arg(query, "a");
+      if (arg(query, "grab") == "1") { servoCmd = { 3, 0, 0 }; replyText(c, "OK"); }
+      else if (!Servos::used(s)) replyText(c, "s=0..3, a servo with a name", 400);
+      else if (p.length() && Servos::posUsed(s, p.toInt())) { servoCmd = { 1, (uint8_t)s, (int)p.toInt() }; replyText(c, "OK"); }
+      else if (a.length()) { servoCmd = { 2, (uint8_t)s, (int)a.toInt() }; replyText(c, "OK"); }
+      else replyText(c, "p=position (0..5, named) or a=angle", 400);
+    } else if (path == "/servocfg") {      // live: applies now, /save keeps it
+      int s = arg(query, "s").toInt();
+      bool ok = s >= 0 && s < Servos::COUNT;
+      String v;
+      if (ok && query.indexOf("name=") >= 0) ok = Servos::setName(s, arg(query, "name").c_str());
+      if (ok && (v = arg(query, "role")).length()) ok = Servos::setRole(s, v.toInt());
+      if (ok && (v = arg(query, "boot")).length()) ok = Servos::setBoot(s, v.toInt());
+      if (ok && (v = arg(query, "ms")).length()) ok = Servos::setMoveMs(s, v.toInt());
+      String lo = arg(query, "lo"), hi = arg(query, "hi");
+      if (ok && (lo.length() || hi.length()))
+        ok = Servos::setLimits(s, lo.length() ? lo.toInt() : Servos::lo(s), hi.length() ? hi.toInt() : Servos::hi(s));
+      if (ok) replyText(c, "OK");
+      else replyText(c, "s=0..3; name A-Z 0-9 _ (max 8, unique); role 0..2; boot 0..5; lo<=hi 0..180; ms 0..3000", 400);
+    } else if (path == "/pos") {           // live: set / rename / delete a position
+      int s = arg(query, "s").toInt(), p = arg(query, "p").toInt();
+      bool hasName = query.indexOf("name=") >= 0;
+      String n = arg(query, "name"), a = arg(query, "a");
+      bool ok;
+      if (hasName && !n.length()) ok = Servos::clearPos(s, p);
+      else ok = Servos::setPos(s, p, hasName ? n.c_str() : nullptr, a.length() ? a.toInt() : Servos::posAngle(s, p));
+      if (ok) replyText(c, "OK");
+      else replyText(c, "s=0..3, p=0..5, name A-Z 0-9 _ (max 8, unique per servo), a=0..180", 400);
     } else if (path == "/set") {
       int idx = Params::find(arg(query, "k").c_str());
       if (idx < 0) replyText(c, "unknown parameter", 400);
       else { Params::set(idx, arg(query, "v").toInt()); replyText(c, "OK"); }
-    } else if (path == "/save") {          // params + bindings
+    } else if (path == "/save") {          // params + bindings + servos
       bool ok = Params::save();
       ok = Binds::save() && ok;
+      ok = Servos::save() && ok;
       replyText(c, ok ? "OK" : "flash write failed", ok ? 200 : 500);
     } else if (path == "/binds") {
       head(c, 200, "application/json");
       c.raw("{\"map\":[");
-      for (int b = 0; b < Binds::BUTTONS; b++) { if (b) c.ch(','); c.num(Binds::action(b)); }
+      for (int b = 0; b < Binds::BUTTONS; b++) {
+        if (b) c.ch(',');
+        c.ch('['); c.num(Binds::action(b));
+        for (int k = 0; k < 3; k++) { c.ch(','); c.num(Binds::arg(b, k)); }
+        c.ch(']');
+      }
       c.raw("],\"macros\":[");
       for (int m = 0; m < Binds::MACROS; m++) {
         char hx[2 * 3 * Binds::MACRO_STEPS + 1];
@@ -184,8 +241,9 @@ namespace {
       else {
         int b = arg(query, "b").toInt();
         if (Binds::fixed(b)) replyText(c, "triangle and circle are fixed (LOM rules)", 403);
-        else if (Binds::bind(b, arg(query, "a").toInt())) replyText(c, "OK");
-        else replyText(c, "b=0..15, a=action (see /describe binds)", 400);
+        else if (Binds::bind(b, arg(query, "a").toInt(), arg(query, "s").toInt(),
+                             arg(query, "p").toInt(), arg(query, "q").toInt())) replyText(c, "OK");
+        else replyText(c, "b=0..15, a=action (see /describe binds), s=servo 0..3, p/q=position 0..5", 400);
       }
     } else if (path == "/macro" && arg(query, "run") == "1") {   // try it (runs in free play)
       int i = arg(query, "i").toInt();
@@ -471,7 +529,15 @@ Net::Cmd Net::take() {
 }
 
 void Net::setRunning(const char* state) { runState = state; }
-int Net::takeAction() { int g = actionCmd; actionCmd = 0; return g; }
+void Net::runServoCmd() {
+  if (!servoCmd.kind) return;
+  auto k = servoCmd;
+  servoCmd.kind = 0;
+  if (k.kind == 3) { Arm::gripClose(); return; }
+  Arm::cancelGrab();
+  if (k.kind == 1) Servos::go(k.s, k.v);
+  else Servos::goAngle(k.s, k.v);
+}
 const char* Net::mode() { return !bleOn ? "off" : bleLinked ? "ble-linked" : "ble"; }
 bool Net::linked() { return bleLinked; }
 const char* Net::name() { return bleName; }

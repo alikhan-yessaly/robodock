@@ -1,5 +1,6 @@
 #include "robot.h"
 #include "params.h"
+#include "servos.h"
 #include "odom.h"
 #include "line.h"
 #include "log.h"
@@ -16,8 +17,7 @@ bool Robot::init() {
   Params::load();                       // tuned values saved from the web page
   Ports::load();                        // wiring: read once, a restart applies changes
   Drive::setup();
-  Gripper::setup();
-  Arm::setup();
+  Servos::load();                       // every servo to its boot position
   Gamepad::setup();
   bool ok = Sensors::setup();
   Drive::resetHeading();
@@ -27,10 +27,6 @@ bool Robot::init() {
 
 void Robot::stopAll() {
   Drive::stop();
-#if !GRIPPER_USES_SERVO
-  MiniR4.GRIPPER_MOTOR.setPower(0);
-  MiniR4.GRIPPER_MOTOR.setBrake(true);
-#endif
 }
 
 // ===========================================================================
@@ -46,6 +42,7 @@ static void motorReverse(uint8_t id, bool rev) {
 }
 static int32_t motorDegs(uint8_t id) { int32_t d = 0; mmL.GetEncoderDegrees(id, d); return d; }
 static void servoAngle(uint8_t id, int a) { mmL.SetServoAngle(id, a); }
+void Robot::servo(uint8_t port, int angle) { servoAngle(port, angle); }
 static unsigned appliedVer = 0;
 static int appliedRevL = -1, appliedRevR = -1;
 
@@ -160,115 +157,36 @@ long Drive::rightDegs() { return Cal::encR() * motorDegs(Ports::motR); }
 float Drive::heading() { return MiniR4.Motion.getEuler(MiniR4Motion::AxisType::Yaw); }
 
 // ===========================================================================
-// Gripper — servo (official MiniR4_Servo example) or DC motor
+// Gripper and Arm: the servos with those roles (servos.h), found by role and
+// position name, so a team can rewire or rename the rest freely.
 // ===========================================================================
-static bool gripClosed = false;
-
-void Gripper::setup() {
-#if !GRIPPER_USES_SERVO
-  MiniR4.GRIPPER_MOTOR.setBrake(true);
-#endif
-  open();
+static int gripS() { return Servos::findRole(Servos::R_GRIPPER); }
+static int armS() { return Servos::findRole(Servos::R_ARM); }
+static void goNamed(int s, const char* pos, bool wait) {
+  if (s < 0) return;
+  int p = Servos::findPos(s, pos);
+  if (p >= 0) Servos::go(s, p, wait);
 }
 
-void Gripper::open(bool wait) {
-  gripClosed = false;
-#if GRIPPER_USES_SERVO
-  servoAngle(Ports::grip, Params::get(Params::P_GRIP_OPEN));
-  if (wait) delay(GRIPPER_MOVE_MS);
-#else
-  MiniR4.GRIPPER_MOTOR.setPower(-GRIPPER_POWER);
-  delay(GRIPPER_MOVE_MS);  // DC gripper is time-based: always waits
-  MiniR4.GRIPPER_MOTOR.setBrake(true);
-  (void)wait;
-#endif
-}
+void Gripper::open(bool wait) { goNamed(gripS(), "OPEN", wait); }
+void Gripper::close(bool wait) { goNamed(gripS(), "CLOSED", wait); }
+bool Gripper::isClosed() { int s = gripS(); return s >= 0 && Servos::isAt(s, "CLOSED"); }
+int Gripper::moveMs() { int s = gripS(); return s >= 0 ? Servos::moveMs(s) : 0; }
 
-void Gripper::close(bool wait) {
-  gripClosed = true;
-#if GRIPPER_USES_SERVO
-  servoAngle(Ports::grip, Params::get(Params::P_GRIP_CLOSE));
-  if (wait) delay(GRIPPER_MOVE_MS);
-#else
-  MiniR4.GRIPPER_MOTOR.setPower(GRIPPER_POWER);
-  delay(GRIPPER_MOVE_MS);
-  MiniR4.GRIPPER_MOTOR.setBrake(true);  // hold the object
-  (void)wait;
-#endif
-}
-
-bool Gripper::isClosed() { return gripClosed; }
-
-void Gripper::applyParams() {
-#if GRIPPER_USES_SERVO
-  static int last = -1;
-  int a = Params::get(gripClosed ? Params::P_GRIP_CLOSE : Params::P_GRIP_OPEN);
-  if (a != last) { last = a; servoAngle(Ports::grip, a); }
-#endif
-}
-
-void Gripper::teleop(bool openBtn, bool closeBtn) {
-#if GRIPPER_USES_SERVO
-  // Servo: one press snaps to position, never blocks driving.
-  if (openBtn && gripClosed) open(false);
-  else if (closeBtn && !gripClosed) close(false);
-#else
-  // DC motor: runs only while a button is held.
-  if (openBtn)       { MiniR4.GRIPPER_MOTOR.setPower(-GRIPPER_POWER); gripClosed = false; }
-  else if (closeBtn) { MiniR4.GRIPPER_MOTOR.setPower(GRIPPER_POWER);  gripClosed = true; }
-  else               { MiniR4.GRIPPER_MOTOR.setPower(0); MiniR4.GRIPPER_MOTOR.setBrake(true); }
-#endif
-}
-
-// ===========================================================================
-// Arm — RC servo that lifts the gripper
-// ===========================================================================
-enum ArmPos { ARM_POS_UP, ARM_POS_DOWN, ARM_POS_DIP, ARM_POS_ASCEND };
-static ArmPos armPos = ARM_POS_UP;
-static int armLast = -1;
-static int dipLast = -1;              // arm_dip as last seen (a change previews it)
 static uint8_t grabStep = 0;          // dip-grab: 0 idle, 1 dipping, 2 closing
 static unsigned long grabT = 0;
 
-static Params::Id armParam(ArmPos p) {
-  return p == ARM_POS_UP ? Params::P_ARM_UP : p == ARM_POS_DOWN ? Params::P_ARM_DOWN
-       : p == ARM_POS_DIP ? Params::P_ARM_DIP : Params::P_ARM_ASCEND;
-}
-
-static void armGo(ArmPos p, bool wait) {
-  armPos = p;
-  armLast = Params::get(armParam(p));
-  servoAngle(Ports::arm, armLast);
-  if (wait) delay(ARM_MOVE_MS);
-}
-
-void Arm::setup() { dipLast = Params::get(Params::P_ARM_DIP); armGo(ARM_POS_UP, false); }
-void Arm::up(bool wait) { grabStep = 0; armGo(ARM_POS_UP, wait); }
-void Arm::down(bool wait) { grabStep = 0; armGo(ARM_POS_DOWN, wait); }
-void Arm::dip() { armGo(ARM_POS_DIP, false); }
-void Arm::ascend() { grabStep = 0; armGo(ARM_POS_ASCEND, false); }
-bool Arm::isUp() { return armPos == ARM_POS_UP; }
-bool Arm::isDown() { return armPos == ARM_POS_DOWN || armPos == ARM_POS_DIP; }
-const char* Arm::name() {
-  return armPos == ARM_POS_UP ? "up" : armPos == ARM_POS_DOWN ? "down" : armPos == ARM_POS_DIP ? "dip" : "ascend";
-}
-void Arm::teleop(bool upBtn, bool downBtn) {
-  if (upBtn && armPos != ARM_POS_UP) up(false);
-  else if (downBtn && armPos == ARM_POS_UP) down(false);
-}
-void Arm::applyParams() {
-  int d = Params::get(Params::P_ARM_DIP);
-  if (d != dipLast) {                 // tuning arm_dip: show it while the arm is down
-    dipLast = d;
-    if (isDown() && !grabStep) { armGo(ARM_POS_DIP, false); return; }
-  }
-  if (Params::get(armParam(armPos)) != armLast) armGo(armPos, false);
-}
+void Arm::up(bool wait) { grabStep = 0; goNamed(armS(), "UP", wait); }
+void Arm::down(bool wait) { grabStep = 0; goNamed(armS(), "DOWN", wait); }
+void Arm::dip() { goNamed(armS(), "DIP", false); }
+bool Arm::isDown() { int s = armS(); return s >= 0 && (Servos::isAt(s, "DOWN") || Servos::isAt(s, "DIP")); }
+int Arm::moveMs() { int s = armS(); return s >= 0 ? Servos::moveMs(s) : 0; }
+bool Arm::canDip() { int s = armS(); return s >= 0 && Servos::findPos(s, "DIP") >= 0 && gripS() >= 0; }
 
 void Arm::gripClose() {
-  if (!isDown() || Gripper::isClosed()) { Gripper::close(false); return; }
+  if (!isDown() || Gripper::isClosed() || !canDip()) { Gripper::close(false); return; }
   if (grabStep) return;               // already running
-  armGo(ARM_POS_DIP, false);
+  dip();
   grabStep = 1;
   grabT = millis();
 }
@@ -280,10 +198,11 @@ void Arm::update() {
     grabT = millis();
   } else if (grabStep == 2 && millis() - grabT >= GRAB_CLOSE_MS) {
     grabStep = 0;
-    armGo(ARM_POS_DOWN, false);       // rise back with the object
+    goNamed(armS(), "DOWN", false);   // rise back with the object
   }
 }
 bool Arm::grabbing() { return grabStep != 0; }
+void Arm::cancelGrab() { grabStep = 0; }
 
 // ===========================================================================
 // Sensors — official MiniR4_I2C_MXColorV3 / MiniR4_I2C_MXLaserV2 examples

@@ -24,18 +24,25 @@ browser over Bluetooth: ports, directions, servo angles, MJ5 buttons, paths.
 | Port | Part |
 | --- | --- |
 | M2 / M1 | left / right drive motor |
-| RC4 / RC3 | gripper / arm servo |
+| RC4 / RC3 | gripper / arm servo (named GRIPPER and ARM; any RC port can hold a named servo) |
 | I2C1 | 10-channel line sensor |
 | I2C2 | **MJ5 receiver** (the example robot guide doesn't say where it goes) |
-| I2C3 | colour sensor (off by default: tick it in Settings if fitted) |
-| I2C4 | distance sensor (off by default: tick it in Settings if fitted) |
+| I2C3 | colour sensor (off by default: tick it in the Setup panel if fitted) |
+| I2C4 | distance sensor (off by default: tick it in the Setup panel if fitted) |
 
-Wired differently? Change the ports on the site's Settings page after
-connecting, save, and restart the robot.
+Wired differently? Change the ports in the site's **Setup** panel after
+connecting, then **Save and restart**.
+
+## The site
+
+The site is one window: the field map in the middle, menus and a toolbar on
+top, panels on the left (Paths, Tuning, Setup, Controller, Robot) and the
+selected point's settings on the right. On a phone the panels are tabs at the
+bottom and open as sheets.
 
 ## 1. Install the firmware
 
-On the site's **Install** page:
+Open **Robot ▸ Install firmware…** (or the welcome card's first button):
 
 1. Plug the robot into the computer with the USB cable.
 2. Click **Install** and pick the board (Arduino UNO R4 WiFi) in the list.
@@ -60,7 +67,7 @@ tools/robodock flash
 
 ## 2. Connect and pair
 
-On the **Robot** page click **Connect (Bluetooth)** and pick `robodock-XXXX`,
+Click **Connect** in the toolbar (or open the **Robot** panel), choose **Connect (Bluetooth)** and pick `robodock-XXXX`,
 the same name the robot shows on its screen. The first time, the robot shows a
 6-digit code: type it on the site. The browser remembers the robot afterwards;
 later connections need only the Connect click.
@@ -72,33 +79,43 @@ later connections need only the Connect click.
 
 ## 3. Set up
 
-**Settings** page:
-
-- *Robot setup* (applies after a restart): motor and servo ports, I2C ports,
+- **Setup** panel (applies after a restart): ports on a drawing of the board,
   which sensors are fitted, motor / encoder / gyro directions, wheel diameter
-  and track width.
-- *Tuning* (applies at once): servo angles, speeds, PID gains. Try them while
-  driving; **Save to robot** keeps them after power-off.
-- Line sensor: **Calibrate**, slide it over the line and the floor a few
-  times, then **Finish calibration**.
+  and track width. **Spin each wheel** (robot lifted) turns each wheel forward
+  and says which direction to change. Then **Save and restart**.
+- **Servos**, in the Setup panel (applies at once): give each servo you use a
+  name (A–Z, 0–9, _, up to 8, like ARM or WRIST), its position at start, its
+  angle limits and how long a move takes. A role tells Grab which servo is the
+  gripper (needs positions OPEN and CLOSED) and which is the arm (UP, DOWN, DIP;
+  ASCEND to hang). Paths and buttons refer to servos and positions by name.
+- **Tuning** panel (applies at once): speeds; for each servo its named
+  positions (up to 6: rename, add, delete; drag an angle and the servo follows,
+  **Go** moves it there) and a "try an angle" slider; sensor thresholds; curve and PID settings fold under
+  their own headings. **Save to robot** in the toolbar keeps them after
+  power-off; a dot on it means something isn't saved yet.
+- Line sensor, in the **Robot** panel: **Calibrate**, slide it over the line
+  and the floor a few times, then **Finish calibration**.
 
 ## 4. MJ5 buttons and macros
 
-On the **Controller** page, click a button in the drawing and choose what it
-does. Held buttons light up in the drawing. Triangle (start the program) and
+In the **Controller** panel, every button is listed with what it does; pick
+another action from its list, or click a button in the drawing to jump to it.
+**Servo → position** moves a servo to one named position; **Servo: switch
+between two positions** toggles between two on each press. Held buttons light up in the drawing. Triangle (start the program) and
 circle (emergency stop) are fixed by the LOM rules; the sticks always drive.
 
-A macro is up to 8 servo moves, waits and beeps. Bind a button to Macro 1-4
+Only the macros in use are shown; **New macro** adds one. A macro is up to 8 steps: servo to a position, Grab, wait, beep. Bind a button to Macro 1-4
 to run it while driving; press the button again to stop it.
 
-Default layout: L1 arm up, L2 arm down, R1 gripper close (arm down: dip-grab),
-R2 gripper open, d-pad down ascend, square slow mode, select sensor screen.
+Default layout: L1 ARM → UP, L2 ARM → DOWN, R1 Grab (arm down: dip, close,
+rise), R2 GRIPPER → OPEN, d-pad down ARM → ASCEND, square slow mode, select
+sensor screen.
 
 ## 5. Paths
 
-On the **Paths** page, draw the path on the **field map**: pick the starting
+Draw the path on the **field map**: pick the starting
 zone (Red A / B, Blue A / B), click the mat to add points, drag them, and add
-gripper, arm, wait and turn actions at each point. Legs drive backwards by
+servo (a named position or an angle), Grab, wait and turn actions at each point. Legs drive backwards by
 default (the arm leads); a point can be a smooth corner the robot drives as an
 arc. The map shows the robot's footprint along the path and marks in red where
 it would hit a base leg, a pillar or cross the Center Line. The robot outline
@@ -110,12 +127,15 @@ where it would hit something. The time next to Play is an estimate; it turns
 red past the 28.5 s autonomous period.
 
 The map turns the drawing into the list of steps the robot gets (drive to a
-point, turn, arc, gripper, arm, wait), shown read-only under "Steps the robot
-gets". Send it to one of 8 slots. **Edit** on a slot reads that path back
-from the robot onto the map, from the starting zone picked on the map; so do
-older path files. The robot checks
+point, turn, arc, servo, Grab, wait), shown read-only under "Steps the robot
+gets" in the **Paths** panel. **Send to robot** in the toolbar sends it to a
+slot (it asks before replacing another path); afterwards it reads **Send to
+slot N**. The Paths panel lists the paths on the robot and the ones kept in
+this browser: click one to open it on the map. Paths from the robot or from
+older files are read back onto the map from the starting zone picked on the
+map. The robot checks
 every upload with a CRC, so a damaged path never runs. Sent paths appear in
-the robot's program menu (DOWN button); **Delete** takes one off the robot and
+the robot's program menu (DOWN button); the bin icon takes one off the robot and
 off the menu.
 
 The menu is:
@@ -134,15 +154,18 @@ normal, and no laptop is needed at the field.
 - Hold **UP** while switching on: match mode on (screen: MATCH ON). It stays
   on after every restart.
 - Hold **DOWN** while switching on: Bluetooth back on, for setup.
-- Or set it on the site's Match page; it starts at the next restart.
+- Or set it in **Robot ▸ Match mode…**; it starts at the next restart. That
+  dialog also has the match-day checklist.
 
 Match day: battery charged, match mode on, the right program chosen, MJ5
 paired (screen: Pad OK).
 
 ## Backups
 
-The Robot page's **Download backup** saves settings, bindings, macros, path
-slots and match mode to a file; **Restore backup** puts it back. The command
+**File ▸ Download backup…** (or the Robot panel) saves settings, servos, bindings, macros,
+path slots and match mode to a file; **Restore backup** puts it back. Backups
+from firmware before protocol 2 (fixed gripper and arm settings) can't be
+restored: servos and buttons work differently now. The command
 line does the same over USB:
 
 ```bash

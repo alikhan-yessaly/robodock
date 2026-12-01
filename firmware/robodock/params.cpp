@@ -5,12 +5,6 @@
 namespace {
   struct Row { const char* key; int def; int lo; int hi; uint8_t dec; uint8_t setup; };
 
-#if GRIPPER_USES_SERVO
-  const int GRIP_OPEN_DEF = GRIPPER_OPEN_ANGLE, GRIP_CLOSE_DEF = GRIPPER_CLOSE_ANGLE;
-#else
-  const int GRIP_OPEN_DEF = 0, GRIP_CLOSE_DEF = 0;  // unused for DC gripper
-#endif
-
   // Lower-controller PID defaults: the official MiniR4_DriveDC_Test example.
 #if MOTOR_TYPE == MOTOR_TYPE_LEGO
   const int TP = 22750, TI = 20, TD = 1540, MP = 520, MI = 0, MD = 150, SP = 2, SI = 0, SD = 4;
@@ -25,14 +19,6 @@ namespace {
     { "drive_speed",    DRIVE_SPEED,    10,  100, 0 },
     { "turn_speed",     TURN_SPEED,     10,  100, 0 },
     { "near_mm",        OBJECT_NEAR_MM, 20,  500, 0 },
-    { "grip_open",      GRIP_OPEN_DEF,   0,  180, 0 },
-    { "grip_close",     GRIP_CLOSE_DEF,  0,  180, 0 },
-    { "arm_up",         ARM_UP_ANGLE,    0,  180, 0 },
-    { "arm_down",       ARM_DOWN_ANGLE,  0,  180, 0 },
-    { "_unused1",       1500,          100, 5000, 0 },
-    { "_unused2",       300,             0, 3000, 0 },
-    { "_unused3",       90,           -360,  360, 0 },
-    { "_unused4",       900,             0, 5000, 0 },
     { "cal_wheel",  (int)(WHEEL_DIAMETER_MM * 100), 3000, 12000, 2, 1 },
     { "cal_track",  (int)(TRACK_WIDTH_MM * 10),      500,  3500, 1, 1 },
     { "cal_imu",    IMU_YAW_LEFT_POSITIVE ? 1 : -1,   -1,     1, 0, 1 },
@@ -53,14 +39,10 @@ namespace {
     { "flow_ramp",  60,  5,  200, 0 },
     { "flow_kp",   150,  0, 1000, 2 },
     { "arc_kp",    200,  0, 1000, 2 },
-    { "arm_dip",   ARM_DIP_ANGLE, 0, 180, 0 },
-    { "arm_ascend", ARM_ASCEND_ANGLE, 0, 180, 0 },
     // Defaults follow the MARC LOM example robot: line sensor I2C1, MJ5 I2C2,
     // colour I2C3, distance I2C4.
     { "port_mot_l",  LEFT_MOTOR_ID,      1, 4, 0, 1 },
     { "port_mot_r",  RIGHT_MOTOR_ID,     1, 4, 0, 1 },
-    { "port_grip",   GRIPPER_SERVO_PORT, 1, 4, 0, 1 },
-    { "port_arm",    ARM_SERVO_PORT,     1, 4, 0, 1 },
     { "port_line",   1, 1, 4, 0, 1 },
     { "port_mj5",    2, 1, 4, 0, 1 },
     { "port_color",  3, 1, 4, 0, 1 },
@@ -72,14 +54,20 @@ namespace {
   };
 
   int values[Params::COUNT];
-  int stored[Params::COUNT];   // what EEPROM holds (= what the next boot loads)
+  uint32_t storedSum = 0;      // checksum of what flash holds (= what the next boot loads)
+  uint32_t sum() {             // FNV-1a over values (RAM is tight: no second copy)
+    uint32_t h = 2166136261u;
+    const uint8_t* b = (const uint8_t*)values;
+    for (size_t i = 0; i < sizeof values; i++) h = (h ^ b[i]) * 16777619u;
+    return h;
+  }
   unsigned ver = 1;
 
   // EEPROM layout: magic, count, values[]. Bump MAGIC when TABLE changes meaning.
   // Starts at 128: the MatrixMiniR4 library keeps its IMU calibration at
   // EEPROM 50..73 (MiniR4Motion.h), which a table starting at 0 would
   // overwrite once it grows past 10 parameters.
-  const uint32_t MAGIC = 0x4D474F33;  // "MGO3"
+  const uint32_t MAGIC = 0x4D474F34;  // "MGO4"
   const int ADDR = 128;
 }
 
@@ -102,8 +90,7 @@ void Params::load() {
     Store::get(ADDR + 8 + i * (int)sizeof(int), v);
     set(i, v);
   }
-  memcpy(stored, values, sizeof(values));
-  if (count < COUNT) for (int i = count; i < COUNT; i++) stored[i] = -0x7fffffff;  // new rows: not saved yet
+  storedSum = count < COUNT ? ~sum() : sum();   // new rows: not saved yet
 }
 
 static_assert(128 + 8 + 4 * Params::COUNT <= 400, "params overlap the picked-auto bytes (store.h)");
@@ -112,7 +99,7 @@ bool Params::save() {
   struct { uint32_t magic; int count; int v[COUNT]; } blk = { MAGIC, (int)COUNT, {} };
   memcpy(blk.v, values, sizeof(values));
   if (!Store::put(ADDR, blk)) return false;   // one flash block write, not one per byte
-  memcpy(stored, values, sizeof(values));
+  storedSum = sum();
   return true;
 }
 
@@ -134,19 +121,18 @@ int Params::defOf(int idx) { return TABLE[idx].def; }
 bool Params::hidden(int idx) { return idx >= 0 && idx < COUNT && TABLE[idx].key[0] == '_'; }
 bool Params::isSetup(int idx) { return idx >= 0 && idx < COUNT && TABLE[idx].setup; }
 
-uint8_t Ports::motL, Ports::motR, Ports::grip, Ports::arm;
+uint8_t Ports::motL, Ports::motR;
 int8_t  Ports::line, Ports::mj5, Ports::color, Ports::dist;
 bool    Ports::hasLine, Ports::hasColor, Ports::hasDist;
 void Ports::load() {
   using namespace Params;
   motL = get(P_PORT_MOT_L); motR = get(P_PORT_MOT_R);
-  grip = get(P_PORT_GRIP);  arm = get(P_PORT_ARM);
   line = get(P_PORT_LINE) - 1; mj5 = get(P_PORT_MJ5) - 1;
   color = get(P_PORT_COLOR) - 1; dist = get(P_PORT_DIST) - 1;
   hasLine = get(P_HAS_LINE); hasColor = get(P_HAS_COLOR); hasDist = get(P_HAS_DIST);
 }
 unsigned Params::version() { return ver; }
-bool Params::saved() { return memcmp(stored, values, sizeof(values)) == 0; }
+bool Params::saved() { return sum() == storedSum; }
 
 int Params::find(const char* k) {
   for (int i = 0; i < COUNT; i++)

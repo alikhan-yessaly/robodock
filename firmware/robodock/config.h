@@ -50,38 +50,23 @@
 #define TURN_SPEED       40
 
 // ---------------------------------------------------------------------------
-// Gripper (front). Default: RC servo. Set GRIPPER_USES_SERVO to 0 if the
-// gripper is driven by a DC motor instead.
+// Servos: factory defaults only. A fresh robot starts with these two; names,
+// ports, positions and angles are then set on the website (Setup / Tuning)
+// and kept in flash (servos.h).
 // ---------------------------------------------------------------------------
-#define GRIPPER_USES_SERVO 1
-
-#if GRIPPER_USES_SERVO
-  #define GRIPPER_SERVO        RC4  // MiniR4.RC4
-  #define GRIPPER_SERVO_PORT   4    // same port as a number (simulator)
-  #define GRIPPER_OPEN_ANGLE   90   // default only: live param grip_open
-  #define GRIPPER_CLOSE_ANGLE  20   // default only: live param grip_close
-  #define GRIPPER_MOVE_MS      400  // time to let the servo reach position
-#else
-  #define GRIPPER_MOTOR        M4   // MiniR4.M4
-  #define GRIPPER_POWER        60
-  #define GRIPPER_MOVE_MS      500  // TODO: calibrate (time-based open/close)
-#endif
-
-// ---------------------------------------------------------------------------
-// Arm (lifts the gripper). RC servo.
-// The live values are params arm_up / arm_down: changing one on the Tune tab
-// moves the servo there at once, so you can find the angles by trying.
-// ---------------------------------------------------------------------------
-#define ARM_SERVO           RC3     // MiniR4.RC3
-#define ARM_SERVO_PORT      3
-#define ARM_UP_ANGLE        90      // default only: live param arm_up
-#define ARM_DOWN_ANGLE      45      // default only: live param arm_down
-#define ARM_DIP_ANGLE       35      // default only: live param arm_dip (below down: prongs at the floor)
-#define ARM_ASCEND_ANGLE    160     // default only: live param arm_ascend (past up: arm swung forward to hang)
-#define ARM_MOVE_MS         400
-// Grip close while the arm is down = dip-grab: arm dips to arm_dip, waits
-// GRAB_DIP_MS, closes the gripper, waits GRAB_CLOSE_MS, then rises back to
-// arm_down with the object. Driving keeps working during it in teleop.
+#define GRIPPER_SERVO_PORT   4      // RC4: "GRIPPER", positions OPEN / CLOSED
+#define GRIPPER_OPEN_ANGLE   90
+#define GRIPPER_CLOSE_ANGLE  20
+#define GRIPPER_MOVE_MS      400    // time to let the servo reach position
+#define ARM_SERVO_PORT       3      // RC3: "ARM", positions UP / DOWN / DIP / ASCEND
+#define ARM_UP_ANGLE         90
+#define ARM_DOWN_ANGLE       45
+#define ARM_DIP_ANGLE        35     // below DOWN: prongs at the floor (Grab)
+#define ARM_ASCEND_ANGLE     160    // past UP: arm swung forward to hang
+#define ARM_MOVE_MS          400
+// Grab with the arm at DOWN = dip-grab: arm dips to DIP, waits GRAB_DIP_MS,
+// closes the gripper, waits GRAB_CLOSE_MS, then rises back to DOWN with the
+// object. Driving keeps working during it in teleop.
 #define GRAB_DIP_MS         300
 #define GRAB_CLOSE_MS       350
 
@@ -131,7 +116,7 @@
 // The website connects over Bluetooth; tools/robodock over the USB cable.
 // Match mode (radio off): power on with UP held. Radio back on: DOWN held.
 // ---------------------------------------------------------------------------
-#define PROTO_VERSION   1      // bump when requests or replies change shape (docs/protocol.md)
+#define PROTO_VERSION   2      // bump when requests or replies change shape (docs/protocol.md)
 #define BLE_POLL_MS     100    // each BLE.poll() costs ~4.5 ms (ESP32 round trip): not every loop
 #define BLE_CHUNK       244    // bytes per notification (the library cuts it to the link's MTU-3)
 #define BLE_REPLY_CAP   1024   // reply buffer; bigger read-only replies are sent in windows

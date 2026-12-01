@@ -88,20 +88,21 @@ static bool turn(int degs, int speed = 0) {
 // Grip close with the arm down = dip-grab (same as the driver's R1): dip,
 // close, rise back to down. With the arm up: a plain close.
 static bool dipGrab() {
-  if (!Arm::isDown() || Gripper::isClosed()) { Gripper::close(false); return waitMs(GRIPPER_MOVE_MS); }
+  Arm::cancelGrab();
+  if (!Arm::isDown() || Gripper::isClosed() || !Arm::canDip()) { Gripper::close(false); return waitMs(Gripper::moveMs()); }
   Arm::dip();
   if (!waitMs(GRAB_DIP_MS)) return false;
   Gripper::close(false);
   if (!waitMs(GRAB_CLOSE_MS)) return false;
   Arm::down(false);
-  return waitMs(ARM_MOVE_MS);
+  return waitMs(Arm::moveMs());
 }
 
 static bool grab() { return dipGrab(); }
 
 static bool release() {
   Gripper::open(false);
-  return waitMs(GRIPPER_MOVE_MS);
+  return waitMs(Gripper::moveMs());
 }
 
 // Creep forward until the distance sensor sees something (or maxDegs).
@@ -245,7 +246,7 @@ static float nextArcR(const Auto::PathStep* steps, int i, int n) {
   for (int j = i + 1; j < n; j++) {
     const PathStep& s = steps[j];
     if (s.op == S_ARC) return fabsf((float)s.b);
-    if (!((s.op == S_OPEN || s.op == S_CLOSE || s.op == S_ARM_UP || s.op == S_ARM_DOWN) && (s.flags & F_NOWAIT))) return 0;
+    if (!(s.op == S_SERVO && (s.flags & F_NOWAIT))) return 0;
   }
   return 0;
 }
@@ -312,22 +313,17 @@ void Auto::followPath(const PathStep* steps, int n) {
         STEP(flowArc(p.a / 10.0f, p.b, p.flags & F_REV, pw));
         break;
       }
-      case S_OPEN: case S_CLOSE: case S_ARM_UP: case S_ARM_DOWN: {
-        unsigned long ms = (p.op == S_OPEN || p.op == S_CLOSE) ? GRIPPER_MOVE_MS : ARM_MOVE_MS;
-        if (p.op == S_CLOSE && Arm::isDown() && !Gripper::isClosed()) {   // dip-grab: always stop for it
-          flowStop();
-          STEP(dipGrab());
-          break;
-        }
+      case S_SERVO: {
+        unsigned long ms = Servos::moveMs(p.a);
         if (!noWait) flowStop();
-        if (p.op == S_OPEN) Gripper::open(false);
-        else if (p.op == S_CLOSE) Gripper::close(false);
-        else if (p.op == S_ARM_UP) Arm::up(false);
-        else Arm::down(false);
+        Arm::cancelGrab();
+        if (p.flags & F_ANGLE) Servos::goAngle(p.a, p.b);
+        else Servos::go(p.a, p.b);
         if (noWait) { if (millis() + ms > servoUntil) servoUntil = millis() + ms; }
         else STEP(waitMs(ms));
         break;
       }
+      case S_GRAB: flowStop(); STEP(dipGrab()); break;
       case S_WAIT: flowStop(); STEP(waitMs(p.a)); break;
       case S_FACE: flowStop(); STEP(turnTo(p.a)); break;
       default: break;

@@ -1,14 +1,16 @@
 #include "binds.h"
 #include "robot.h"
 #include "store.h"
+#include "config.h"
 
 namespace {
   const int ADDR = 3456;
-  const uint32_t MAGIC = 0x4442474D;     // "MGBD"
+  const uint32_t MAGIC = 0x4542474D;     // "MGBE": servo actions (protocol 2)
   const int STEP = 3;                    // op, arg lo, arg hi
+  const int BIND = 4;                    // action, servo, position, second position
   struct Saved {
     uint32_t magic;
-    uint8_t map[Binds::BUTTONS];
+    uint8_t map[Binds::BUTTONS][BIND];
     uint8_t mac[Binds::MACROS][Binds::MACRO_STEPS * STEP];
   };
   Saved cur;
@@ -23,12 +25,11 @@ namespace {
     "l2", "r2", "l1", "r1", "triangle", "circle", "cross", "square"
   };
   const char* const ACTION_NAMES[Binds::ACTION_COUNT] = {
-    "none", "grip_open", "grip_close", "arm_up", "arm_down", "ascend", "grab", "slow",
-    "sensor_view", "macro1", "macro2", "macro3", "macro4"
+    "none", "servo_go", "servo_toggle", "grab", "slow", "sensor_view",
+    "macro1", "macro2", "macro3", "macro4"
   };
-  const char* const OP_NAMES[Binds::OP_COUNT] = {
-    "end", "open", "close", "arm_up", "arm_down", "ascend", "grab", "wait", "beep"
-  };
+  const char* const OP_NAMES[Binds::OP_COUNT] = { "end", "servo", "grab", "wait", "beep" };
+  static_assert(ADDR + sizeof(Saved) <= 3712, "bindings overlap the servos (store.h)");
 
   int hexVal(char c) {
     if (c >= '0' && c <= '9') return c - '0';
@@ -38,7 +39,7 @@ namespace {
   }
   bool validMap() {
     for (int b = 0; b < Binds::BUTTONS; b++)
-      if (cur.map[b] >= Binds::ACTION_COUNT || (Binds::fixed(b) && cur.map[b])) return false;
+      if (cur.map[b][0] >= Binds::ACTION_COUNT || (Binds::fixed(b) && cur.map[b][0])) return false;
     for (int m = 0; m < Binds::MACROS; m++)
       for (int k = 0; k < Binds::MACRO_STEPS; k++)
         if (cur.mac[m][k * STEP] >= Binds::OP_COUNT) return false;
@@ -49,13 +50,15 @@ namespace {
 void Binds::defaults() {
   memset(&cur, 0, sizeof cur);
   cur.magic = MAGIC;
-  cur.map[10] = ARM_UP;                  // L1
-  cur.map[8]  = ARM_DOWN;                // L2
-  cur.map[11] = GRIP_CLOSE;              // R1 (arm down: dip-grab)
-  cur.map[9]  = GRIP_OPEN;               // R2
-  cur.map[6]  = ASCEND;                  // d-pad down: hang on the rails
-  cur.map[15] = SLOW;                    // square
-  cur.map[0]  = SENSOR_VIEW;             // select
+  // Factory servos (servos.cpp): arm 0 UP, 1 DOWN, 3 ASCEND; gripper 0 OPEN.
+  const uint8_t arm = ARM_SERVO_PORT - 1, grip = GRIPPER_SERVO_PORT - 1;
+  bind(10, SERVO_GO, arm, 0);            // L1: arm UP
+  bind(8,  SERVO_GO, arm, 1);            // L2: arm DOWN
+  bind(11, GRAB);                        // R1: grab (arm down: dip-grab)
+  bind(9,  SERVO_GO, grip, 0);           // R2: gripper OPEN
+  bind(6,  SERVO_GO, arm, 3);            // d-pad down: arm ASCEND (hang on the rails)
+  bind(15, SLOW);                        // square
+  bind(0,  SENSOR_VIEW);                 // select
   cancelMacro();
 }
 
@@ -66,11 +69,14 @@ void Binds::load() {
 bool Binds::save() { return Store::put(ADDR, cur); }
 
 bool Binds::fixed(int b) { return b == FIXED_ACTIVATE || b == FIXED_ESTOP; }
-uint8_t Binds::action(int b) { return b >= 0 && b < BUTTONS ? cur.map[b] : NONE; }
+uint8_t Binds::action(int b) { return b >= 0 && b < BUTTONS ? cur.map[b][0] : NONE; }
+uint8_t Binds::arg(int b, int k) { return b >= 0 && b < BUTTONS && k >= 0 && k < BIND - 1 ? cur.map[b][k + 1] : 0; }
 
-bool Binds::bind(int b, uint8_t a) {
+bool Binds::bind(int b, uint8_t a, uint8_t s, uint8_t p, uint8_t q) {
   if (b < 0 || b >= BUTTONS || a >= ACTION_COUNT || fixed(b)) return false;
-  cur.map[b] = a;
+  if ((a == SERVO_GO || a == SERVO_TOGGLE) &&
+      (s >= Servos::COUNT || p >= Servos::POSITIONS || q >= Servos::POSITIONS)) return false;
+  cur.map[b][0] = a; cur.map[b][1] = s; cur.map[b][2] = p; cur.map[b][3] = q;
   return true;
 }
 
@@ -97,13 +103,21 @@ void Binds::macroHex(int i, char* out) {
     for (int j = 0; j < STEP; j++) { sprintf(out, "%02x", cur.mac[i][k * STEP + j]); out += 2; }
 }
 
-bool Binds::held(Action a) {
-  for (int b = 0; b < BUTTONS; b++) if (cur.map[b] == a && Gamepad::held(1u << b)) return true;
+bool Binds::pressed(Action a) {
+  for (int b = 0; b < BUTTONS; b++) if (cur.map[b][0] == a && Gamepad::pressed(1u << b)) return true;
   return false;
 }
-bool Binds::pressed(Action a) {
-  for (int b = 0; b < BUTTONS; b++) if (cur.map[b] == a && Gamepad::pressed(1u << b)) return true;
-  return false;
+
+void Binds::servoButtons() {
+  for (int b = 0; b < BUTTONS; b++) {
+    const uint8_t* m = cur.map[b];
+    if ((m[0] != SERVO_GO && m[0] != SERVO_TOGGLE && m[0] != GRAB) || !Gamepad::pressed(1u << b)) continue;
+    if (m[0] == GRAB) { Arm::gripClose(); continue; }
+    Arm::cancelGrab();
+    uint8_t p = m[2];
+    if (m[0] == SERVO_TOGGLE && Servos::at(m[1]) == p) p = m[3];
+    Servos::go(m[1], p);
+  }
 }
 
 bool Binds::runMacro(int i) {
@@ -127,11 +141,7 @@ void Binds::update() {
     runK++;
     switch (s[0]) {
       case M_END:      runI = -1; return;
-      case M_OPEN:     Gripper::open(false); break;
-      case M_CLOSE:    Gripper::close(false); break;
-      case M_ARM_UP:   Arm::up(false); break;
-      case M_ARM_DOWN: Arm::down(false); break;
-      case M_ASCEND:   Arm::ascend(); break;
+      case M_SERVO:    Arm::cancelGrab(); Servos::go(s[1], s[2]); break;
       case M_GRAB:     Arm::gripClose(); break;
       case M_BEEP:     UI::beep(1000, constrain(arg, 20, 1000)); break;
       case M_WAIT:     waitUntil = millis() + constrain(arg, 1, 10000); if (!waitUntil) waitUntil = 1; return;

@@ -194,11 +194,15 @@ static void statusJson(Net::Out& o) {
   o.raw("],\"rec\":");   o.num(Rec::count());
   o.raw(",\"net\":");    o.str(Net::mode());
   o.raw(",\"match\":");  o.boolean(MatchMode::on());
-  o.raw(",\"grip\":");   o.str(Gripper::isClosed() ? "closed" : "open");
-  o.raw(",\"arm\":");    o.str(Arm::name());
+  o.raw(",\"servos\":[");                // where each servo is: [position (-1 = angle), angle]
+  for (int s = 0; s < Servos::COUNT; s++) {
+    if (s) o.ch(',');
+    o.ch('['); o.num(Servos::at(s) == Servos::NONE ? -1 : Servos::at(s)); o.ch(','); o.num(Servos::angle(s)); o.ch(']');
+  }
+  o.raw("],\"sver\":"); o.num(Servos::version());   // changed -> refetch /servos
   o.raw(",\"sel\":");    o.num(autoIndex);
   o.raw(",\"pver\":");   o.num(Params::version());   // changed -> refetch /params
-  o.raw(",\"psaved\":"); o.boolean(Params::saved());  // false: unsaved Tune changes
+  o.raw(",\"psaved\":"); o.boolean(Params::saved() && Servos::saved());  // false: unsaved Tune / servo changes
   o.oled();                                              // what the OLED shows
   o.ch('}');
 }
@@ -242,14 +246,19 @@ static void describeJson(Net::Out& o) {
     o.raw(",\"kind\":"); o.str(Params::isSetup(i) ? "setup" : "live");
     o.ch('}');
   }
-  o.raw("],\"ports\":{\"motor\":[\"port_mot_l\",\"port_mot_r\"],\"servo\":[\"port_grip\",\"port_arm\"],"
+  o.raw("],\"ports\":{\"motor\":[\"port_mot_l\",\"port_mot_r\"],"
         "\"i2c\":[\"port_line\",\"port_mj5\",\"port_color\",\"port_dist\"]}");
-  o.raw(",\"actions\":[\"open\",\"grab\",\"arm_up\",\"arm_down\",\"ascend\"]");
+  o.raw(",\"servos\":{\"n\":"); o.num(Servos::COUNT);
+  o.raw(",\"positions\":"); o.num(Servos::POSITIONS);
+  o.raw(",\"name\":"); o.num(Servos::NAME_LEN);
+  o.raw(",\"roles\":[");
+  for (int r = 0; r < Servos::ROLE_COUNT; r++) { if (r) o.ch(','); o.str(Servos::roleName(r)); }
+  o.raw("],\"role_pos\":{\"gripper\":[\"OPEN\",\"CLOSED\"],\"arm\":[\"UP\",\"DOWN\",\"DIP\",\"ASCEND\"]}}");
   o.raw(",\"slots\":{\"n\":"); o.num(Slots::SLOTS);
   o.raw(",\"steps\":"); o.num(Slots::MAX_STEPS);
   o.raw(",\"name\":"); o.num(Slots::NAME_LEN);
-  o.raw(",\"ops\":[\"move\",\"open\",\"close\",\"arm_up\",\"arm_down\",\"wait\",\"face\",\"arc\"]"
-        ",\"flags\":{\"rev\":1,\"nowait\":2,\"flow\":4}}");
+  o.raw(",\"ops\":[\"move\",\"servo\",\"grab\",\"wait\",\"face\",\"arc\"]"
+        ",\"flags\":{\"rev\":1,\"nowait\":2,\"flow\":4,\"angle\":8}}");
   o.raw(",\"binds\":{\"buttons\":[");
   for (int b = 0; b < Binds::BUTTONS; b++) { if (b) o.ch(','); o.str(Binds::buttonName(b)); }
   o.raw("],\"fixed\":{\"triangle\":\"activate\",\"circle\":\"estop\"},\"actions\":[");
@@ -480,7 +489,7 @@ static void conCommand(String line) {
     t("upBtn", [] { UI::upPressed(); UI::downPressed(); });
     struct NullOut : Net::Out { void put(const char*, size_t) override {} };
     t("statusJson", [] { NullOut o; statusJson(o); });
-    t("applyParams", [] { Drive::applyParams(); Gripper::applyParams(); Arm::applyParams(); });
+    t("applyParams", [] { Drive::applyParams(); });
     con("ok"); return;
   }
   if (cmd == "servo" && n == 3) {
@@ -543,8 +552,6 @@ void loop() {
   Odom::update();
   handleWeb();
   conPoll();
-  Gripper::applyParams();              // servo angle params changed: move now
-  Arm::applyParams();
   Arm::update();                       // dip-grab sequence (grip close with the arm down)
   unsigned long now = millis();
 
@@ -566,13 +573,7 @@ void loop() {
         break;
       }
       if (Binds::pressed(Binds::SENSOR_VIEW)) sensorView = !sensorView;
-      switch (Net::takeAction()) {      // servo "Go" buttons on the tuning page
-        case 1: Gripper::open(false); break;
-        case 2: Arm::gripClose(); break;
-        case 3: Arm::up(false); break;
-        case 4: Arm::down(false); break;
-        case 5: Arm::ascend(); break;
-      }
+      Net::runServoCmd();               // servo buttons on the website
 
       if (Gamepad::pressed(BTN_ACTIVATE)) {   // △ one-touch activation
         startSelected();
@@ -684,7 +685,7 @@ void loop() {
                             : String("FREE PLAY");
           UI::show(head,
                    Gamepad::connected() ? "Pad OK" : "PAD LOST - stopped",
-                   String("Grip ") + (Gripper::isClosed() ? "CLOSED" : "open") +
+                   String(Gripper::isClosed() ? "Grip CLOSED" : "") +
                        (Teleop::slow() ? "  SLOW" : ""),
                    "DOWN = back to READY");
         }
