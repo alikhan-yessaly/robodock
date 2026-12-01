@@ -307,6 +307,7 @@ const STR = {
     "common.cancel": "Cancel", "common.ok": "OK", "common.error": "Error",
     "demo.banner": "Demo robot: nothing here reaches a real robot.",
     "lang": "Language",
+    "install.beta": "This is a beta. Coming from older robodock firmware, settings, paths and buttons reset: download a backup first (Robot panel). Old backups can't be restored.",
     "beta.tip": "Beta: servos and buttons changed in protocol 2. Back up your robot before updating.",
     "map.act.servo": "Servo",
     "map.act.grab": "Grab",

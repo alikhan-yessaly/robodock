@@ -1118,9 +1118,15 @@ function installDialog() {
   const touch = h("input", { type: "checkbox", checked: true });
   const go = h("button", { class: "primary" }, t("install.go"));
   let file = null;
-  fetch("firmware/manifest.json", { cache: "no-store" }).then(r => r.json()).then(m => { latest.textContent = `${t("install.src.latest")} · ${m.version}`; }).catch(() => {});
+  const betaNote = h("p", { class: "msg warn small", hidden: true }, t("install.beta"));
+  fetch("firmware/manifest.json", { cache: "no-store" }).then(r => r.json()).then(m => {
+    const beta = /-(beta|rc|alpha)/i.test(m.version);
+    latest.textContent = `${t("install.src.latest")} · ${m.version}${beta ? " · beta" : ""}`;
+    betaNote.hidden = !beta || src.value !== "latest";
+  }).catch(() => {});
   src.onchange = async () => {
     fork.hidden = src.value !== "fork"; info.textContent = "";
+    betaNote.hidden = src.value !== "latest" || !/beta/.test(latest.textContent);
     if (src.value === "file") { file = await pickFile(".bin"); info.textContent = file ? file.name : ""; }
   };
   const log = s => { logEl.textContent += s + "\n"; };
@@ -1156,7 +1162,7 @@ function installDialog() {
   history.replaceState(null, "", "#install");
   dialog(t("install.title"), h("p", { class: "mut" }, t("install.lead")),
     h("ol", { class: "steps" }, h("li", {}, t("install.steps.1")), h("li", {}, t("install.steps.2")), h("li", {}, t("install.steps.3"))),
-    h("div", { class: "row" }, h("label", {}, t("install.src")), src, fork), info,
+    h("div", { class: "row" }, h("label", {}, t("install.src")), src, fork), info, betaNote,
     h("label", { class: "chk small" }, touch, t("install.reset")),
     h("div", { class: "row" }, go), bar, logEl,
     h("p", { class: "mut small" }, t("install.cli")));

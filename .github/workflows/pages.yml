@@ -36,7 +36,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p site-fw
-          if tag=$(gh release view --json tagName -q .tagName 2>/dev/null) && [ -n "$tag" ]; then
+          # newest release, betas (pre-releases) included: `gh release view` alone skips them
+          if tag=$(gh release list --limit 1 --exclude-drafts --json tagName -q '.[0].tagName' 2>/dev/null) && [ -n "$tag" ]; then
             gh release download "$tag" -p robodock.bin -p manifest.json -D site-fw
             echo "found=1" >> "$GITHUB_OUTPUT"
           else
