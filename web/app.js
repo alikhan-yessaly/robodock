@@ -1,4 +1,4 @@
-// robodock site: one window. The field map is always in the middle; menus, a
+// RoboDock site: one window. The field map is always in the middle; menus, a
 // toolbar, side panels (Paths, Tuning, Setup, Controller, Robot) and dialogs
 // (install, match mode, help) sit around it. No reloads, so a Bluetooth robot
 // picked once stays connected and reconnects without the picker.
@@ -412,7 +412,7 @@ function renderMenubar() {
   burger.append(icEl("menu"));
   burger.onclick = () => showMenu(burger, names.flatMap((n, i) => [i && "-", { head: t("m." + n) }, ...MENUS[n]()]));
   $("menubar").replaceChildren(
-    h("span", { class: "brand" }, "robodock"), h("span", { class: "tag beta", title: t("beta.tip") }, "beta"),
+    h("span", { class: "brand" }, "RoboDock"), h("span", { class: "tag beta", title: t("beta.tip") }, "beta"),
     burger,
     ...names.map(n => { const b = h("button", { class: "mbtn wide-only", "aria-haspopup": "menu" }, t("m." + n)); b.onclick = () => showMenu(b, MENUS[n]()); b.onmouseenter = () => { if (openMenu && openMenu !== b && openMenu.classList.contains("wide-only")) showMenu(b, MENUS[n]()); }; return b; }),
     h("span", { class: "grow" }), lang);
@@ -1072,7 +1072,7 @@ async function restore() {
   if (!f) return;
   try {
     const b = JSON.parse(await f.text());
-    if (b.robodock_backup !== 2) throw new Error(b.robodock_backup ? t("robot.restore.old") : "not a robodock backup");
+    if (b.robodock_backup !== 2) throw new Error(b.robodock_backup ? t("robot.restore.old") : "not a RoboDock backup");
     if (!confirm(t("robot.restore.ask", { n: b.name || f.name }))) return;
     const known = new Set(S.params.params.map(p => p[0]));
     for (const [k, v] of Object.entries(b.params)) if (known.has(k)) await rx(`/set?k=${k}&v=${v | 0}`);

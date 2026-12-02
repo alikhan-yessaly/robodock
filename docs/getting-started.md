@@ -1,6 +1,6 @@
 # Getting started
 
-robodock is firmware and a website for the MATRIX Mission Go! robot kit
+RoboDock is firmware and a website for the MATRIX Mission Go! robot kit
 (MA321: an Arduino UNO R4 WiFi on a MATRIX Mini R4 board, with the MJ5
 controller). Install the firmware once and set everything else up from the
 browser over Bluetooth: ports, directions, servo angles, MJ5 buttons, paths.

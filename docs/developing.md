@@ -1,4 +1,4 @@
-# Developing robodock (and your fork)
+# Developing RoboDock (and your fork)
 
 ## The loop
 

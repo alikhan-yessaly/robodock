@@ -1,4 +1,4 @@
-# robodock
+# RoboDock
 
 Open firmware and a browser app for the **MATRIX Mission Go!** robot kit
 (MA321: Arduino UNO R4 WiFi on a MATRIX Mini R4, MJ5 controller), made for the
@@ -41,4 +41,4 @@ tools/robodock flash
 ## Licence
 
 MIT, see [LICENSE](LICENSE). Third-party parts are listed in [NOTICE](NOTICE).
-robodock is not made by or affiliated with MATRIX or Arduino.
+RoboDock is not made by or affiliated with MATRIX or Arduino.

@@ -1,4 +1,4 @@
-# robodock protocol (PROTO_VERSION 2)
+# RoboDock protocol (PROTO_VERSION 2)
 
 The website and `tools/robodock` both talk to the robot with the same small
 request/reply protocol. Bump `PROTO_VERSION` in `firmware/robodock/config.h`

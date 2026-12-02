@@ -1,4 +1,4 @@
-// robodock icons, drawn by hand on a 24px grid: 2px strokes, square ends,
+// RoboDock icons, drawn by hand on a 24px grid: 2px strokes, square ends,
 // sharp joins and 45° cut corners, so every icon reads as one set.
 // ic("undo") gives SVG markup; icEl("undo") gives a DOM node.
 const P = {

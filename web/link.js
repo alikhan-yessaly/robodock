@@ -60,7 +60,7 @@ export class BleLink extends Base {
   get kind() { return "ble"; }
   static available() { return !!navigator.bluetooth; }
 
-  // Picker filtered to every robodock robot (a team may have two), so one PC
+  // Picker filtered to every RoboDock robot (a team may have two), so one PC
   // can set up both. The device is kept while the page is open: reconnects
   // (robot restart, out of range) need no picker.
   static async pick() {
