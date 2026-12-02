@@ -218,6 +218,7 @@ const STR = {
     "pop.move": "Drive to point (A = x mm forward, B = y mm left)",
     "pop.wait": "Wait (A = ms)", "pop.face": "Turn to heading (A = deg, left +)",
     "pop.until": "Drive until a sensor triggers (A = limit mm, B = distance mm / colour id; condition in the flags)",
+    "pop.follow": "Follow the line (A = distance limit mm, B = steering gain, 0 = default); stops at a junction",
     "pop.arc": "Arc (A = end heading in 0.1 deg, B = radius mm, left +)",
     "flag.rev": "backwards", "flag.nowait": "don't wait", "flag.flow": "flow into arc",
 
@@ -336,6 +337,9 @@ const STR = {
     "act.servo_toggle": "Servo: switch between two positions",
     "op2.servo": "Servo",
     "op2.until": "Drive until",
+    "op2.follow": "Follow line",
+    "map.act.follow": "Follow line",
+    "map.follow.gain.tip": "Steering gain (0.1 power per line error unit); 0 = default",
     "map.act.until": "Until",
     "map.cond.dist": "distance", "map.cond.color": "colour", "map.cond.line": "line", "map.cond.junction": "junction",
     "map.col.10": "White", "map.col.0": "Black", "map.col.9": "Red", "map.col.3": "Blue", "map.col.6": "Green", "map.col.7": "Yellow", "map.col.4": "Cyan", "map.col.1": "Violet",

@@ -166,6 +166,7 @@ Names are at most 15 characters.
 | 4 | turn to heading | degrees, left positive | |
 | 5 | arc | end heading in 0.1° | radius mm (+ left, − right) |
 | 6 | until (drive straight until a sensor triggers) | distance limit mm | condition value (see below) |
+| 7 | follow (follow the line) | distance limit mm | steering gain, 0.1 power per error unit (0 = 8.0) |
 
 Coordinates and headings are in the start frame: where the robot stood when
 the program was activated, x forward, y left.
@@ -188,6 +189,14 @@ blind); the log says what happened (`until: hit after N mm` or `limit reached,
 no trigger`). The sensors are read about every 20 ms. `/describe` lists the
 conditions in `slots.until`.
 
+**follow** (op 7) follows the line with the 10-channel line sensor: P-D
+steering on the line error (`lerr`, as `Line::error()` computes it) on the drive
+power, until a junction (`ljn` ≠ 0, ignored for the first 30 mm), `a` mm
+driven, or the line is lost for 300 ms, whichever comes first; then the path
+goes on. `speed` is the power cap (0 = `drive_speed`; never above 40). Skipped
+without the line sensor. The log says why it stopped. Heading afterwards is
+whatever the line made it; later moves are absolute, so they correct for it.
+
 ## /describe
 
 ```json
@@ -199,7 +208,7 @@ conditions in `slots.until`.
   "servos": {"n":4, "positions":6, "name":8, "roles":["none","gripper","arm"],
              "role_pos":{"gripper":["OPEN","CLOSED"],"arm":["UP","DOWN","DIP","ASCEND"]}},
   "slots": {"n":8, "steps":40, "name":15,
-            "ops":["move","servo","grab","wait","face","arc","until"],
+            "ops":["move","servo","grab","wait","face","arc","until","follow"],
             "flags":{"rev":1,"nowait":2,"flow":4,"angle":8},
             "until":["dist","color","line","junction"]},
   "binds": {"buttons":["select",...], "fixed":{"triangle":"activate","circle":"estop"},
