@@ -162,6 +162,7 @@ static void statusJson(Net::Out& o) {
   o.raw(",\"low\":");    o.boolean(battLow());      // below the batt_warn setting
   o.raw(",\"pad\":");    o.boolean(Gamepad::connected());
   o.raw(",\"btns\":");   o.num(Gamepad::buttons());   // held MJ5 buttons, bit = button
+  o.raw(",\"stuck\":"); o.num(Gamepad::ignored());   // bits ignored until released (see docs/protocol.md)
   o.raw(",\"macro\":");  o.num(Binds::macroRunning());
   int cid = Sensors::colorId();
   o.raw(",\"color\":");  o.str(Sensors::colorName(cid));
