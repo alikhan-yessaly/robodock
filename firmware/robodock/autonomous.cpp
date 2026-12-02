@@ -5,6 +5,7 @@
 #include "net.h"
 #include "odom.h"
 #include "log.h"
+#include "line.h"
 
 using Params::get;
 
@@ -251,6 +252,60 @@ static float nextArcR(const Auto::PathStep* steps, int i, int n) {
   return 0;
 }
 
+// S_UNTIL: straight drive on the library's gyro move; its abort callback also
+// watches the sensor (every UNTIL_POLL_MS: each read is an I2C transaction).
+static const unsigned UNTIL_POLL_MS = 20;
+static uint8_t untilCond = 0;
+static int     untilArg = 0;
+static bool    untilHit = false;
+
+static bool untilAbort() {
+  if (Auto::shouldStop()) return true;
+  static unsigned long last = 0;
+  if (millis() - last < UNTIL_POLL_MS) return false;
+  last = millis();
+  bool hit = false;
+  switch (untilCond) {
+    case Auto::U_DIST:  hit = Sensors::distanceMm() < (untilArg > 0 ? untilArg : get(Params::P_NEAR_MM)); break;
+    case Auto::U_COLOR: hit = Sensors::colorId() == untilArg; break;
+    case Auto::U_LINE:  hit = Line::read() && Line::online(); break;
+    case Auto::U_JUNCTION: hit = Line::read() && Line::junction() != 0; break;
+  }
+  if (hit) untilHit = true;
+  return hit;
+}
+
+static bool sensorFitted(uint8_t cond) {
+  switch (cond) {
+    case Auto::U_DIST:  return Sensors::laserOk();
+    case Auto::U_COLOR: return Sensors::colorOk();
+    default:            return Line::ok();
+  }
+}
+
+// Returns false only when the run was stopped (e-stop / time cap).
+static bool driveUntil(const Auto::PathStep& p, float degPerMm) {
+  using namespace Auto;
+  const uint8_t cond = (p.flags >> F_COND_SHIFT) & F_COND_MASK;
+  const bool rev = p.flags & F_REV;
+  const int speed = p.speed ? p.speed : get(Params::P_DRIVE_SPEED);
+  flowStop();
+  Log.print("  until cond "); Log.print((int)cond); Log.print(" val "); Log.print(p.b);
+  Log.print(" limit "); Log.print(p.a); Log.println(" mm");
+  if (cond > U_JUNCTION || !sensorFitted(cond)) { Log.println("  until: sensor not fitted, step skipped"); return true; }
+  int degs = (int)lroundf(fabsf((float)p.a) * degPerMm);
+  if (degs <= 0) return true;
+  untilCond = cond; untilArg = p.b; untilHit = false;
+  Odom::update(true);
+  const float d0 = Odom::distance();
+  bool ok = rev ? Drive::forwardDegs(-speed, degs, untilAbort) : Drive::forwardDegs(speed, degs, untilAbort);
+  if (!ok && Auto::stoppedEarly()) return false;       // e-stop / time cap
+  Odom::update(true);
+  Log.print(untilHit ? "  until: hit after " : "  until: limit reached, no trigger after ");
+  Log.print(fabsf(Odom::distance() - d0), 0); Log.println(" mm");
+  return true;
+}
+
 void Auto::followPath(const PathStep* steps, int n) {
   using namespace Auto;
   const float DEG_PER_MM = Cal::degPerMm();
@@ -326,6 +381,7 @@ void Auto::followPath(const PathStep* steps, int n) {
       case S_GRAB: flowStop(); STEP(dipGrab()); break;
       case S_WAIT: flowStop(); STEP(waitMs(p.a)); break;
       case S_FACE: flowStop(); STEP(turnTo(p.a)); break;
+      case S_UNTIL: STEP(driveUntil(p, DEG_PER_MM)); break;
       default: break;
     }
   }

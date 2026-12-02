@@ -69,8 +69,18 @@ namespace Auto {
   // (gyro) without stopping; the next S_MOVE goes on from there at speed,
   // steering at its point. These run on an own loop (Drive::move + odometry)
   // with a speed ramp; plain moves keep the library's gyro moves.
-  enum StepOp : uint8_t { S_MOVE, S_SERVO, S_GRAB, S_WAIT, S_FACE, S_ARC, S_OP_COUNT };
+  //
+  // S_UNTIL: drive straight along the held heading (like S_MOVE) until a sensor
+  // condition, with a distance limit as the safety stop; then the path goes on
+  // from where the robot stopped. The condition is in flags bits 4..6
+  // (F_COND_SHIFT): U_DIST (distance sensor reads nearer than b mm, 0 = near_mm),
+  // U_COLOR (colour sensor reads colour id b), U_LINE (line sensor sees a line),
+  // U_JUNCTION (line sensor sees a junction). A step whose sensor is not fitted
+  // is skipped (logged): it never drives blind.
+  enum StepOp : uint8_t { S_MOVE, S_SERVO, S_GRAB, S_WAIT, S_FACE, S_ARC, S_UNTIL, S_OP_COUNT };
   enum StepFlag : uint8_t { F_REV = 1, F_NOWAIT = 2, F_FLOW = 4, F_ANGLE = 8 };
+  enum UntilCond : uint8_t { U_DIST, U_COLOR, U_LINE, U_JUNCTION };
+  const uint8_t F_COND_SHIFT = 4, F_COND_MASK = 7;
   struct PathStep {
     uint8_t op;        // StepOp
     uint8_t flags;     // F_REV: drive backwards; F_NOWAIT: don't wait for the servo;
@@ -79,7 +89,8 @@ namespace Auto {
     int16_t a, b;      // S_MOVE: x, y mm; S_WAIT: a = ms; S_FACE: a = heading deg (start frame, CCW+)
                        // S_SERVO: a = servo 0..3 (RC1..RC4), b = position 0..5 (or angle)
                        // S_ARC: a = end heading in 0.1 deg (start frame), b = radius mm (+ left, - right)
-    int8_t  speed;     // S_MOVE / S_ARC: drive power cap, 0 = drive_speed
+                       // S_UNTIL: a = distance limit mm, b = value for the condition (see above)
+    int8_t  speed;     // S_MOVE / S_ARC / S_UNTIL: drive power cap, 0 = drive_speed
   };
   void followPath(const PathStep* steps, int n);
 }
