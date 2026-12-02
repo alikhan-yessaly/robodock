@@ -100,6 +100,12 @@ later connections need only the Connect click.
   power-off; a dot on it means something isn't saved yet.
 - Line sensor, in the **Robot** panel: **Calibrate**, slide it over the line
   and the floor a few times, then **Finish calibration**.
+- Arc test, in the **Robot** panel under the curve settings: before using smooth
+  corners on a real mat, put the robot on the floor with about 1 m of clear space,
+  pick a radius (200 mm is a good start) and press **Start arc test**. The robot
+  drives arcs by itself at rising power and finds where the tyres begin to slide;
+  **Use** sets the arc power (`arc_k`) to what held, then **Save to robot**. The
+  map's time estimate follows that setting. Still approve the path on the real robot.
 
 ## 4. MJ5 buttons and macros
 

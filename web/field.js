@@ -227,6 +227,27 @@ const turnDeg = (from, to) => ((to - from) * DEG + 540) % 360 - 180;
 // its settings, battery and floor.
 const V_DRIVE = 0.30, W_TURN = 150, T_GRAB = 0.65;   // m/s, deg/s, s (+ the arm's move time)
 
+// Arc speed. The firmware drives an arc of radius R at min(step power, arcPower(R)),
+// arcPower = clamp(arc_k * sqrt(R / 100 mm), FLOW_PMIN, 100) (autonomous.cpp). We take
+// speed as proportional to power: V_DRIVE is what a leg at the step's own power does,
+// so an arc runs at V_DRIVE * min(1, arcPower / step power). A wide arc keeps full
+// speed; a tight one is slower. Straight legs and turns stay on the fixed model.
+// arc_k / drive_speed come from the connected robot (setMotion), else the defaults.
+const FLOW_PMIN = 18;
+const motion = { arcK: 40, drive: 50 };
+const motionSubs = new Set();
+export function setMotion(arcK, drive) {
+  const a = +arcK > 0 ? +arcK : 40, d = +drive > 0 ? +drive : 50;
+  if (a === motion.arcK && d === motion.drive) return;
+  motion.arcK = a; motion.drive = d;
+  motionSubs.forEach(f => f());
+}
+export const arcPower = rMm => Math.max(FLOW_PMIN, Math.min(100, motion.arcK * Math.sqrt(Math.max(rMm, 20) / 100)));
+const arcSpeed = (rMm, stepPower) => {
+  const p = stepPower > 0 ? stepPower : motion.drive;
+  return V_DRIVE * Math.min(1, arcPower(rMm) / p);
+};
+
 function simulate(p, geo = geometry(p)) {
   const legs = [], samples = [];
   let [x, y] = [p.start[0], p.start[1]];
@@ -276,7 +297,7 @@ function simulate(p, geo = geometry(p)) {
       for (let k = 1; k <= n; k++) {
         const tt = g.phi * k / n;
         x = g.c[0] + g.r * Math.cos(a0 + tt); y = g.c[1] + g.r * Math.sin(a0 + tt); h = h0 + tt;
-        push(i, true, Math.abs(g.phi) * g.r / n / V_DRIVE); leg.arcPts.push([x, y]);
+        push(i, true, Math.abs(g.phi) * g.r / n / arcSpeed(g.r * 1000, q.speed)); leg.arcPts.push([x, y]);
       }
       h = g.hOut; leg.arc = g;
     }
@@ -337,6 +358,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   normActs(plan);
   const onServos = () => { if (!root.isConnected) return; P.ck = check(plan); renderSide(); draw(); onChange(plan); };
   SV.onCat(onServos);
+  motionSubs.add(() => { if (root.isConnected) onServos(); });
   const P = { wp: 0, drag: null, hover: null, undo: [], redo: [], ck: null, foot: true, dist: true, play: null, speed: 1 };
   try { Object.assign(P, JSON.parse(localStorage.getItem("robodock.mapview") || "{}")); } catch (e) {}
   const toolsEl = opts.tools || document.createElement("div"), sideEl = opts.side || document.createElement("div");
