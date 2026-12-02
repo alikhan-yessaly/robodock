@@ -1,0 +1,166 @@
+{
+ "robodock_path": 1,
+ "name": "Fetch cube",
+ "plan": {
+  "start": [
+   1.09,
+   1.71,
+   -90
+  ],
+  "pts": [
+   {
+    "x": 1.09,
+    "y": 1.71,
+    "rev": true,
+    "speed": 0,
+    "acts": [
+     {
+      "a": "servo",
+      "sv": "GRIPPER",
+      "pos": "OPEN",
+      "wait": true
+     },
+     {
+      "a": "servo",
+      "sv": "ARM",
+      "pos": "DOWN",
+      "wait": true
+     }
+    ]
+   },
+   {
+    "x": 1.148,
+    "y": 1.501,
+    "rev": true,
+    "speed": 0,
+    "acts": [
+     {
+      "a": "grab"
+     },
+     {
+      "a": "servo",
+      "sv": "ARM",
+      "pos": "UP",
+      "wait": true
+     }
+    ]
+   },
+   {
+    "x": 1.09,
+    "y": 1.3,
+    "rev": false,
+    "speed": 0,
+    "acts": [
+     {
+      "a": "face",
+      "deg": -90
+     },
+     {
+      "a": "servo",
+      "sv": "ARM",
+      "pos": "DOWN",
+      "wait": true
+     },
+     {
+      "a": "servo",
+      "sv": "GRIPPER",
+      "pos": "OPEN",
+      "wait": true
+     },
+     {
+      "a": "servo",
+      "sv": "ARM",
+      "pos": "UP",
+      "wait": true
+     }
+    ]
+   },
+   {
+    "x": 1.09,
+    "y": 1.2,
+    "rev": false,
+    "speed": 0,
+    "acts": []
+   }
+  ]
+ },
+ "steps": [
+  {
+   "op": 1,
+   "flags": 0,
+   "a": 3,
+   "b": 0,
+   "speed": 0
+  },
+  {
+   "op": 1,
+   "flags": 0,
+   "a": 2,
+   "b": 1,
+   "speed": 0
+  },
+  {
+   "op": 0,
+   "flags": 1,
+   "a": 209,
+   "b": 58,
+   "speed": 0
+  },
+  {
+   "op": 2,
+   "flags": 0,
+   "a": 0,
+   "b": 0,
+   "speed": 0
+  },
+  {
+   "op": 1,
+   "flags": 0,
+   "a": 2,
+   "b": 0,
+   "speed": 0
+  },
+  {
+   "op": 0,
+   "flags": 0,
+   "a": 410,
+   "b": 0,
+   "speed": 0
+  },
+  {
+   "op": 4,
+   "flags": 0,
+   "a": 0,
+   "b": 0,
+   "speed": 0
+  },
+  {
+   "op": 1,
+   "flags": 0,
+   "a": 2,
+   "b": 1,
+   "speed": 0
+  },
+  {
+   "op": 1,
+   "flags": 0,
+   "a": 3,
+   "b": 0,
+   "speed": 0
+  },
+  {
+   "op": 1,
+   "flags": 0,
+   "a": 2,
+   "b": 0,
+   "speed": 0
+  },
+  {
+   "op": 0,
+   "flags": 0,
+   "a": 510,
+   "b": 0,
+   "speed": 0
+  }
+ ]
+}

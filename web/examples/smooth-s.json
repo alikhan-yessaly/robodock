@@ -1,0 +1,80 @@
+{
+ "robodock_path": 1,
+ "name": "Smooth S",
+ "plan": {
+  "start": [
+   1.71,
+   1.09,
+   180
+  ],
+  "pts": [
+   {
+    "x": 1.71,
+    "y": 1.09,
+    "rev": true,
+    "speed": 0,
+    "acts": []
+   },
+   {
+    "x": 1.4,
+    "y": 1.09,
+    "rev": true,
+    "speed": 0,
+    "acts": [],
+    "smooth": true
+   },
+   {
+    "x": 1.25,
+    "y": 1.4,
+    "rev": true,
+    "speed": 0,
+    "acts": [],
+    "smooth": true
+   },
+   {
+    "x": 1.09,
+    "y": 1.71,
+    "rev": true,
+    "speed": 0,
+    "acts": []
+   }
+  ]
+ },
+ "steps": [
+  {
+   "op": 0,
+   "flags": 5,
+   "a": 158,
+   "b": 0,
+   "speed": 0
+  },
+  {
+   "op": 5,
+   "flags": 1,
+   "a": 1158,
+   "b": -243,
+   "speed": 0
+  },
+  {
+   "op": 0,
+   "flags": 5,
+   "a": 458,
+   "b": -305,
+   "speed": 0
+  },
+  {
+   "op": 5,
+   "flags": 1,
+   "a": 1173,
+   "b": 400,
+   "speed": 0
+  },
+  {
+   "op": 0,
+   "flags": 1,
+   "a": 620,
+   "b": -620,
+   "speed": 0
+  }
+ ]
+}

@@ -122,6 +122,9 @@ sensor screen.
 
 ## 5. Paths
 
+New here? **Load example** (Paths panel) adds three ready paths; see
+[Try the example](example.md).
+
 Draw the path on the **field map**: pick the starting
 zone (Red A / B, Blue A / B), click the mat to add points, drag them, and add
 servo (a named position or an angle), Grab, wait and turn actions at each point. Legs drive backwards by

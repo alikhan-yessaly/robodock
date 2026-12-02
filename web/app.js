@@ -348,6 +348,7 @@ const MENUS = {
     { label: t("m.newpath"), run: newPath },
     { label: t("m.openfile"), run: openFile, kbd: "⌘O" },
     { label: t("m.savefile"), run: saveFile },
+    { label: t("ex.load"), run: loadExample },
     "-",
     { label: t("robot.backup") + "…", run: backup, off: !on() },
     { label: t("robot.restore") + "…", run: restore, off: !on() },
@@ -554,7 +555,8 @@ function pPaths(m) {
   } else robot.append(h("p", { class: "mut small" }, t("paths.connect")));
   const local = section(t("paths.local"), ...lib.map(p => row(p, [p === draft ? h("span", { class: "tag map" }, t("paths.onmap")) : "",
     p.slot != null ? h("span", { class: "tag" }, t("paths.inslot", { s: p.slot + 1 })) : ""])),
-    h("div", { class: "row" }, h("button", { class: "ib", onclick: newPath }, icEl("plus"), t("m.newpath")), h("button", { class: "ib", onclick: openFile }, icEl("file"), t("m.openfile"))));
+    h("div", { class: "row" }, h("button", { class: "ib", onclick: newPath }, icEl("plus"), t("m.newpath")), h("button", { class: "ib", onclick: openFile }, icEl("file"), t("m.openfile")),
+      h("button", { class: "ib", onclick: loadExample, title: t("ex.tip") }, icEl("plus"), t("ex.load"))));
   stepsBox = h("div");
   m.append(robot, local, section(t("paths.steplist"), h("p", { class: "mut small" }, t("map.fromplan")), stepsBox));
   renderStepsList();
@@ -1030,7 +1032,8 @@ function pRobot(m) {
     lmsg.textContent = cal ? t("settings.line.calhelp") : "";
   };
   m.append(section(t("settings.line"), bars, h("div", { class: "bar-labels" }, [...Array(10)].map((_, i) => h("span", {}, i + 1))), h("div", { class: "row" }, calBtn), lmsg));
-  m.append(section(t("robot.files"), h("div", { class: "row" }, h("button", { onclick: backup }, t("robot.backup")), h("button", { onclick: restore }, t("robot.restore")))));
+  m.append(section(t("robot.files"), h("div", { class: "row" }, h("button", { onclick: backup }, t("robot.backup")), h("button", { onclick: restore }, t("robot.restore")),
+    h("button", { onclick: loadExample, title: t("ex.tip") }, t("ex.load")))));
   panelUpdate = () => {
     const s = S.status;
     if (!s) return;
@@ -1074,25 +1077,50 @@ async function restore() {
     const b = JSON.parse(await f.text());
     if (b.robodock_backup !== 2) throw new Error(b.robodock_backup ? t("robot.restore.old") : "not a RoboDock backup");
     if (!confirm(t("robot.restore.ask", { n: b.name || f.name }))) return;
-    const known = new Set(S.params.params.map(p => p[0]));
-    for (const [k, v] of Object.entries(b.params)) if (known.has(k)) await rx(`/set?k=${k}&v=${v | 0}`);
-    // servos: clear the names first (they must stay unique), then set everything
-    for (let s = 0; s < 4; s++) await rx(`/servocfg?s=${s}&name=`);
-    for (const [s, c] of (b.servos || []).entries()) {
-      if (s > 3) break;
-      for (const [p, [n, a]] of c.pos.entries()) await rx(n ? `/pos?s=${s}&p=${p}&name=${n}&a=${a}` : `/pos?s=${s}&p=${p}&name=`);
-      if (c.name) await rx(`/servocfg?s=${s}&name=${c.name}&role=${c.role}&boot=${c.boot}&lo=${c.lo}&hi=${c.hi}&ms=${c.ms}`);
-    }
-    for (let i = 0; i < 16; i++) if (i !== 12 && i !== 13) { const v = b.binds.map[i] || [0, 0, 0, 0]; await rx(`/bind?b=${i}&a=${v[0]}&s=${v[1]}&p=${v[2]}&q=${v[3]}`); }
-    for (let i = 0; i < b.binds.macros.length; i++) await rx(`/macro?i=${i}&d=${b.binds.macros[i]}`);
-    const have = new Set(S.slots.slots.map(s => s.i));
-    for (const s of b.slots) { await sendSlot(s.i, unhex(s.d), s.name); have.delete(s.i); }
-    for (const i of have) await rx(`/slot?i=${i}&clear=1`);
-    await rx(`/match?on=${b.match ? 1 : 0}`);
-    await rx("/save");
-    await loadAll();
-    renderAll();
+    await applyBackup(b);
     toast(t("robot.restored"));
+  } catch (e) { toast(t("common.error") + ": " + e.message, true); }
+}
+// Put a backup on the robot and save. partial (the example): leave the slots
+// the backup doesn't have and match mode as they are; a full restore clears
+// those slots and sets match mode too.
+async function applyBackup(b, partial = false) {
+  const known = new Set(S.params.params.map(p => p[0]));
+  for (const [k, v] of Object.entries(b.params)) if (known.has(k)) await rx(`/set?k=${k}&v=${v | 0}`);
+  // servos: clear the names first (they must stay unique), then set everything
+  for (let s = 0; s < 4; s++) await rx(`/servocfg?s=${s}&name=`);
+  for (const [s, c] of (b.servos || []).entries()) {
+    if (s > 3) break;
+    for (const [p, [n, a]] of c.pos.entries()) await rx(n ? `/pos?s=${s}&p=${p}&name=${n}&a=${a}` : `/pos?s=${s}&p=${p}&name=`);
+    if (c.name) await rx(`/servocfg?s=${s}&name=${c.name}&role=${c.role}&boot=${c.boot}&lo=${c.lo}&hi=${c.hi}&ms=${c.ms}`);
+  }
+  for (let i = 0; i < 16; i++) if (i !== 12 && i !== 13) { const v = b.binds.map[i] || [0, 0, 0, 0]; await rx(`/bind?b=${i}&a=${v[0]}&s=${v[1]}&p=${v[2]}&q=${v[3]}`); }
+  for (let i = 0; i < b.binds.macros.length; i++) await rx(`/macro?i=${i}&d=${b.binds.macros[i]}`);
+  const have = new Set(S.slots.slots.map(s => s.i));
+  for (const s of b.slots) { await sendSlot(s.i, unhex(s.d), s.name); have.delete(s.i); }
+  if (!partial) for (const i of have) await rx(`/slot?i=${i}&clear=1`);
+  if (!partial) await rx(`/match?on=${b.match ? 1 : 0}`);
+  await rx("/save");
+  await loadAll();
+  renderAll();
+}
+
+// The example in web/examples (see docs/example.md): three paths for this
+// browser and, with a robot connected (the demo too), the example setup:
+// servo positions, buttons, a macro and the paths in slots 1-3. Data only, so
+// it needs no firmware release.
+const EXAMPLE = { setup: "examples/mission-go-example.json", paths: ["drive-square", "smooth-s", "fetch-cube"] };
+async function loadExample() {
+  const get = async u => { const r = await fetch(u); if (!r.ok) throw new Error(`${u}: ${r.status}`); return r.json(); };
+  try {
+    const files = await Promise.all(EXAMPLE.paths.map(n => get(`examples/${n}.json`)));
+    const ps = files.map(j => lib.find(p => p.name === j.name) || asPath(j.name, j.steps, j.plan));
+    lib = [...ps.filter(p => !lib.includes(p)), ...lib];
+    openPath(ps[0]);
+    if (!on()) return toast(t("ex.added"), false, { label: t("tb.connect"), run: () => showPanel("robot") });
+    if (!confirm(t("ex.robot.ask", { n: S.link.name || "robot" }))) return toast(t("ex.added.only"));
+    await applyBackup(await get(EXAMPLE.setup), true);
+    toast(t("ex.done"));
   } catch (e) { toast(t("common.error") + ": " + e.message, true); }
 }
 

@@ -22,6 +22,7 @@ LOM 2027 Undersea Core Contest.
 ## Docs
 
 - [Getting started](docs/getting-started.md): wiring, install, pairing, setup, match mode
+- [Try the example](docs/example.md): ready paths, buttons and a macro for the Mission Go! kit
 - [Developing](docs/developing.md): forks, local build and flash, firmware map
 - [Protocol](docs/protocol.md): every request the robot understands
 
