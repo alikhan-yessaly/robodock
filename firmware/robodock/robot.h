@@ -107,6 +107,7 @@ namespace Gamepad {
   bool held(uint16_t mask);      // button currently down (PSB_* mask)
   bool pressed(uint16_t mask);   // went down since previous update()
   uint16_t buttons();            // all held buttons (PSB_* bits), for the site
+  uint16_t ignored();            // bits held since the pad was first seen, ignored until released
 }
 
 namespace UI {

@@ -482,7 +482,7 @@ function renderToolbar() {
 }
 function updateToolbar() {
   const s = S.status;
-  const b = $("chipBatt"); if (b && s?.batt != null) { b.textContent = s.batt + " V"; b.classList.toggle("low", s.batt < 6); }
+  const b = $("chipBatt"); if (b && s?.batt != null) { b.textContent = s.batt + " V" + (s.low ? " · " + t("tb.lowbatt") : ""); b.classList.toggle("low", s.low || s.batt < 6); b.title = s.low ? t("robot.battwarn") : ""; }
   const cp = $("chipProg"); if (cp) cp.textContent = progName();
   $("saveBtn")?.classList.toggle("dirty", !!unsaved());
 }
@@ -498,7 +498,7 @@ function renderStatus() {
   sb.replaceChildren(
     h("span", { class: "oled-line" }, (s?.oled || []).filter(Boolean).slice(0, 3).join("  ·  ")),
     h("span", { class: "grow" }),
-    s?.batt < 6 ? h("span", { class: "bad" }, t("robot.lowbatt")) : "",
+    s?.low ? h("span", { class: "bad" }, t("robot.battwarn")) : s?.batt < 6 ? h("span", { class: "bad" }, t("robot.lowbatt")) : "",
     h("span", { class: unsaved() ? "warn" : "" }, unsaved() ? t("sb.unsaved") : t("sb.saved")),
     h("span", {}, S.link.kind === "ble" ? "Bluetooth" : S.link.kind === "usb" ? "USB" : t("sb.demo")));
 }
@@ -1053,7 +1053,7 @@ function pRobot(m) {
     dl.replaceChildren(
       h("dt", {}, t("robot.name")), h("dd", {}, hello.name || S.link.name),
       h("dt", {}, t("robot.state")), h("dd", {}, s.state),
-      h("dt", {}, t("robot.batt")), h("dd", { class: s.batt < 6 ? "bad" : "" }, s.batt + " V"),
+      h("dt", {}, t("robot.batt")), h("dd", { class: s.low || s.batt < 6 ? "bad" : "" }, s.batt + " V" + (s.low ? " · " + t("robot.battwarn") : "")),
       h("dt", {}, t("robot.mj5")), h("dd", {}, s.pad ? "OK" : "—"),
       h("dt", {}, t("robot.fw")), h("dd", {}, `${s.build} · proto ${hello.proto}`));
     oled.textContent = (s.oled || []).join("\n");

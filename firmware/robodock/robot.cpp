@@ -275,6 +275,13 @@ const char* Sensors::colorName(int id) {
 static bool     padOk = false;
 static uint8_t  rawLX = 128, rawLY = 128, rawRX = 128, rawRY = 128;
 static uint16_t padBtn = 0, padPrev = 0;
+// START (0x0008) read as held on a real MJ5 with nothing pressed. A START that is
+// already down when the pad is first seen (power-on, or the pad coming back) is
+// ignored until it has been seen released once: otherwise it counts as a fresh
+// press (padPrev starts at 0) and fires whatever is bound to START.
+static const uint16_t GUARDED = PSB_START;
+static uint16_t padIgnored = GUARDED;   // guarded bits not yet seen released
+static bool     padSeen = false;
 
 void Gamepad::setup() {
 #if !HAS_JOYSTICK
@@ -315,6 +322,11 @@ bool Gamepad::update() {
   if (!padOk) {  // fail-safe: centered sticks, no buttons
     rawLX = rawLY = rawRX = rawRY = 128;
     padBtn = 0;
+    padSeen = false;
+  } else {
+    if (!padSeen) { padSeen = true; padIgnored = GUARDED; }
+    padIgnored &= padBtn;      // released: listen to that button from now on
+    padBtn &= ~padIgnored;
   }
   return padOk;
 }
@@ -334,6 +346,7 @@ int Gamepad::ry() { return axis(rawRY, true); }
 bool Gamepad::held(uint16_t mask) { return (padBtn & mask) != 0; }
 bool Gamepad::pressed(uint16_t mask) { return (padBtn & mask) && !(padPrev & mask); }
 uint16_t Gamepad::buttons() { return padBtn; }
+uint16_t Gamepad::ignored() { return padIgnored; }
 
 // ===========================================================================
 // UI — OLED (128x32), buttons, buzzer, LED (official Looks & Interactive examples)

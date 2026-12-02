@@ -71,7 +71,7 @@ The robot remembers 4 browsers; a fifth replaces the oldest. Forget all:
 | Request | Reply |
 | --- | --- |
 | `/hello` | `{"name","proto","fw","link","auth"[,"nonce"]}` (always allowed) |
-| `/status` | JSON: `state`, `batt` (V), `build`, `sel` (program), `pad` (MJ5 seen), `btns` (MJ5 button bits), `macro`, `color`, `hue`, `dist` (mm), `yaw`, `odom` ([x mm, y mm, heading, slip]), `servos` ([[position, angle] x4]; position −1 = sent to a raw angle), `sver` (servo table version), `match`, `pver`, `psaved` (false: unsaved params or servo changes), `oled` (screen lines), `ok` (fitted sensors answering), `line`/`lerr`/`ljn` (line sensor, if fitted), plus diagnostics (`loop`, `heap`, `enc`, `test`, `rec`, `wdt`). While a program runs: `{"busy":true,"state","ms"}` |
+| `/status` | JSON: `state`, `batt` (V), `low` (battery below the `batt_warn` setting), `build`, `sel` (program), `pad` (MJ5 seen), `btns` (MJ5 button bits), `stuck` (button bits held since the MJ5 was first seen and ignored until released; normally 0, see below), `macro`, `color`, `hue`, `dist` (mm), `yaw`, `odom` ([x mm, y mm, heading, slip]), `servos` ([[position, angle] x4]; position −1 = sent to a raw angle), `sver` (servo table version), `match`, `pver`, `psaved` (false: unsaved params or servo changes), `oled` (screen lines), `ok` (fitted sensors answering), `line`/`lerr`/`ljn` (line sensor, if fitted), plus diagnostics (`loop`, `heap`, `enc`, `test`, `rec`, `wdt`). While a program runs: `{"busy":true,"state","ms"}` |
 | `/describe` | what this firmware can do; the site builds its forms from it (see below) |
 | `/params` | parameter values and the program list (`autos`) |
 | `/select?i=N` | choose program N (as the robot's DOWN button) |
@@ -129,6 +129,11 @@ its `boot` position. Changes apply at once; `/save` keeps them.
 Button bits (also in `/status` `btns`): 0 select, 1 L3, 2 R3, 3 start, 4 up,
 5 right, 6 down, 7 left, 8 L2, 9 R2, 10 L1, 11 R1, 12 triangle, 13 circle,
 14 cross, 15 square.
+
+A START bit (8) that is already down when the MJ5 is first seen (power-on, or
+the MJ5 coming back after a lost link) is ignored until it has been read
+released once: `btns` shows 0 for it and `stuck` shows the ignored bits (8).
+On a healthy robot `stuck` is 0.
 
 Actions and macro ops are listed by name in `/describe` (`binds.actions`,
 `binds.ops`); the id is the position in that list.
@@ -213,6 +218,7 @@ site without changes there, as long as `PROTO_VERSION` stays the same.
 | `port_line`, `port_mj5`, `port_color`, `port_dist` | 1..4 | I2C ports (setup; defaults 1, 2, 3, 4) |
 | `has_line`, `has_color`, `has_dist` | 0 / 1 | which sensors are fitted (setup) |
 | `line_thr` | 0..100 | line sensor threshold |
+| `batt_warn` | 0..15.00 V (0.01 V) | low-battery warning voltage, 0 = off. Default 7.00 V (2S 18650: 8.4 full, 6.8 empty) |
 | `stick_fwd` | -4..4 | MJ5 axis for forward/back: 1 left X, 2 left Y, 3 right X, 4 right Y; negative = reversed, 0 = none |
 | `stick_turn` | -4..4 | MJ5 axis for turning (same codes) |
 

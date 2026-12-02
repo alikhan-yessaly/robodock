@@ -69,7 +69,7 @@ const STR = {
     "robot.reboot": "Restart robot",
     "robot.unpair": "Forget every paired browser",
     "robot.unpair.ask": "Every browser (this one too) will need the screen code again. Continue?",
-    "robot.lowbatt": "Battery low or switched off.",
+    "robot.lowbatt": "Battery low or switched off.", "robot.battwarn": "Battery low: charge or swap it.", "tb.lowbatt": "LOW",
 
     "settings.title": "Settings",
     "settings.live": "Tuning (applies at once)",
@@ -272,7 +272,7 @@ const STR = {
     "map.undo": "Undo", "map.redo": "Redo",
 
     "prm.reset": "Put back the default", "prm.default": "default {v}", "prm.normal": "Normal", "prm.reversed": "Reversed",
-    "grp.drive": "Driving", "grp.sense": "Sensors",
+    "grp.drive": "Driving", "grp.sense": "Sensors", "grp.batt": "Battery",
     "grp.motion": "Curves and smooth driving", "grp.motion.h": "How hard the robot speeds up, slows down and holds an arc. Change one at a time.",
     "grp.pid": "Steering controllers (PID)", "grp.pid.h": "Only if the robot wobbles, overshoots turns or drifts. Small steps.",
     "grp.other": "Other settings",
@@ -280,6 +280,7 @@ const STR = {
     "prm.turn_speed": "Turning speed", "prm.turn_speed.h": "Power for turns on the spot.",
     "prm.near_mm": "Near distance", "prm.near_mm.h": "The distance sensor calls anything closer than this \"near\".",
     
+    "prm.batt_warn": "Low-battery warning", "prm.batt_warn.h": "Below this voltage the robot beeps once a minute while idle and the site shows a low-battery badge. 0 turns it off. The 2-cell pack is 8.4 V full and 6.8 V empty.",
     "prm.line_thr": "Line threshold", "prm.line_thr.h": "Readings above this count as the black line.",
     "prm.arc_k": "Arc power", "prm.arc_k.h": "Power on an arc of 100 mm radius.",
     "prm.flow_ramp": "Speed-up / slow-down", "prm.flow_ramp.h": "Power change per 100 mm when speeding up or slowing down.",

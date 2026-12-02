@@ -49,6 +49,7 @@ namespace Params {
     // negative = that axis reversed, 0 = not used.
     P_STICK_FWD,         // axis for forward / back (default left Y)
     P_STICK_TURN,        // axis for turning (default right X)
+    P_BATT_WARN,         // low-battery warning, 0.01 V (0 = off)
     COUNT
   };
 

@@ -53,6 +53,9 @@ namespace {
     { "line_thr",    50, 0, 100, 0, 0 },
     { "stick_fwd",    2, -4, 4, 0, 0 },
     { "stick_turn",   3, -4, 4, 0, 0 },
+    // 2S 18650 pack: 8.4 V full, 6.8 V empty (MatrixMiniR4 setBattCell(2)). 7.00 V is
+    // about 3.5 V a cell: roughly 15 % left, time to swap or charge.
+    { "batt_warn",  700, 0, 1500, 2, 0 },
   };
 
   int values[Params::COUNT];

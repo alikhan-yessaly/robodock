@@ -141,14 +141,28 @@ static void loopStats() {
   if (now - loopWin >= 1000) { loopRate = loopCount; loopMaxShown = loopMax; loopCount = loopMax = 0; loopWin = now; }
 }
 
+// Low battery: the warning voltage is the batt_warn setting (0 = off). A reading
+// of 0 V means the power chip didn't answer, which is not "low". Read at most
+// every 2 s; the beep (idle only) repeats once a minute.
+static float battV = 0;
+static unsigned long battAt = 0, lowBeepAt = 0;
+static bool battLow() {
+  unsigned long now = millis();
+  if (!battAt || now - battAt >= 2000) { battAt = now | 1; battV = MiniR4.PWR.getBattVoltage(); }
+  int w = Params::get(Params::P_BATT_WARN);
+  return w > 0 && battV > 1.0f && battV * 100 < w;
+}
+
 // /status for the website and tools/robodock, streamed (no big String:
 // the RA4M1 heap is 8 KB and a 1.3 KB status String per poll hung the board).
 static void statusJson(Net::Out& o) {
   o.raw("{\"state\":");  o.str(stateName());
   o.raw(",\"build\":");  o.str(BUILD_ID);
   o.raw(",\"batt\":");   o.flt(MiniR4.PWR.getBattVoltage(), 2);
+  o.raw(",\"low\":");    o.boolean(battLow());      // below the batt_warn setting
   o.raw(",\"pad\":");    o.boolean(Gamepad::connected());
   o.raw(",\"btns\":");   o.num(Gamepad::buttons());   // held MJ5 buttons, bit = button
+  o.raw(",\"stuck\":"); o.num(Gamepad::ignored());   // bits ignored until released (see docs/protocol.md)
   o.raw(",\"macro\":");  o.num(Binds::macroRunning());
   int cid = Sensors::colorId();
   o.raw(",\"color\":");  o.str(Sensors::colorName(cid));
@@ -580,6 +594,12 @@ void loop() {
         break;
       }
 
+      if (!battLow()) lowBeepAt = 0;
+      else if (!lowBeepAt || now - lowBeepAt >= 60000) {   // idle only: AUTO never gets here
+        lowBeepAt = now | 1;
+        UI::beep(1500, 100); delay(170); UI::beep(1000, 100); delay(170); UI::beep(600, 200);
+      }
+
       Pair::allowPairing(true);
       if (screenDue()) {
         if (const char* pc = Pair::codeShown()) {
@@ -590,7 +610,7 @@ void loop() {
           String l4 = MatchMode::on() ? String("MATCH  (BT off)")
                     : Net::linked()   ? String(Net::name()) + " *"
                                       : String(Net::name());
-          UI::show("READY  " + String(MiniR4.PWR.getBattVoltage(), 2) + "V",
+          UI::show("READY  " + String(MiniR4.PWR.getBattVoltage(), 2) + "V" + (battLow() ? " LOW!" : ""),
                    resetInMatch ? String("RESET: Manual drive")
                    : Auto::isManual(autoIndex) ? String("Manual drive")
                    : Auto::isNoAuto(autoIndex) ? String("Match, no auto")
@@ -683,6 +703,7 @@ void loop() {
           String head = state == TELEOP
                             ? "TELEOP  " + mmss((long)MATCH_TOTAL_MS - (long)(now - matchStart))
                             : String("FREE PLAY");
+          if (battLow()) head += " LOW BATT";
           UI::show(head,
                    Gamepad::connected() ? "Pad OK" : "PAD LOST - stopped",
                    String(Gripper::isClosed() ? "Grip CLOSED" : "") +
