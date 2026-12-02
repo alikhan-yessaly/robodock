@@ -422,3 +422,24 @@ svg text { font-family: system-ui, sans-serif; }
 .tag.beta { color: var(--acc); border-color: var(--acc); margin-right: 8px; }
 .svposwrap { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 8px; }
 .svposh { text-transform: uppercase; letter-spacing: .08em; margin-bottom: 4px; }
+
+/* first-run guide: a small card over the map's bottom-left corner */
+.guide { position: fixed; left: 12px; bottom: 44px; width: 300px; max-width: calc(100% - 24px); z-index: 30; background: var(--panel); color: var(--fg);
+  border: 1px solid var(--line); border-left: 3px solid var(--acc); box-shadow: 0 10px 30px rgba(0,0,0,.25); border-radius: var(--r); }
+.guide[hidden] { display: none; }
+.guide-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 4px 12px; }
+.guide-title { flex: 1; display: flex; gap: 4px; align-items: baseline; background: none; border: 0; padding: 6px 0; text-align: left; color: inherit; cursor: pointer; }
+.guide-body { padding: 0 12px 12px; }
+.guide ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.guide li { display: flex; align-items: center; gap: 8px; }
+.guide li.done .guide-txt b { text-decoration: line-through; opacity: .6; }
+.guide-txt { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.guide-tick { flex: none; width: 24px; height: 24px; padding: 0; display: grid; place-items: center; border-radius: 50%; font-weight: 700; }
+.guide li.done .guide-tick { background: var(--ok); border-color: var(--ok); color: #fff; }
+.guide li > button.small { flex: none; }
+.guide-fin { margin: 8px 0 0; font-size: .9em; color: var(--ok); }
+@media (max-width: 760px) {
+  .guide { left: 8px; right: 8px; width: auto; max-width: none; bottom: 108px; }
+  .guide-tick { width: 32px; height: 32px; }
+  .guide li > button.small { min-height: 32px; }
+}
