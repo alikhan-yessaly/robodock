@@ -346,7 +346,7 @@ int Gamepad::ry() { return axis(rawRY, true); }
 bool Gamepad::held(uint16_t mask) { return (padBtn & mask) != 0; }
 bool Gamepad::pressed(uint16_t mask) { return (padBtn & mask) && !(padPrev & mask); }
 uint16_t Gamepad::buttons() { return padBtn; }
-uint16_t Gamepad::ignored() { return padIgnored; }
+uint16_t Gamepad::ignored() { return padOk ? padIgnored : 0; }   // 0 with no pad: nothing to ignore yet
 
 // ===========================================================================
 // UI — OLED (128x32), buttons, buzzer, LED (official Looks & Interactive examples)
