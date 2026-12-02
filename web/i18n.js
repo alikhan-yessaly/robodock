@@ -360,6 +360,7 @@ const STR = {
     "guide.example": "Load the example", "guide.example.h": "Three ready-made paths and a setup.", "guide.example.go": "Load",
     "guide.play": "Play a path", "guide.play.h": "Watch it run on the map.", "guide.play.go": "Play",
     "guide.finished": "All done. You can hide this checklist; it stays in the Help menu.",
+    "m.mirror": "Mirror to {side}", "side.red": "Red", "side.blue": "Blue",
     "ex.load": "Load example", "ex.tip": "Three example paths for the Mission Go! kit; with a robot connected, also its example setup.",
     "ex.added": "Example paths added: Drive square, Smooth S, Fetch cube. Connect a robot (or the demo robot) and press Load example again to set the robot up too.",
     "ex.added.only": "Example paths added to this browser. The robot was not changed.",

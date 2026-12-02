@@ -29,8 +29,8 @@ you want to keep.
 
 ## What's in it
 
-**Paths** (all on the Red side; for Blue, pick a Blue start on the map and
-place the points again):
+**Paths** (all on the Red side; for Blue, open one and choose **File → Mirror to
+Blue**: it makes a copy turned 180° about the field centre, start zone included):
 
 | Path | Start | What it shows |
 | --- | --- | --- |
