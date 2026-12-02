@@ -169,6 +169,13 @@ normal, and no laptop is needed at the field.
 - Or set it in **Robot ▸ Match mode…**; it starts at the next restart. That
   dialog also has the match-day checklist.
 
+**Low battery:** below the **Low-battery warning** setting (Settings ▸ Battery,
+default 7.00 V for the kit's 2-cell 18650 pack, 8.4 V full, 6.8 V empty; 0 turns it off) the
+screen says LOW!, the robot beeps three times once a minute while it is idle in READY (never
+during a program), and the site shows LOW next to the battery voltage in the toolbar and the
+Robot panel. The beep sounds only when the robot is idle; during driving the voltage sags,
+so watch the badge. The Demo robot drains its pretend battery over two minutes so you can see it.
+
 Match day: battery charged, match mode on, the right program chosen, MJ5
 paired (screen: Pad OK).
 
