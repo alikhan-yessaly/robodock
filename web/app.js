@@ -231,7 +231,8 @@ function newPath() {
 }
 function mirrorPath() {
   const to = planSide(draft.plan) === "red" ? "blue" : "red", side = t("side." + to);
-  const name = draft.name.slice(0, 14 - side.length).trimEnd() + " " + side;   // names hold 15 chars: cut the end, keep the side
+  const base = draft.name.replace(new RegExp(`\\s+(${t("side.red")}|${t("side.blue")})$`), "");
+  const name = base.slice(0, 14 - side.length).trimEnd() + " " + side;   // names hold 15 chars: cut the end, keep the side
   openPath(asPath(name, null, mirrorPlan(draft.plan)));
 }
 function deletePath(p) {
