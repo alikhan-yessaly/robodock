@@ -149,7 +149,9 @@ export class DemoRobot {
       case "/test": {   // pretend test: the result shows up in /status a moment later
         const id = this.arg(q, "id"), seq = this.st.test[0] + 1;
         this.st.state = "TEST";
-        setTimeout(() => { this.st.test = [seq, id, id === "pulse" ? "L_l=182 L_r=2 R_l=-1 R_r=-176" : "ok"]; this.st.state = "READY"; }, 1500);
+        const R = +this.arg(q, "a") || 200, k = v => (v / Math.sqrt(R / 100)).toFixed(0);
+        const arcRes = `g30=1.00 r30=${R + 6} g45=0.98 r45=${R + 3} g60=0.95 r60=${R - 2} g75=0.78 r75=${Math.round(R * 1.4)} ok_p=60 arc_k=${k(60)}`;
+        setTimeout(() => { this.st.test = [seq, id, id === "pulse" ? "L_l=182 L_r=2 R_l=-1 R_r=-176" : id === "arc" ? arcRes : "ok"]; this.st.state = "READY"; }, id === "arc" ? 4000 : 1500);
         return this.ok();
       }
     }

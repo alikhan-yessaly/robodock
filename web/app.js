@@ -3,7 +3,7 @@
 // (install, match mode, help) sit around it. No reloads, so a Bluetooth robot
 // picked once stays connected and reconnects without the picker.
 import { t, LANGS, getLang, setLang } from "./i18n.js";
-import { fieldEditor, planSteps, newPlan, stepsToPlan, POSES, mirrorPlan, planSide } from "./field.js";
+import { fieldEditor, planSteps, newPlan, stepsToPlan, POSES, mirrorPlan, planSide, setMotion } from "./field.js";
 import { BleLink, UsbLink, DemoLink, Keys, login, startPairing, finishPairing } from "./link.js";
 import { DemoRobot } from "./demo.js";
 import { initGuide } from "./guide.js";
@@ -78,6 +78,8 @@ const rj = async path => {
   return JSON.parse(r.body);
 };
 const pv = k => S.params?.params.find(p => p[0] === k);
+// The map's time estimate follows the robot's arc power (field.js); defaults when no robot.
+const syncMotion = () => setMotion(pv("arc_k")?.[1], pv("drive_speed")?.[1]);
 const pget = k => pv(k)?.[1];
 
 // ------------------------------------------------------------------ connection
@@ -123,7 +125,7 @@ async function afterLink() {
 }
 async function loadAll() {
   S.desc = await rj("/describe");
-  S.params = await rj("/params");
+  S.params = await rj("/params"); syncMotion();
   S.binds = await rj("/binds");
   S.slots = await rj("/slots");
   if (S.desc.servos) await loadServos();
@@ -151,7 +153,7 @@ async function poll() {
       const selChanged = S.status?.sel !== s.sel;
       S.status = s;
       if (selChanged && UI.panel === "paths") renderPanel();
-      if (!s.busy && S.params && s.pver !== S.params.pver) { S.params = await rj("/params"); renderToolbar(); }
+      if (!s.busy && S.params && s.pver !== S.params.pver) { S.params = await rj("/params"); syncMotion(); renderToolbar(); }
       if (!s.busy && S.servos && s.sver != null && s.sver !== S.servos.ver) { if (await loadServos() && ["setup", "tuning", "controller"].includes(UI.panel) && !panelBusy()) renderPanel(); }
       renderStatus(); updateToolbar();
       panelUpdate?.();
@@ -592,6 +594,7 @@ const timers = {};
 function setParam(k, raw) {
   const p = pv(k); if (!p) return;
   p[1] = raw;
+  if (k === "arc_k" || k === "drive_speed") syncMotion();
   if (S.status) S.status.psaved = false;
   updateToolbar();
   clearTimeout(timers[k]);
@@ -639,6 +642,45 @@ function paramRow(k, opts = {}) {
   return el;
 }
 
+// ---- Arc test (firmware test "arc"): the robot drives arcs at rising power and
+// compares the gyro's turn with the wheels' to find where the tyres start to skid.
+// Result in /status test: "g30=1.00 r30=212 g45=... ok_p=60 arc_k=60" (g = grip,
+// r = radius really driven, ok_p = highest power that held, arc_k = ok_p scaled to R 100 mm).
+function arcTest() {
+  const out = h("div", { class: "small" });
+  const sel = h("select", { "aria-label": t("arc.radius") }, [100, 150, 200, 300].map(r => h("option", { value: r, selected: r === 200 }, r + " mm")));
+  let seq = null, running = false;
+  const start = h("button", { class: "primary", onclick: async () => {
+    seq = S.status?.test?.[0] ?? 0; running = true; start.disabled = true; stop.hidden = false;
+    out.textContent = t("arc.running");
+    const r = await rx(`/test?id=arc&a=${sel.value}&b=75`);
+    if (r.code !== 200) { running = false; start.disabled = false; stop.hidden = true; out.textContent = r.body; }
+  } }, t("arc.start"));
+  const stop = h("button", { hidden: true, onclick: () => rx("/stop") }, t("arc.stop"));
+  const prevU = panelUpdate;
+  panelUpdate = () => {
+    prevU?.();
+    const tt = S.status?.test;
+    if (!running || !tt || tt[1] !== "arc" || tt[0] === seq) return;
+    running = false; start.disabled = false; stop.hidden = true; seq = tt[0];
+    const raw = tt[2] || "";
+    const v = Object.fromEntries(raw.split(/\s+/).map(x => x.split("=")).filter(x => x.length === 2).map(([a, b]) => [a, +b]));
+    const pw = Object.keys(v).filter(k => /^g\d+$/.test(k)).map(k => +k.slice(1));
+    const rows = pw.map(p => h("tr", {}, h("td", {}, p + " %"), h("td", {}, v["g" + p].toFixed(2)), h("td", {}, Math.round(v["r" + p]) + " mm"), h("td", {}, v["g" + p] > 0.9 ? "✓" : t("arc.skid"))));
+    const table = rows.length ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}, t("arc.power")), h("th", {}, t("arc.grip")), h("th", {}, t("arc.radius")), h("th", {}))), h("tbody", {}, rows)) : "";
+    if (/^stopped/.test(raw)) out.replaceChildren(h("p", {}, t("arc.stopped")), table);
+    else if (!(v.arc_k > 0)) out.replaceChildren(h("p", {}, t("arc.none")), table);
+    else {
+      const [, , lo, hi] = pv("arc_k"), k = Math.max(lo, Math.min(hi, Math.round(v.arc_k)));
+      out.replaceChildren(table, h("p", {}, t("arc.result", { p: v.ok_p, k })), h("div", { class: "row" },
+        h("button", { class: "primary", onclick: () => { setParam("arc_k", k); renderPanel(); toast(t("arc.used", { k })); } }, t("arc.use", { k })),
+        h("small", { class: "mut" }, t("arc.save"))));
+    }
+  };
+  return section(t("arc.title"), h("p", { class: "mut small" }, t("arc.lead")),
+    h("div", { class: "row" }, h("label", { class: "small" }, t("arc.radius"), " ", sel), start, stop), out);
+}
+
 // ---- Tuning: live settings
 function pTuning(m) {
   if (needRobot(m)) return;
@@ -649,6 +691,7 @@ function pTuning(m) {
     if (!keys.length) continue;
     const rows = keys.map(k => paramRow(k));
     if (g.id === "sense" && S.servos) servoTuning(m);   // servo positions after Driving
+    if (g.id === "motion" && have.has("arc_k")) m.append(arcTest());
     if (g.advanced) m.append(h("details", { class: "sec adv" }, h("summary", {}, t("grp." + g.id)), h("p", { class: "mut small" }, t("grp." + g.id + ".h")), rows));
     else m.append(section(t("grp." + g.id), rows));
   }
