@@ -187,3 +187,8 @@ tools/robodock backup my-robot.json
 ```bash
 tools/robodock restore my-robot.json
 ```
+
+## Printable pages
+
+- [Match day checklist](match-day.md): one page for the field
+- [Student handout](student-handout.md): one page for a first lesson
