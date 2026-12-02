@@ -146,8 +146,23 @@ speed: which way it faces on each leg, where the arm and gripper move, and
 where it would hit something. The time next to Play is an estimate; it turns
 red past the 28.5 s autonomous period.
 
+**Until** (an action on a point) drives the robot straight until a sensor
+triggers: the distance sensor reads nearer than N mm, the colour sensor sees a
+colour, or the line sensor sees a line or a junction. The limit (a distance in
+mm) is a safety stop: the robot never drives further, even if the sensor does
+not trigger. The map cannot know where the sensor triggers, so it draws the
+limit as a dashed magenta line; the next point is reached from wherever the
+robot actually stopped. It is greyed out when the robot reports that sensor
+as not fitted (Setup, sensors).
+
+**Follow line** follows the line with the line sensor until a junction or a
+distance limit (mm), whichever comes first, at a capped power (at most 40;
+the *power* box lowers it) with a steering gain you can tune (0 = default).
+The map draws it the same way as Until: the limit as a dashed magenta line.
+Calibrate the line sensor first (Robot panel), and try it slowly.
+
 The map turns the drawing into the list of steps the robot gets (drive to a
-point, turn, arc, servo, Grab, wait), shown read-only under "Steps the robot
+point, turn, arc, servo, Grab, wait, until, follow), shown read-only under "Steps the robot
 gets" in the **Paths** panel. **Send to robot** in the toolbar sends it to a
 slot (it asks before replacing another path); afterwards it reads **Send to
 slot N**. The Paths panel lists the paths on the robot and the ones kept in

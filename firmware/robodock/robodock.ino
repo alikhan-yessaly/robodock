@@ -271,8 +271,9 @@ static void describeJson(Net::Out& o) {
   o.raw(",\"slots\":{\"n\":"); o.num(Slots::SLOTS);
   o.raw(",\"steps\":"); o.num(Slots::MAX_STEPS);
   o.raw(",\"name\":"); o.num(Slots::NAME_LEN);
-  o.raw(",\"ops\":[\"move\",\"servo\",\"grab\",\"wait\",\"face\",\"arc\"]"
-        ",\"flags\":{\"rev\":1,\"nowait\":2,\"flow\":4,\"angle\":8}}");
+  o.raw(",\"ops\":[\"move\",\"servo\",\"grab\",\"wait\",\"face\",\"arc\",\"until\",\"follow\"]"
+        ",\"flags\":{\"rev\":1,\"nowait\":2,\"flow\":4,\"angle\":8}"
+        ",\"until\":[\"dist\",\"color\",\"line\",\"junction\"]}");
   o.raw(",\"binds\":{\"buttons\":[");
   for (int b = 0; b < Binds::BUTTONS; b++) { if (b) o.ch(','); o.str(Binds::buttonName(b)); }
   o.raw("],\"fixed\":{\"triangle\":\"activate\",\"circle\":\"estop\"},\"actions\":[");

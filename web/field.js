@@ -26,8 +26,33 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 // Actions at a point (firmware step ops). servo: { sv: servo name, pos:
 // position name } or { sv, ang: degrees }; the robot can wait for it or go on
 // while it moves. Names, not ids: servos.js finds the ids when the path is sent.
-const OP = { move: 0, servo: 1, grab: 2, wait: 3, face: 4, arc: 5 };
-const ACTIONS = { servo: { servo: true, op: OP.servo }, grab: { op: OP.grab }, wait: { op: OP.wait }, face: { op: OP.face } };
+const OP = { move: 0, servo: 1, grab: 2, wait: 3, face: 4, arc: 5, until: 6, follow: 7 };
+const ACTIONS = { servo: { servo: true, op: OP.servo }, grab: { op: OP.grab }, wait: { op: OP.wait }, face: { op: OP.face }, until: { sense: true, op: OP.until }, follow: { sense: true, op: OP.follow } };
+// Sensor drives ("until", firmware S_UNTIL): straight on the held heading until the sensor
+// triggers or `mm` is driven. { a: "until", cond, v, mm, rev, speed }. The map can't know
+// where the sensor triggers, so it draws the limit (the planned leg) in magenta, dashed.
+// cond -> firmware condition number (flags bits 4..6) and the sensor it needs (status.ok key).
+const UNTIL = { dist: { n: 0, sensor: "laser" }, color: { n: 1, sensor: "color" }, line: { n: 2, sensor: "line" }, junction: { n: 3, sensor: "line" } };
+const COLORS = [10, 0, 9, 3, 6, 7, 4, 1];   // colour ids the sensor reports (robot.h)
+const isSense = a => ACTIONS[a.a]?.sense;
+let sensorsFn = () => null;                  // () => { laser, color, line } fitted, or null = unknown (no robot)
+const hasSensor = k => { const s = sensorsFn(); return !s || !!s[k]; };
+const untilOk = c => hasSensor(UNTIL[c].sensor);
+const senseOk = a => a.a === "follow" ? hasSensor("line") : untilOk(a.cond);   // follow needs the line sensor
+const senseText = a => a.a === "follow" ? `${actLabel("follow")} ≤ ${a.mm | 0} mm` : `${actLabel("until")} ${a.cond === "dist" ? `< ${a.v | 0} mm` : a.cond === "color" ? t("map.col." + a.v) : t("map.cond." + a.cond)} ≤ ${a.mm | 0} mm`;
+// A new until act: the first condition whose sensor is fitted.
+function newUntilAct() {
+  const cond = Object.keys(UNTIL).find(untilOk) || "dist";
+  return { a: "until", cond, v: cond === "dist" ? 80 : 10, mm: 300, rev: false, speed: 0 };
+}
+// A new follow act: the line to the next junction, at most 400 mm.
+const newFollowAct = () => ({ a: "follow", mm: 400, gain: 0, speed: 0 });
+function untilPick(a) {
+  const opt = (v, cur, txt, off) => `<option value="${esc(v)}" ${v == cur ? "selected" : ""} ${off ? `disabled title="${esc(t("map.nosensor"))}"` : ""}>${esc(txt)}</option>`;
+  return `<select data-op="cond" class="svsel" aria-label="${esc(t("map.act.until"))}">${Object.keys(UNTIL).map(c => opt(c, a.cond, t("map.cond." + c), !untilOk(c) && c !== a.cond)).join("")}</select>` +
+    (a.cond === "dist" ? `<span class="mut">&lt;</span><input type="number" data-op="v" value="${a.v | 0}" min="0" max="2000" step="10" title="${esc(t("map.until.dist.tip"))}"> mm` : "") +
+    (a.cond === "color" ? `<select data-op="v" class="svsel">${COLORS.map(c => opt(c, a.v, t("map.col." + c))).join("")}</select>` : "");
+}
 const actLabel = a => t("map.act." + a);
 const servoText = a => `${a.sv || "?"} → ${a.ang != null ? a.ang + "°" : a.pos || "?"}`;
 // Acts saved by older versions (open, close, arm up / down): the factory names.
@@ -153,7 +178,9 @@ export function planSteps(p) {
       if (isServo(a)) {
         const r = SV.resolve(a);             // names not on this robot: no step (the check says so)
         if (r) out.push({ op: OP.servo, flags: (a.wait === false ? 2 : 0) | (r.angle != null ? 8 : 0), a: r.s, b: r.angle != null ? r.angle : r.p, speed: 0, src: i });
-      } else if (a.a === "grab") out.push({ op: OP.grab, flags: 0, a: 0, b: 0, speed: 0, src: i });
+      } else if (a.a === "until") out.push({ op: OP.until, flags: ((UNTIL[a.cond]?.n | 0) << 4) | (a.rev ? 1 : 0), a: Math.max(0, Math.min(5000, a.mm | 0)), b: a.cond === "line" || a.cond === "junction" ? 0 : a.v | 0, speed: a.speed | 0, src: i });
+      else if (a.a === "follow") out.push({ op: OP.follow, flags: 0, a: Math.max(0, Math.min(5000, a.mm | 0)), b: Math.max(0, Math.min(500, a.gain | 0)), speed: a.speed | 0, src: i });
+      else if (a.a === "grab") out.push({ op: OP.grab, flags: 0, a: 0, b: 0, speed: 0, src: i });
       else if (a.a === "wait") out.push({ op: OP.wait, flags: 0, a: Math.max(0, Math.min(30000, a.ms | 0)), b: 0, speed: 0, src: i });
       else if (a.a === "face") out.push({ op: OP.face, flags: 0, a: Math.round(wrap180((a.deg | 0) - start[2])), b: 0, speed: 0, src: i });
     }
@@ -189,6 +216,8 @@ export function stepsToPlan(steps, start = POSES.redA) {
         : { a: "servo", sv, pos: c?.pos[s.b]?.[0] || "#" + s.b, wait: !(s.flags & 2) });
     } else if (s.op === OP.grab) last.acts.push({ a: "grab" });
     else if (s.op === OP.wait) last.acts.push({ a: "wait", ms: s.a });
+    else if (s.op === OP.until) last.acts.push({ a: "until", cond: Object.keys(UNTIL).find(k => UNTIL[k].n === ((s.flags >> 4) & 7)) || "dist", v: s.b, mm: s.a, rev: !!(s.flags & 1), speed: s.speed | 0 });
+    else if (s.op === OP.follow) last.acts.push({ a: "follow", mm: s.a, gain: s.b, speed: s.speed | 0 });
     else if (s.op === OP.face) { last.acts.push({ a: "face", deg: Math.round(wrap180(s.a + start[2])) }); h = (s.a + start[2]) / DEG; }
     else if (s.op === OP.arc && pts.length > 1) {          // arc: move the last point out to the corner it rounds
       const r = Math.abs(s.b) / 1000, hEnd = (s.a / 10 + start[2]) / DEG;
@@ -263,7 +292,7 @@ function simulate(p, geo = geometry(p)) {
   };
   push(0);
   p.pts.forEach((q, i) => {
-    const g = geo[i], leg = { turn: 0, dist: 0, flow: flowing, from: [x, y], arm };
+    const g = geo[i], leg = { turn: 0, dist: 0, flow: flowing, from: [x, y], arm, sense: [] };
     if (i > 0) {
       const [tx, ty] = g ? g.tIn : [q.x, q.y];
       const dx = tx - x, dy = ty - y, dist = Math.hypot(dx, dy);
@@ -290,6 +319,11 @@ function simulate(p, geo = geometry(p)) {
       }
       if (a.a === "face") turnTo((+a.deg || 0) / DEG, i);
       if (a.a === "wait") push(i, false, (+a.ms || 0) / 1000);
+      if (isSense(a)) {                      // planned drive: the limit; the sensor may stop it sooner
+        const L = Math.max(0, +a.mm || 0) / 1000 * (a.a === "until" && a.rev ? -1 : 1), [x0, y0] = [x, y], n = Math.max(1, Math.ceil(Math.abs(L) / 0.01));
+        for (let k = 1; k <= n; k++) { x = x0 + Math.cos(h) * L * k / n; y = y0 + Math.sin(h) * L * k / n; push(i, false, Math.abs(L) / n / V_DRIVE); }
+        leg.sense.push({ from: [x0, y0], to: [x, y], a });
+      }
     }
     if (g) {
       const a0 = Math.atan2(g.tIn[1] - g.c[1], g.tIn[0] - g.c[0]), n = Math.max(2, Math.ceil(Math.abs(g.phi) * g.r / 0.01));
@@ -344,7 +378,7 @@ function check(p) {
   const sim = simulate(p), red = isRed(p), issues = new Map();
   const note = (leg, msg) => { const k = `${leg}|${msg}`; if (!issues.has(k)) issues.set(k, { leg, msg }); };
   for (const s of sim.samples) s.bad = sampleHits(s, red, note);
-  const total = sim.legs.reduce((a, l) => a + l.dist + (l.arc ? Math.abs(l.arc.phi) * l.arc.r : 0), 0);
+  const total = sim.legs.reduce((a, l) => a + l.dist + l.sense.reduce((m, q) => m + Math.hypot(q.to[0] - q.from[0], q.to[1] - q.from[1]), 0) + (l.arc ? Math.abs(l.arc.phi) * l.arc.r : 0), 0);
   const time = sim.samples.reduce((a, s) => a + s.dt, 0);
   return { ...sim, issues: [...issues.values()], badLegs: new Set([...issues.values()].map(x => x.leg)), total, time };
 }
@@ -361,6 +395,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   motionSubs.add(() => { if (root.isConnected) onServos(); });
   const P = { wp: 0, drag: null, hover: null, undo: [], redo: [], ck: null, foot: true, dist: true, play: null, speed: 1 };
   try { Object.assign(P, JSON.parse(localStorage.getItem("robodock.mapview") || "{}")); } catch (e) {}
+  if (opts.sensors) sensorsFn = opts.sensors;
   const toolsEl = opts.tools || document.createElement("div"), sideEl = opts.side || document.createElement("div");
   root.classList.add("map"); sideEl.classList.add("map");
   root.innerHTML = `<div class="map-stage"><canvas></canvas><div class="map-tip"></div></div>`;
@@ -471,7 +506,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     ctx.lineTo(x - ux * s - nx * s * 0.8, y - uy * s - ny * s * 0.8); ctx.fill();
   }
   const arcMid = g => { const a0 = Math.atan2(g.tIn[1] - g.c[1], g.tIn[0] - g.c[0]) + g.phi / 2; return [g.c[0] + g.r * Math.cos(a0), g.c[1] + g.r * Math.sin(a0)]; };
-  const actText = a => a.a === "wait" ? `${actLabel("wait")} ${((+a.ms || 0) / 1000).toFixed(1)}s` : a.a === "face" ? `${actLabel("face")} ${+a.deg || 0}°` : a.a === "servo" ? servoText(a) : actLabel(a.a);
+  const actText = a => a.a === "wait" ? `${actLabel("wait")} ${((+a.ms || 0) / 1000).toFixed(1)}s` : a.a === "face" ? `${actLabel("face")} ${+a.deg || 0}°` : a.a === "servo" ? servoText(a) : isSense(a) ? senseText(a) : actLabel(a.a);
 
   function draw() {
     if (!staticLayer) return;
@@ -511,6 +546,11 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
           for (const f of [0.3, 0.8]) arrowHead(leg.from[0] + ux * leg.dist * f, leg.from[1] + uy * leg.dist * f, ux, uy, col);
         }
       }
+      ck.legs.forEach(leg => leg.sense.forEach(q => {   // sensor drive: planned limit, dashed magenta
+        stroke([q.from, q.to], "#e879f9", 2.5, [2, 4]);
+        const d = 4 / scale; ctx.fillStyle = "#e879f9";
+        ctx.beginPath(); ctx.moveTo(q.to[0] + d, q.to[1]); ctx.lineTo(q.to[0], q.to[1] + d); ctx.lineTo(q.to[0] - d, q.to[1]); ctx.lineTo(q.to[0], q.to[1] - d); ctx.fill();
+      }));
       p.pts.forEach((q, i) => {               // radius handle at the middle of each arc
         const g = ck.geo[i]; if (!g) return;
         const [hx, hy] = arcMid(g), d = 5 / scale;
@@ -555,10 +595,10 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
       ctx.fillStyle = i === 0 ? "#111" : "#facc15"; ctx.fillText(i === 0 ? "S" : String(i), sx, sy + 0.5);
       let ox = sx + 12; ctx.textAlign = "left";
       for (const a of q.acts) {               // green: the robot waits for it; cyan: happens while it drives on
-        const go = isServo(a) && a.wait === false;
+        const go = isServo(a) && a.wait === false, sn = isSense(a);
         const tx = actText(a) + (go ? " ⇢" : ""), w = ctx.measureText(tx).width + 8;
         ctx.fillStyle = "rgba(15,17,21,0.85)"; ctx.fillRect(ox, sy - 17, w, 13);
-        ctx.fillStyle = go ? "#67e8f9" : "#86efac"; ctx.fillText(tx, ox + 4, sy - 10);
+        ctx.fillStyle = sn ? "#f0abfc" : go ? "#67e8f9" : "#86efac"; ctx.fillText(tx, ox + 4, sy - 10);
         ox += w + 3;
       }
       ctx.textAlign = "center";
@@ -797,10 +837,17 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
           label = servoPick(a);
           ctl = `<button class="wt ${a.wait === false ? "go" : ""}" data-op="wait" title="${esc(t("map.wait.tip"))}">${a.wait === false ? t(i + 1 < n ? "map.whilemoving" : "map.nowait") : t("map.waits")}</button>`;
         }
+        else if (isSense(a)) {
+          label = a.a === "follow" ? `<span>${actLabel("follow")}</span>` : untilPick(a);
+          ctl = `<span class="mut">≤</span><input type="number" data-op="mm" value="${a.mm | 0}" min="0" max="5000" step="10" title="${esc(t("map.until.limit.tip"))}"> mm` +
+            `<span class="mut">${t("map.power")}</span><input type="number" data-op="aspeed" value="${a.speed | 0}" min="0" max="100" style="width:3.6em" title="${esc(t("map.power.tip"))}">` +
+            (a.a === "follow" ? `<input type="number" data-op="gain" value="${a.gain | 0}" min="0" max="500" step="5" style="width:3.8em" title="${esc(t("map.follow.gain.tip"))}">` :
+            `<button class="wt ${a.rev ? "go" : ""}" data-op="arev" title="${esc(t("map.until.rev.tip"))}">${a.rev ? t("map.back") : t("map.fwd")}</button>`);
+        }
         else if (a.a === "wait") ctl = `<input type="number" data-op="ms" value="${+a.ms || 0}" min="0" max="30000" step="100"> ms`;
         else if (a.a === "face") ctl = `<input type="number" data-op="deg" value="${+a.deg || 0}" step="5" title="${esc(t("map.face.tip"))}"> °`;
         const lost = isServo(a) && !SV.resolve(a);
-        return `<div class="act ${isServo(a) && a.wait === false ? "go" : ""} ${lost ? "lost" : ""}" data-k="${k}"><span class="ar">${ic("sub")}</span>${label}${ctl}<button class="x" data-op="delact" aria-label="✕">${ic("x")}</button></div>`;
+        return `<div class="act ${isServo(a) && a.wait === false ? "go" : ""} ${isSense(a) ? "sense" : ""} ${lost || (isSense(a) && !senseOk(a)) ? "lost" : ""}" data-k="${k}"><span class="ar">${ic("sub")}</span>${label}${ctl}<button class="x" data-op="delact" aria-label="✕">${ic("x")}</button></div>`;
       }).join("");
       const blk = i > 0 && i < n - 1 ? smoothBlock(p.pts, i) : null;
       const tools = !sel ? "" : `<div class="tools">
@@ -810,7 +857,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
           ${i > 0 ? `<button data-op="up" ${i <= 1 ? "disabled" : ""}>${ic("up")}</button><button data-op="down" ${i === n - 1 ? "disabled" : ""}>${ic("down")}</button><button data-op="del" class="danger">${ic("x")}</button>` : ""}
         </div>
         ${blk && !q.smooth ? `<div class="mut small">${t("map.sm.cant")} ${t(blk)}</div>` : ""}
-        <div class="add"><span class="mut small">${t("map.then")}</span>${Object.keys(ACTIONS).map(a => `<button data-add="${a}">${actLabel(a)}</button>`).join("")}</div>`;
+        <div class="add"><span class="mut small">${t("map.then")}</span>${Object.keys(ACTIONS).map(a => { const off = (a === "until" && !Object.keys(UNTIL).some(untilOk)) || (a === "follow" && !hasSensor("line")); return `<button data-add="${a}" ${off ? `disabled title="${esc(t("map.nosensor"))}"` : ""}>${actLabel(a)}</button>`; }).join("")}</div>`;
       return `<div class="pt ${sel ? "sel" : ""} ${bad ? "bad" : ""}" data-i="${i}">
         <div class="main"><b class="badge">${i === 0 ? "S" : i}</b>${i > 0 ? `<button class="dir ${q.rev ? "back" : "fwd"}" data-op="dir" title="${esc(t("map.dir.tip"))}">${q.rev ? ic("back") + t("map.back") : t("map.fwd") + ic("fwd")}</button>` : ""}<span class="what">${what}</span></div>
         ${acts}${arcRow}${tools}</div>`;
@@ -818,6 +865,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
 
     const warns = [];
     p.pts.forEach((q, i) => q.acts.forEach(a => { if (isServo(a) && !SV.resolve(a)) warns.push({ leg: i, msg: t("map.sv.lost", { s: servoText(a) }) }); }));
+    p.pts.forEach((q, i) => q.acts.forEach(a => { if (isSense(a) && !senseOk(a)) warns.push({ leg: i, msg: t("map.sense.lost", { s: senseText(a) }) }); }));
     p.pts.forEach((q, i) => { if (q.smooth && ck) { const b = smoothBlock(p.pts, i); if (b || !ck.geo[i]) warns.push({ leg: i, msg: t("map.sm.stops") + " " + t(b || "map.sm.tight") }); } });
     const where = x => `<b>${x.leg ? t("map.point") + " " + x.leg : t("map.start")}</b>`;
     $("check").innerHTML = !ck ? "" : ck.issues.map(x => `<div class="issue bad" data-leg="${x.leg}">${ic("x")} ${where(x)} ${esc(x.msg)}</div>`).join("") +
@@ -835,6 +883,8 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
       const a = { a: add };
       if (ACTIONS[add].servo) Object.assign(a, newServoAct());
       if (add === "wait") a.ms = 500;
+      if (add === "until") Object.assign(a, newUntilAct());
+      if (add === "follow") Object.assign(a, newFollowAct());
       if (add === "face") a.deg = Math.round(wrap180((P.ck ? P.ck.legs[i].heading : plan.start[2] / DEG) * DEG));
       q.acts.push(a); changed(); return;
     }
@@ -843,6 +893,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     if (op === "up") return movePoint(i, -1);
     if (op === "down") return movePoint(i, 1);
     if (op === "delact") { edit(); q.acts.splice(k, 1); changed(); return; }
+    if (op === "arev") { edit(); q.acts[k].rev = !q.acts[k].rev; changed(); return; }
     if (op === "wait") { edit(); q.acts[k].wait = q.acts[k].wait === false; changed(); return; }
     if (P.wp !== i && !["INPUT", "SELECT", "BUTTON", "LABEL"].includes(e.target.tagName)) { P.wp = i; renderSide(); draw(); }
   });
@@ -862,7 +913,13 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
       const a = q.acts[+actEl.dataset.k];
       if (e.target.value === "°") { a.ang = SV.actAngle(a) ?? 90; delete a.pos; }
       else { a.pos = e.target.value; delete a.ang; }
-    } else if (actEl && op === "ang") q.acts[+actEl.dataset.k].ang = Math.max(0, Math.min(180, +e.target.value || 0));
+    } else if (actEl && op === "cond") {
+      const a = q.acts[+actEl.dataset.k]; a.cond = e.target.value; a.v = a.cond === "dist" ? 80 : a.cond === "color" ? 10 : 0;
+    } else if (actEl && op === "v") q.acts[+actEl.dataset.k].v = Math.max(0, Math.min(2000, +e.target.value || 0));
+    else if (actEl && op === "mm") q.acts[+actEl.dataset.k].mm = Math.max(0, Math.min(5000, +e.target.value || 0));
+    else if (actEl && op === "gain") q.acts[+actEl.dataset.k].gain = Math.max(0, Math.min(500, +e.target.value || 0));
+    else if (actEl && op === "aspeed") q.acts[+actEl.dataset.k].speed = Math.max(0, Math.min(100, +e.target.value || 0));
+    else if (actEl && op === "ang") q.acts[+actEl.dataset.k].ang = Math.max(0, Math.min(180, +e.target.value || 0));
     changed();
   });
   $("check").addEventListener("click", e => {
@@ -903,5 +960,6 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
       draw();
     },
     resize: () => { size = 0; resize(); },
+    refresh: () => { renderSide(); draw(); },     // the robot's sensors changed
   };
 }

@@ -416,6 +416,7 @@ svg text { font-family: system-ui, sans-serif; }
 .bctl select.svsel { flex: 0 1 auto; font-family: var(--mono); }
 .mrow select.svsel { flex: 0 1 auto; font-family: var(--mono); }
 .map .act .svsel { font: .8rem var(--mono); padding: 1px 3px; max-width: 7.5em; }
+.map .act.sense { color: #c026d3; flex-wrap: wrap; }
 .map .act.lost, .map .act.lost .svsel { color: var(--bad); }
 .map .act.lost .svsel { border-color: var(--bad); }
 .bctl:has(.svsel) > select:first-child { flex-basis: 100%; }

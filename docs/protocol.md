@@ -165,6 +165,8 @@ Names are at most 15 characters.
 | 3 | wait | ms | |
 | 4 | turn to heading | degrees, left positive | |
 | 5 | arc | end heading in 0.1° | radius mm (+ left, − right) |
+| 6 | until (drive straight until a sensor triggers) | distance limit mm | condition value (see below) |
+| 7 | follow (follow the line) | distance limit mm | steering gain, 0.1 power per error unit (0 = 8.0) |
 
 Coordinates and headings are in the start frame: where the robot stood when
 the program was activated, x forward, y left.
@@ -172,7 +174,28 @@ the program was activated, x forward, y left.
 Flags: 1 drive backwards, 2 don't wait for the servo (it moves while the robot
 drives on), 4 flow (don't stop at the end of this move; an arc follows),
 8 angle (a servo step's `b` is an angle, not a position).
-`speed` caps the drive power for moves and arcs; 0 uses `drive_speed`.
+`speed` caps the drive power for moves, arcs and `until`; 0 uses `drive_speed`.
+
+**until** (op 6) drives straight on the held heading, like a move, until a
+sensor condition holds or `a` mm have been driven, whichever comes first; then
+the path goes on from where the robot stopped (later moves are absolute, so
+they correct for the stop). The condition is in flags bits 4..6 (`flags >> 4 &
+7`): 0 distance sensor reads less than `b` mm (0 = the `near_mm` setting), 1
+colour sensor reads colour id `b` (as `/status` `color`: 0 black, 1 violet, 3
+blue, 4 cyan, 6 green, 7 yellow, 9 red, 10 white), 2 line sensor sees the line
+on any channel, 3 line sensor sees a junction (`ljn` ≠ 0). Flag 1 drives
+backwards. A step whose sensor is not fitted is skipped (the robot never drives
+blind); the log says what happened (`until: hit after N mm` or `limit reached,
+no trigger`). The sensors are read about every 20 ms. `/describe` lists the
+conditions in `slots.until`.
+
+**follow** (op 7) follows the line with the 10-channel line sensor: P-D
+steering on the line error (`lerr`, as `Line::error()` computes it) on the drive
+power, until a junction (`ljn` ≠ 0, ignored for the first 30 mm), `a` mm
+driven, or the line is lost for 300 ms, whichever comes first; then the path
+goes on. `speed` is the power cap (0 = `drive_speed`; never above 40). Skipped
+without the line sensor. The log says why it stopped. Heading afterwards is
+whatever the line made it; later moves are absolute, so they correct for it.
 
 ## /describe
 
@@ -185,8 +208,9 @@ drives on), 4 flow (don't stop at the end of this move; an arc follows),
   "servos": {"n":4, "positions":6, "name":8, "roles":["none","gripper","arm"],
              "role_pos":{"gripper":["OPEN","CLOSED"],"arm":["UP","DOWN","DIP","ASCEND"]}},
   "slots": {"n":8, "steps":40, "name":15,
-            "ops":["move","servo","grab","wait","face","arc"],
-            "flags":{"rev":1,"nowait":2,"flow":4,"angle":8}},
+            "ops":["move","servo","grab","wait","face","arc","until","follow"],
+            "flags":{"rev":1,"nowait":2,"flow":4,"angle":8},
+            "until":["dist","color","line","junction"]},
   "binds": {"buttons":["select",...], "fixed":{"triangle":"activate","circle":"estop"},
             "actions":["none","servo_go","servo_toggle","grab",...],
             "ops":["end","servo","grab","wait","beep"], "macros":4, "steps":8}

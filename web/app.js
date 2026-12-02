@@ -150,8 +150,9 @@ async function poll() {
   if (!document.hidden) {
     try {
       const s = await rj("/status");
-      const selChanged = S.status?.sel !== s.sel;
+      const selChanged = S.status?.sel !== s.sel, sig = sensorSig();
       S.status = s;
+      if (sig !== sensorSig()) map?.refresh?.();
       if (selChanged && UI.panel === "paths") renderPanel();
       if (!s.busy && S.params && s.pver !== S.params.pver) { S.params = await rj("/params"); syncMotion(); renderToolbar(); }
       if (!s.busy && S.servos && s.sver != null && s.sver !== S.servos.ver) { if (await loadServos() && ["setup", "tuning", "controller"].includes(UI.panel) && !panelBusy()) renderPanel(); }
@@ -170,7 +171,11 @@ const unsaved = () => on() && S.status && S.status.psaved === false;
 window.addEventListener("beforeunload", e => { if (unsaved()) { e.preventDefault(); e.returnValue = ""; } });
 
 // ------------------------------------------------------------------ paths (data)
-const OPS = ["move", "servo", "grab", "wait", "face", "arc"];
+const OPS = ["move", "servo", "grab", "wait", "face", "arc", "until", "follow"];
+// Which sensors the connected robot has working (status.ok lists only fitted ones); null: no robot, anything goes.
+const sensorsNow = () => (on() && S.status ? { laser: !!S.status.ok?.laser, color: !!S.status.ok?.color, line: !!S.status.ok?.line } : null);
+const sensorSig = () => { const x = sensorsNow(); return x ? `${+x.laser}${+x.color}${+x.line}` : ""; };
+const UNTIL_CONDS = ["dist", "color", "line", "junction"];
 // typing in a panel: don't redraw it under the cursor
 const panelBusy = () => { const a = document.activeElement; return !!a && $("panel").contains(a) && ["INPUT", "SELECT"].includes(a.tagName); };
 const crcTable = (() => { const tb = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; tb[n] = c >>> 0; } return tb; })();
@@ -309,7 +314,7 @@ function buildMap() {
   stage.replaceChildren(); tools.replaceChildren(); side.replaceChildren();
   map = fieldEditor(stage, draft.plan, plan => {
     draft.steps = stepsOf(plan); keepLib(); renderInspHead(); if (UI.panel === "paths") renderStepsList();
-  }, { tools, side });
+  }, { tools, side, sensors: sensorsNow });
   renderInspHead();
 }
 function renderInspHead() {
@@ -575,15 +580,21 @@ function pPaths(m) {
   m.append(robot, local, section(t("paths.steplist"), h("p", { class: "mut small" }, t("map.fromplan")), stepsBox));
   renderStepsList();
 }
+// until: the condition for the B column (dist: < mm, colour: its name, line / junction)
+function untilB(s) {
+  const c = UNTIL_CONDS[(s.flags >> 4) & 7] || "dist";
+  return c === "dist" ? `< ${s.b} mm` : c === "color" ? t("map.col." + s.b) : t("map.cond." + c);
+}
 function renderStepsList() {
   if (!stepsBox?.isConnected) return;
   const flagTxt = s => [s.flags & 1 && t("flag.rev"), s.flags & 2 && t("flag.nowait"), s.flags & 4 && t("flag.flow")].filter(Boolean).join(", ");
   stepsBox.replaceChildren(h("div", { class: "steps-wrap" }, h("table", { class: "steps-t" },
     h("tr", {}, h("th", {}, "#"), h("th", {}, t("paths.col.op")), h("th", {}, "A"), h("th", {}, "B"), h("th", {}, t("paths.col.speed"))),
     draft.steps.map((s, k) => {
-      const o = OPS[s.op], uses = { a: o !== "grab", b: ["move", "servo", "arc"].includes(o), sp: o === "move" || o === "arc" };
+      const o = OPS[s.op], uses = { a: o !== "grab", b: ["move", "servo", "arc", "until", "follow"].includes(o), sp: ["move", "arc", "until", "follow"].includes(o) };
       const sc = o === "servo" ? SV.getCat()[s.a] : null;
-      const A = sc ? sc.name || "RC" + (s.a + 1) : s.a, B = sc ? (s.flags & 8 ? s.b + "°" : sc.pos[s.b]?.[0] || "#" + s.b) : s.b;
+      const A = sc ? sc.name || "RC" + (s.a + 1) : s.a;
+      const B = sc ? (s.flags & 8 ? s.b + "°" : sc.pos[s.b]?.[0] || "#" + s.b) : o === "until" ? untilB(s) : o === "follow" ? (s.b ? `gain ${s.b / 10}` : "") : s.b;
       return h("tr", { title: flagTxt(s) }, h("td", {}, k + 1), h("td", {}, t("op2." + o), flagTxt(s) ? h("small", { class: "mut" }, " · " + flagTxt(s)) : ""),
         h("td", {}, uses.a ? A : ""), h("td", {}, uses.b ? B : ""), h("td", {}, uses.sp ? s.speed || "" : ""));
     }))));
