@@ -40,6 +40,8 @@ top, panels on the left (Paths, Tuning, Setup, Controller, Robot) and the
 selected point's settings on the right. On a phone the panels are tabs at the
 bottom and open as sheets.
 
+New to RoboDock? A small **Setup checklist** card walks you through these steps and ticks them off as you go. Hide it with ×; bring it back from **Help ▸ Setup checklist**.
+
 ## 1. Install the firmware
 
 Open **Robot ▸ Install firmware…** (or the welcome card's first button):

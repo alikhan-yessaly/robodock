@@ -6,6 +6,7 @@ import { t, LANGS, getLang, setLang } from "./i18n.js";
 import { fieldEditor, planSteps, newPlan, stepsToPlan, POSES } from "./field.js";
 import { BleLink, UsbLink, DemoLink, Keys, login, startPairing, finishPairing } from "./link.js";
 import { DemoRobot } from "./demo.js";
+import { initGuide } from "./guide.js";
 import { flash, canFlash, sha256 } from "./flash.js";
 import { PARAM_INFO, GROUPS } from "./params-info.js";
 import { ic, icEl } from "./icons.js";
@@ -49,6 +50,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem("robodock." + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem("robodock." + k, JSON.stringify(v)); } catch (e) {} },
 };
+let guide = null;
 const narrow = () => matchMedia("(max-width: 760px)").matches;
 // This site's GitHub repository (a fork's own Pages site points at the fork).
 const REPO = (() => {
@@ -113,6 +115,8 @@ async function afterLink() {
     return;
   }
   S.state = "on";
+  if (S.link.kind !== "demo") guide?.paired();
+  guide?.done("connect");
   await loadAll();
   renderAll();
   poll();
@@ -370,7 +374,7 @@ const MENUS = {
   path: () => {
     const sm = map?.smoothState();
     return [
-      { label: t("map.play") + " / " + t("map.stop"), run: () => map?.play(), kbd: "Space" },
+      { label: t("map.play") + " / " + t("map.stop"), run: () => { map?.play(); guide?.done("play"); }, kbd: "Space" },
       { label: sm === "sharp" ? t("map.sharpall") : t("map.smoothall"), run: () => map?.smoothAll(), off: !sm },
       { label: t("map.clear") + "…", run: () => map?.clear(), danger: true },
       "-",
@@ -392,6 +396,7 @@ const MENUS = {
   ],
   help: () => [
     { label: t("m.welcome"), run: welcomeDialog },
+    { label: t("guide.title"), run: () => guide?.open() },
     { label: t("map.help"), run: keysDialog },
     { label: t("help.title"), run: helpDialog },
     "-",
@@ -659,7 +664,7 @@ function pSetup(m) {
   // direction check: each wheel alone, read the encoders
   const res = h("div", { class: "small" });
   let seq = S.status?.test?.[0];
-  const pulse = h("button", { onclick: async () => { seq = S.status?.test?.[0]; res.textContent = t("setup.pulse.run"); const r = await rx("/test?id=pulse&a=25"); if (r.code !== 200) res.textContent = r.body; } }, t("setup.pulse"));
+  const pulse = h("button", { onclick: async () => { guide?.done("spin"); seq = S.status?.test?.[0]; res.textContent = t("setup.pulse.run"); const r = await rx("/test?id=pulse&a=25"); if (r.code !== 200) res.textContent = r.body; } }, t("setup.pulse"));
   m.append(section(t("setup.dirs"), h("p", { class: "mut small" }, t("setup.pulse.h")), h("div", { class: "row" }, pulse), res,
     GROUPS.dirs.filter(k => have.has(k)).map(k => paramRow(k))));
   m.append(section(t("setup.size"), GROUPS.size.filter(k => have.has(k)).map(k => paramRow(k))));
@@ -1117,6 +1122,7 @@ async function loadExample() {
     const ps = files.map(j => lib.find(p => p.name === j.name) || asPath(j.name, j.steps, j.plan));
     lib = [...ps.filter(p => !lib.includes(p)), ...lib];
     openPath(ps[0]);
+    guide?.done("example");
     if (!on()) return toast(t("ex.added"), false, { label: t("tb.connect"), run: () => showPanel("robot") });
     if (!confirm(t("ex.robot.ask", { n: S.link.name || "robot" }))) return toast(t("ex.added.only"));
     await applyBackup(await get(EXAMPLE.setup), true);
@@ -1344,7 +1350,7 @@ function installDialog() {
       const { bin, version } = await getBin();
       log(`${version}: ${bin.length} bytes`);
       await flash(bin, { log, progress: v => bar.value = v, touch: touch.checked });
-      log(t("install.done"));
+      log(t("install.done")); guide?.done("install");
     } catch (e) { log(t("common.error") + ": " + (e.message || e)); }
     go.disabled = false;
   };
@@ -1415,6 +1421,15 @@ window.addEventListener("resize", () => {
 
 document.body.classList.toggle("panel-open", !!UI.panel && !narrow());
 renderAll();
+guide = initGuide({ h, t, store, actions: {
+  install: installDialog,
+  connect: () => showPanel("robot", true),
+  spin: () => showPanel("setup", true),
+  example: loadExample,
+  play: () => { if (!map) return; map.play(); guide.done("play"); },
+} });
+// the map's own Play button (field.js) is not wrapped: tick on click
+document.addEventListener("click", e => { if (e.target.closest('[data-el="play"]')) guide?.done("play"); });
 buildMap();
 if (location.hash) route();
 else if (!store.get("welcomed", 0)) welcomeDialog();
