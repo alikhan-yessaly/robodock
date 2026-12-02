@@ -3,7 +3,7 @@
 // (install, match mode, help) sit around it. No reloads, so a Bluetooth robot
 // picked once stays connected and reconnects without the picker.
 import { t, LANGS, getLang, setLang } from "./i18n.js";
-import { fieldEditor, planSteps, newPlan, stepsToPlan, POSES } from "./field.js";
+import { fieldEditor, planSteps, newPlan, stepsToPlan, POSES, mirrorPlan, planSide } from "./field.js";
 import { BleLink, UsbLink, DemoLink, Keys, login, startPairing, finishPairing } from "./link.js";
 import { DemoRobot } from "./demo.js";
 import { flash, canFlash, sha256 } from "./flash.js";
@@ -225,6 +225,11 @@ function newPath() {
   const p = asPath(t("paths.untitled"), null, newPlan(draft.plan.start));
   openPath(p);
 }
+function mirrorPath() {
+  const to = planSide(draft.plan) === "red" ? "blue" : "red", side = t("side." + to);
+  const name = (draft.name + " " + side).slice(-15).replace(/^\s+/, "");
+  openPath(asPath(name, null, mirrorPlan(draft.plan)));
+}
 function deletePath(p) {
   if (!confirm(t("paths.forget.ask", { n: p.name }))) return;
   lib = lib.filter(x => x !== p);
@@ -346,6 +351,7 @@ window.addEventListener("resize", closeMenu);
 const MENUS = {
   file: () => [
     { label: t("m.newpath"), run: newPath },
+    { label: t("m.mirror", { side: t("side." + (planSide(draft.plan) === "red" ? "blue" : "red")) }), run: mirrorPath },
     { label: t("m.openfile"), run: openFile, kbd: "⌘O" },
     { label: t("m.savefile"), run: saveFile },
     { label: t("ex.load"), run: loadExample },

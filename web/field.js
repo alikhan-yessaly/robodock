@@ -74,6 +74,25 @@ const poseName = p => Object.keys(POSES).find(k => Math.abs(POSES[k][0] - p.star
 const isServo = a => ACTIONS[a.a]?.servo;
 const newPt = (x, y, rev = true) => ({ x: snap(x), y: snap(y), rev, speed: 0, acts: [] });
 
+// The field is symmetric by a 180 degree turn about its centre (Red A <-> Blue A,
+// Red B <-> Blue B; POSES above), not by a mirror line. So the copy for the other
+// side is that turn: points (x, y) -> (F - x, F - y), headings + 180. A turn keeps
+// handedness, so left/right turns, arc directions and the start-relative steps are
+// unchanged. Actions are copied as they are ("face" is an absolute heading, so it turns too).
+// Pure: returns a new plan, the original is left alone.
+const r4 = v => Math.round(v * 1e4) / 1e4;
+const turn180 = h => { const w = wrap180(h + 180); return w === -180 ? 180 : w; };   // keeps 180 as 180
+export function mirrorPlan(p, size = F) {
+  const q = JSON.parse(JSON.stringify(p));
+  q.start = [r4(size - p.start[0]), r4(size - p.start[1]), turn180(p.start[2])];
+  for (const pt of q.pts) {
+    pt.x = r4(size - pt.x); pt.y = r4(size - pt.y);
+    for (const a of pt.acts || []) if (a.a === "face") a.deg = turn180(+a.deg || 0);
+  }
+  return q;
+}
+export const planSide = p => (isRed(p) ? "red" : "blue");
+
 export function newPlan(pose = "redA") {
   const [x, y, th] = POSES[pose], s = newPt(x, y);
   if (SV.byRole("gripper") >= 0) s.acts.push(newServoAct());

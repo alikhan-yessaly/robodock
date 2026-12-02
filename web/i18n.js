@@ -353,6 +353,7 @@ const STR = {
     "sv.pos.add": "position",
     "sv.pos.del": "Delete position {n}? Paths and buttons that use it stop working.",
     "sv.grab.h": "Arm dips, gripper closes, arm rises.",
+    "m.mirror": "Mirror to {side}", "side.red": "Red", "side.blue": "Blue",
     "ex.load": "Load example", "ex.tip": "Three example paths for the Mission Go! kit; with a robot connected, also its example setup.",
     "ex.added": "Example paths added: Drive square, Smooth S, Fetch cube. Connect a robot (or the demo robot) and press Load example again to set the robot up too.",
     "ex.added.only": "Example paths added to this browser. The robot was not changed.",
