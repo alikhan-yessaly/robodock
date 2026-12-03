@@ -4,7 +4,7 @@
 // know still shows, under "Other", with its raw key.
 export const PARAM_INFO = {
   drive_speed: { unit: "%" }, turn_speed: { unit: "%" }, near_mm: { unit: "mm" },
-  line_thr: { unit: "%" }, batt_warn: { unit: "V" }, stop_mm: { unit: "mm" },
+  line_thr: { unit: "%" }, batt_warn: { unit: "V" }, stop_mm: { unit: "mm" }, soft_mm: { unit: "mm" },
   arc_k: { unit: "%" }, flow_ramp: { unit: "%" }, flow_kp: {}, arc_kp: {},
   cal_wheel: { unit: "mm" }, cal_track: { unit: "mm" },
   cal_imu: { kind: "sign" }, cal_enc_l: { kind: "sign" }, cal_enc_r: { kind: "sign" },
@@ -15,7 +15,7 @@ export const GROUPS = {
     { id: "drive", keys: ["drive_speed", "turn_speed"] },
     { id: "sense", keys: ["line_thr", "near_mm"] },
     { id: "batt", keys: ["batt_warn"] },
-    { id: "motion", keys: ["arc_k", "flow_ramp", "flow_kp", "arc_kp", "stop_mm"], advanced: true },
+    { id: "motion", keys: ["arc_k", "flow_ramp", "flow_kp", "arc_kp", "stop_mm", "soft_mm"], advanced: true },
     { id: "pid", keys: ["pid_move_p", "pid_move_i", "pid_move_d", "pid_turn_p", "pid_turn_i", "pid_turn_d", "pid_sync_p", "pid_sync_i", "pid_sync_d"], advanced: true },
   ],
   ports: ["port_mot_l", "port_mot_r", "port_mj5", "port_line", "port_color", "port_dist"],

@@ -52,6 +52,8 @@ namespace Params {
     P_BATT_WARN,         // low-battery warning, 0.01 V (0 = off)
     P_STOP_MM,           // how far a gyro straight move rolls on after the stop at power 50, mm
                          // (test straight); Drive ends moves that much early, scaled by power
+    P_SOFT_MM,           // soft stop: a gyro move faster than power 40 drives its last soft_mm at
+                         // power 30 before braking (no skid); 0 = brake from full speed
     COUNT
   };
 

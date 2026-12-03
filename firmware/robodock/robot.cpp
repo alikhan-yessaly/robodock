@@ -149,8 +149,21 @@ static int stopLeadDegs(int speed) {
   return mm > 0 ? (int)lroundf(mm * Cal::degPerMm()) : 0;
 }
 
+// Soft stop: braking hard from a fast move locks the wheels and the robot skids
+// and twists (ADDD at power 75: 4 deg after the wheels stopped). A move faster
+// than SOFT_FROM drives its last soft_mm at SOFT_POWER (no brake in between,
+// so it slows down on the way) and brakes from there, like a slow move.
+static const int SOFT_FROM = 40, SOFT_POWER = 30;
+
 bool Drive::forwardDegs(int speed, int degrees, AbortFn abort) {
   int degs = abs(degrees);
+  int soft = (int)lroundf(Params::get(Params::P_SOFT_MM) * Cal::degPerMm());
+  if (abs(speed) > SOFT_FROM && soft > 0 && degs > 2 * soft) {
+    MiniR4.DriveDC.MoveGyroDegs(speed, boardTarget(), degs - soft, false, true);   // coast into the finish
+    if (!waitDrive(abort)) return false;
+    speed = speed > 0 ? SOFT_POWER : -SOFT_POWER;
+    degs = soft;
+  }
   degs = max(degs / 2, degs - stopLeadDegs(speed));   // a short move still drives at least half
   MiniR4.DriveDC.MoveGyroDegs(speed, boardTarget(), degs, true, true);
   return waitDrive(abort);
