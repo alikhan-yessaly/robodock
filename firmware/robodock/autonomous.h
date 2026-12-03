@@ -94,7 +94,10 @@ namespace Auto {
   // browser that didn't draw it can place it on the field again: a = start x mm,
   // b = start y mm (field frame), speed = start heading / 2 (floor), flags = the
   // odd degree (0 or 1).
-  enum StepOp : uint8_t { S_MOVE, S_SERVO, S_GRAB, S_WAIT, S_FACE, S_ARC, S_UNTIL, S_FOLLOW, S_TPOW, S_POSE, S_OP_COUNT };
+  //
+  // S_MACRO: runs controller macro a (binds.h) to its end, waiting for each
+  // step, then for the last servo it moved.
+  enum StepOp : uint8_t { S_MOVE, S_SERVO, S_GRAB, S_WAIT, S_FACE, S_ARC, S_UNTIL, S_FOLLOW, S_TPOW, S_POSE, S_MACRO, S_OP_COUNT };
   enum StepFlag : uint8_t { F_REV = 1, F_NOWAIT = 2, F_FLOW = 4, F_ANGLE = 8 };
   enum UntilCond : uint8_t { U_DIST, U_COLOR, U_LINE, U_JUNCTION };
   const uint8_t F_COND_SHIFT = 4, F_COND_MASK = 7;

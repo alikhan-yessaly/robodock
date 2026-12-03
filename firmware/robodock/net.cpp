@@ -234,6 +234,8 @@ namespace {
         if (m) c.ch(',');
         c.str(hx);
       }
+      c.raw("],\"names\":[");
+      for (int m = 0; m < Binds::MACROS; m++) { if (m) c.ch(','); c.str(Binds::macroName(m)); }
       c.raw("]}");
       tail(c);
     } else if (path == "/bind") {          // live: applies now, /save keeps it
@@ -251,8 +253,11 @@ namespace {
       else if (Binds::runMacro(i)) replyText(c, "OK");
       else replyText(c, "empty macro, or not driving (free play / teleop with the MJ5)", 409);
     } else if (path == "/macro") {
-      if (Binds::setMacro(arg(query, "i").toInt(), arg(query, "d").c_str())) replyText(c, "OK");
-      else replyText(c, "i=0..3, d=6 hex per step (op, arg lo, arg hi), max 8 steps", 400);
+      int i = arg(query, "i").toInt();
+      bool ok = query.indexOf("d=") < 0 || Binds::setMacro(i, arg(query, "d").c_str());
+      if (ok && query.indexOf("name=") >= 0) ok = Binds::setName(i, arg(query, "name").c_str());
+      if (ok) replyText(c, "OK");
+      else replyText(c, "i=0..3, d=6 hex per step (op, arg lo, arg hi), max 12 steps; name A-Z 0-9 _ (max 8)", 400);
     } else if (path == "/defaults") {
       Params::resetDefaults();
       replyText(c, "OK");

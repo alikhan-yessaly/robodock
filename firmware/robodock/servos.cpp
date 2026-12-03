@@ -36,7 +36,9 @@ namespace {
   bool okP(int p) { return p >= 0 && p < POSITIONS; }
 
   // Upper-cases; false if empty, too long or a character outside A-Z 0-9 _.
+  // out (NAME_LEN + 1) is zero-filled: it is copied whole into the saved table.
   bool cleanName(const char* in, char* out) {
+    memset(out, 0, NAME_LEN + 1);
     int n = strlen(in);
     if (n < 1 || n > NAME_LEN) return false;
     for (int i = 0; i < n; i++) {
@@ -58,12 +60,14 @@ namespace {
     c.pos[p].angle = angle;
   }
 
+  // Names are cut at NAME_LEN rather than rejected: builds up to beta.8 saved
+  // stack bytes after a name typed on the site, and those tables load again.
   bool valid() {
     for (int s = 0; s < COUNT; s++) {
-      const Cfg& c = cur.s[s];
-      if (c.name[NAME_LEN] || c.role >= ROLE_COUNT || c.boot >= POSITIONS || c.lo > c.hi || c.hi > 180)
-        return false;
-      for (int p = 0; p < POSITIONS; p++) if (c.pos[p].name[NAME_LEN]) return false;
+      Cfg& c = cur.s[s];
+      if (c.role >= ROLE_COUNT || c.boot >= POSITIONS || c.lo > c.hi || c.hi > 180) return false;
+      c.name[NAME_LEN] = 0;
+      for (int p = 0; p < POSITIONS; p++) c.pos[p].name[NAME_LEN] = 0;
     }
     return true;
   }

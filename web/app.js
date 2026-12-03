@@ -74,7 +74,7 @@ let relogin = null;
 const rx = async (path, timeout) => {
   const r = await S.link.req(path, timeout);
   if (r.code === 401) {
-    if (!relogin && S.state === "on") relogin = afterLink().catch(() => S.link?.reconnect?.()).finally(() => { relogin = null; });
+    if (!relogin && S.state === "on") relogin = afterLink().catch(() => {}).finally(() => { relogin = null; });
     throw new Error("not paired");
   }
   return r;
@@ -96,18 +96,7 @@ async function connect(kind) {
     let l;
     if (kind === "demo") l = new DemoLink(new DemoRobot());
     else if (kind === "usb") l = await UsbLink.pick();
-    else {
-      // Bluetooth: the robot this browser used last, without the picker (Chrome
-      // remembers it). If it can't be reached, forget it, so the next Connect
-      // opens the picker: the picker needs a fresh click, it can't follow a wait.
-      const last = store.get("lastRobot", "");
-      if (last) {
-        try { l = await BleLink.known(last); }
-        catch (e) { store.set("lastRobot", ""); throw new Error(t("robot.last.fail", { n: last })); }
-        if (!l) store.set("lastRobot", "");
-      }
-      if (!l) l = await BleLink.pick();
-    }
+    else l = await BleLink.pick();
     attach(l);
     await afterLink();
   } catch (e) {
@@ -136,8 +125,6 @@ async function afterLink() {
     return;
   }
   S.state = "on";
-  S.lastOk = Date.now();
-  if (S.link.kind === "ble") store.set("lastRobot", S.link.name);
   if (S.backTo && UI.panel === "robot") showPanel(S.backTo);
   S.backTo = null;
   if (S.link.kind !== "demo") guide?.paired();
@@ -149,7 +136,7 @@ async function afterLink() {
 async function loadAll() {
   S.desc = await rj("/describe");
   S.params = await rj("/params"); syncMotion();
-  S.binds = await rj("/binds");
+  S.binds = await rj("/binds"); SV.setMacros(S.binds);
   S.slots = await rj("/slots");
   if (S.desc.servos) await loadServos();
 }
@@ -162,7 +149,6 @@ async function loadServos() {
 }
 function disconnect() {
   clearTimeout(S.pollT);
-  if (S.link?.kind === "ble") store.set("lastRobot", "");   // chose to leave it: the next Connect asks which robot
   if (S.link) S.link.close();
   Object.assign(S, { link: null, state: "off", desc: null, params: null, status: null, binds: null, slots: null, servos: null });
   $("demoBanner").hidden = true;
@@ -174,7 +160,6 @@ async function poll() {
   if (!document.hidden) {
     try {
       const s = await rj("/status", 4000);
-      S.lastOk = Date.now();
       const selChanged = S.status?.sel !== s.sel, sig = sensorSig();
       S.status = s;
       if (sig !== sensorSig()) map?.refresh?.();
@@ -183,15 +168,9 @@ async function poll() {
       if (!s.busy && S.servos && s.sver != null && s.sver !== S.servos.ver) { if (await loadServos() && ["setup", "tuning", "controller"].includes(UI.panel) && !panelBusy()) renderPanel(); }
       renderStatus(); updateToolbar();
       panelUpdate?.();
-    } catch (e) {
-      // missed one: try again. No answer for a while: the link is stale (a
-      // robot restart the radio didn't report), so reconnect. Autos and tests
-      // don't serve Bluetooth while they run, so give those their time.
-      const busy = ["AUTO", "TEST", "BUFFER"].includes(S.status?.state);
-      if (Date.now() - (S.lastOk || 0) > (busy ? 45000 : 9000)) { S.lastOk = Date.now(); S.link?.reconnect?.(); }
-    }
+    } catch (e) { /* missed one: try again */ }
   }
-  clearTimeout(S.pollT);     // one poll loop, even when a reconnect started another
+  clearTimeout(S.pollT);
   S.pollT = setTimeout(poll, 1000);
 }
 async function saveToRobot() {
@@ -554,10 +533,32 @@ function renderStatus() {
   sb.replaceChildren(gBtn,
     calNeeded ? h("button", { class: "sb-btn warn", title: t("cal.needed.h"), onclick: openCalibration }, t("cal.needed")) : "",
     h("span", { class: "oled-line" }, (s?.oled || []).filter(Boolean).slice(0, 3).join("  ·  ")),
+    ...robotKeys(s),
     h("span", { class: "grow" }),
     s?.low ? h("span", { class: "bad" }, t("robot.battwarn")) : s?.batt < 6 ? h("span", { class: "bad" }, t("robot.lowbatt")) : "",
     h("span", { class: unsaved() ? "warn" : "" }, unsaved() ? t("sb.unsaved") : t("sb.saved")),
     h("span", {}, S.link.kind === "ble" ? "Bluetooth" : S.link.kind === "usb" ? "USB" : t("sb.demo")));
+}
+
+// The robot's own UP / DOWN buttons and the controller's START, from the site
+// (training without a controller). The robot ORs a site press into its real
+// button for one check (UI::upPressed), so the real buttons keep working.
+function robotKeys(s) {
+  const st = s?.state;
+  if (!st || s.busy) return [];
+  const press = async (url, ok) => {
+    const r = await rx(url);
+    if (r.code !== 200) { toast(r.body, true); return; }
+    if (ok) toast(ok);
+    setTimeout(poll, 300);   // show the new state soon
+  };
+  const key = (label, tip, url, cls = "", ok) => h("button", { class: "sb-btn " + cls, title: tip, onclick: () => press(url, ok) }, label);
+  if (st === "READY") return [
+    key("▲ UP", t("keys.up.ready"), "/btn?b=up"),
+    key("▼ DOWN", t("keys.down.ready"), "/btn?b=down"),
+    key("▶ " + t("keys.start"), t("keys.start.tip"), "/run", "go")];
+  if (st === "FREE PLAY" || st === "TELEOP") return [key("▼ DOWN", t("keys.down.drive"), "/btn?b=down")];
+  return [];
 }
 
 // ------------------------------------------------------------------ rail and panels
@@ -1071,7 +1072,8 @@ function pController(m) {
   const B = S.desc.binds;
   let sel = -1;
   const pad = h("div", { class: "pad" }), list = h("div", { class: "binds" });
-  const actName = a => t("act." + B.actions[a]);
+  const actName = a => { const n = B.actions[a], m = /^macro(\d)$/.exec(n), nm = m && S.binds.names?.[m[1] - 1];
+    return t("act." + n) + (nm ? " · " + nm : ""); };
   const bindText = b => { const [a, s, p, q] = S.binds.map[b]; const n = B.actions[a];
     return n === "servo_go" ? `${svName(s)} → ${S.servos?.servos[s]?.pos[p]?.[0] || "#" + p}`
       : n === "servo_toggle" ? `${svName(s)} ${S.servos?.servos[s]?.pos[p]?.[0] || "#" + p} ⇄ ${S.servos?.servos[s]?.pos[q]?.[0] || "#" + q}` : actName(a); };
@@ -1097,7 +1099,7 @@ function pController(m) {
         if (r.code === 200) { S.binds.map[i] = v; if (S.status) S.status.psaved = false; updateToolbar(); draw(); } else toast(r.body, true);
       };
       const s = h("select", { "aria-label": b[0], onfocus: focus },
-        B.actions.map((a, k) => h("option", { value: k, selected: cur[0] === k }, actName(k))));
+        B.actions.map((a, k) => a === "grab" && cur[0] !== k ? null : h("option", { value: k, selected: cur[0] === k }, actName(k))));   // built-in grab: the GRAB macro does it now
       s.onchange = () => {
         const a = +s.value, n = B.actions[a];
         if (n.startsWith("servo_")) {   // start on the first servo with positions
@@ -1131,7 +1133,7 @@ function pController(m) {
   };
   draw();
   m.append(h("p", { class: "mut small" }, t("ctl.lead")), pad, h("p", { class: "mut small" }, t("ctl.sticks")), sticksSection(drawPadOnly), section(t("ctl.buttons"), list,
-    h("div", { class: "row" }, h("button", { onclick: async () => { if (!confirm(t("ctl.defaults.ask"))) return; await rx("/bind?defaults=1"); S.binds = await rj("/binds"); draw(); } }, t("ctl.defaults")))));
+    h("div", { class: "row" }, h("button", { onclick: async () => { if (!confirm(t("ctl.defaults.ask"))) return; await rx("/bind?defaults=1"); S.binds = await rj("/binds"); SV.setMacros(S.binds); draw(); drawMacros(); } }, t("ctl.defaults")))));
   // macros: the ones in use, plus "new"
   const mc = section(t("ctl.macros"), h("p", { class: "mut small" }, t("ctl.macros.lead")));
   const drawMacros = () => {
@@ -1187,15 +1189,41 @@ function macroEditor(mi, B, redraw) {
   const send = async () => {
     const d = encode(steps);
     const r = await rx(`/macro?i=${mi}&d=${d}`);
-    if (r.code === 200) { S.binds.macros[mi] = d; if (UI.newMacro === mi) UI.newMacro = null; if (S.status) S.status.psaved = false; updateToolbar(); } else toast(r.body, true);
+    if (r.code === 200) { S.binds.macros[mi] = d; if (!d && S.binds.names) S.binds.names[mi] = ""; SV.setMacros(S.binds); if (UI.newMacro === mi) UI.newMacro = null; if (S.status) S.status.psaved = false; updateToolbar(); } else toast(r.body, true);
   };
+  const named = B.ops.includes("skip");      // firmware with names and the skip step
+  const nameIn = named && h("input", { type: "text", class: "svname", value: S.binds.names?.[mi] || "", maxlength: 8, spellcheck: false, autocapitalize: "characters",
+    placeholder: t("ctl.macro.name"), title: t("ctl.macro.name.tip"), "aria-label": t("ctl.macro.name") });
+  if (nameIn) {
+    nameIn.oninput = () => { const v = cleanName(nameIn.value); if (v !== nameIn.value) nameIn.value = v; };
+    nameIn.onchange = async () => {
+      const v = cleanName(nameIn.value);
+      const r = await rx(`/macro?i=${mi}&name=${v}`);
+      if (r.code !== 200) { toast(r.body, true); nameIn.value = S.binds.names?.[mi] || ""; return; }
+      S.binds.names[mi] = v; SV.setMacros(S.binds); if (S.status) S.status.psaved = false; updateToolbar();
+    };
+  }
+  // skip step: arg = servo | (position | n << 4) << 8
+  const skipArg = (sv, ps, n) => sv | ((ps & 15) | (Math.max(1, Math.min(15, n)) << 4)) << 8;
   const draw = () => {
-    box.replaceChildren(h("div", { class: "mhead2" }, h("b", {}, t("act.macro" + (mi + 1))),
+    box.replaceChildren(h("div", { class: "mhead2" }, h("b", {}, t("act.macro" + (mi + 1))), nameIn || "",
         h("button", { class: "small", onclick: async () => { const r = await rx(`/macro?i=${mi}&run=1`); if (r.code !== 200) toast(t("ctl.macro.tryerr")); } }, t("ctl.macro.try")),
         h("button", { class: "ico-btn danger", title: t("paths.delete"), "aria-label": t("paths.delete"), onclick: async () => { steps = []; await send(); UI.newMacro = null; redraw(); } }, icEl("trash"))),
       ...steps.map((s, k) => {
-        const op = h("select", { onchange: () => { s.op = +op.value; s.arg = B.ops[s.op] === "servo" ? firstPos() : B.ops[s.op] === "wait" ? 300 : B.ops[s.op] === "beep" ? 100 : 0; draw(); send(); } },
-          B.ops.map((o, i) => i ? h("option", { value: i, selected: s.op === i }, t("op2." + o)) : null));
+        const op = h("select", { onchange: () => { s.op = +op.value; const o = B.ops[s.op];
+            s.arg = o === "servo" ? firstPos() : o === "wait" ? 300 : o === "beep" ? 100 : o === "skip" ? skipArg(firstPos() & 255, firstPos() >> 8, 1) : 0; draw(); send(); } },
+          B.ops.map((o, i) => i && (o !== "grab" || s.op === i) ? h("option", { value: i, selected: s.op === i }, t("op2." + o)) : null));   // built-in grab: older macros only
+        const del = () => h("button", { class: "ico-btn", "aria-label": t("paths.delete"), onclick: () => { steps.splice(k, 1); draw(); send(); } }, icEl("x"));
+        if (B.ops[s.op] === "skip") {
+          const sv = s.arg & 255, ps = (s.arg >> 8) & 15, n = s.arg >> 12;
+          const svs = h("select", { class: "svsel", onchange: () => { const k2 = +svs.value; s.arg = skipArg(k2, Math.max(0, S.servos.servos[k2].pos.findIndex(q => q[0])), n); draw(); send(); } },
+            SV.used().map(x => h("option", { value: x.i, selected: x.i === sv }, x.name)));
+          const pss = h("select", { class: "svsel", onchange: () => { s.arg = skipArg(sv, +pss.value, n); send(); } },
+            (S.servos?.servos[sv]?.pos || []).map(([pn], j) => pn ? h("option", { value: j, selected: j === ps }, pn) : null));
+          const nIn = h("input", { type: "text", inputmode: "numeric", class: "num", value: n, title: t("ctl.skip.n.tip"), onchange: () => { const v = Math.max(1, Math.min(15, parseInt(nIn.value) || 1)); nIn.value = v; s.arg = skipArg(sv, ps, v); send(); } });
+          return h("div", { class: "mrow skip", title: t("ctl.skip.tip") }, h("span", { class: "mut small" }, k + 1), op, svs, h("span", { class: "mut small" }, t("ctl.skip.if")), pss,
+            h("span", { class: "mut small" }, t("ctl.skip.then")), nIn, del());
+        }
         const needsArg = B.ops[s.op] === "wait" || B.ops[s.op] === "beep";
         if (B.ops[s.op] === "servo") {
           const sv = s.arg & 255, ps = s.arg >> 8;
@@ -1337,7 +1365,7 @@ async function applyBackup(b, partial = false) {
     if (c.name) await rx(`/servocfg?s=${s}&name=${c.name}&role=${c.role}&boot=${c.boot}&lo=${c.lo}&hi=${c.hi}&ms=${c.ms}`);
   }
   for (let i = 0; i < 16; i++) if (i !== 12 && i !== 13) { const v = b.binds.map[i] || [0, 0, 0, 0]; await rx(`/bind?b=${i}&a=${v[0]}&s=${v[1]}&p=${v[2]}&q=${v[3]}`); }
-  for (let i = 0; i < b.binds.macros.length; i++) await rx(`/macro?i=${i}&d=${b.binds.macros[i]}`);
+  for (let i = 0; i < b.binds.macros.length; i++) await rx(`/macro?i=${i}&d=${b.binds.macros[i]}` + (b.binds.names && S.desc.binds.ops.includes("skip") ? `&name=${b.binds.names[i] || ""}` : ""));
   const have = new Set(S.slots.slots.map(s => s.i));
   // a backup from newer firmware may start a path with the start-pose step (op 9);
   // firmware without "pose" would refuse the whole path, so drop the step there

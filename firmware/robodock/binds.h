@@ -9,8 +9,14 @@
  *
  * Every action runs once per press. SERVO_GO sends servo s to position p;
  * SERVO_TOGGLE flips servo s between positions p and q. A macro is up to
- * MACRO_STEPS steps of {op, arg}; it runs during driving without blocking
- * it. Pressing its button again cancels it. Sticks always drive.
+ * MACRO_STEPS steps of {op, arg} with a name; it runs during driving without
+ * blocking it. Pressing its button again cancels it. Sticks always drive.
+ * Paths run macros too (path op "macro"), waiting for each step.
+ *
+ * A new robot comes with two example macros: GRAB (macro 1, on R1) and
+ * RELEASE. GRAB is the dip-grab: with the arm at DOWN it dips, closes the
+ * gripper and rises back to DOWN; with the arm anywhere else it only closes.
+ * The GRAB action and op stay for older setups; the site no longer offers them.
  *
  * Requests (net.cpp):
  *   `/binds`                     {"map":[[a,s,p,q] x16],"macros":["hex",..]}
@@ -18,7 +24,11 @@
  *   `/bind?defaults=1`           back to the default layout
  *   `/macro?i=M&d=<hex>`         macro M (0..3): 6 hex per step (op, arg
  *                                lo, arg hi); SERVO: lo = servo, hi = position;
- *                                WAIT / BEEP: ms little-endian; empty d clears it
+ *                                WAIT / BEEP: ms little-endian; SKIP: lo =
+ *                                servo, hi = position | n << 4: if the servo
+ *                                is not at that position, skip the next n
+ *                                steps; empty d clears it (and its name)
+ *   `/macro?i=M&name=N`          name it (A-Z 0-9 _, max 8; empty: no name)
  *   `/macro?i=M&run=1`           run it now (free play / teleop only)
  *   `/save`                      saves bindings and macros with the params
  * Names of buttons, actions and ops: /describe ("binds").
@@ -33,11 +43,13 @@ namespace Binds {
     MACRO1, MACRO2, MACRO3, MACRO4,
     ACTION_COUNT
   };
-  /// Macro step ops. arg: SERVO = servo | position << 8, WAIT / BEEP = ms (1 kHz).
-  enum Op : uint8_t { M_END, M_SERVO, M_GRAB, M_WAIT, M_BEEP, OP_COUNT };
+  /// Macro step ops. arg: SERVO = servo | position << 8, WAIT / BEEP = ms (1 kHz),
+  /// SKIP = servo | (position | n << 4) << 8.
+  enum Op : uint8_t { M_END, M_SERVO, M_GRAB, M_WAIT, M_BEEP, M_SKIP, OP_COUNT };
   const int BUTTONS = 16;
   const int MACROS = 4;
-  const int MACRO_STEPS = 8;
+  const int MACRO_STEPS = 12;
+  const int NAME_LEN = 8;
   const int FIXED_ACTIVATE = 12;         ///< TRIANGLE
   const int FIXED_ESTOP = 13;            ///< CIRCLE
 
@@ -52,6 +64,10 @@ namespace Binds {
   bool setMacro(int i, const char* hex); ///< false: bad i / hex / op
   /// Hex of macro i (6 per step, up to its M_END), into out (2 * 3 * MACRO_STEPS + 1).
   void macroHex(int i, char* out);
+  bool setName(int i, const char* name); ///< false: bad i or name
+  const char* macroName(int i);
+  /// Step k of macro i: op (M_END past the end), lo, hi.
+  uint8_t step(int i, int k, uint8_t& lo, uint8_t& hi);
 
   bool pressed(Action a);                ///< a button bound to `a` went down this loop
   void servoButtons();                   ///< teleop loop: SERVO_GO / SERVO_TOGGLE / GRAB presses

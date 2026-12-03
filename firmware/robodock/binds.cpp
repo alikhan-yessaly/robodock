@@ -5,15 +5,46 @@
 
 namespace {
   const int ADDR = 3456;
-  const uint32_t MAGIC = 0x4542474D;     // "MGBE": servo actions (protocol 2)
+  const uint32_t MAGIC = 0x4642474D;     // "MGBF": 12-step named macros
+  const uint32_t OLD_MAGIC = 0x4542474D; // "MGBE": 8 steps, no names (up to beta.8)
   const int STEP = 3;                    // op, arg lo, arg hi
   const int BIND = 4;                    // action, servo, position, second position
+  const int OLD_STEPS = 8;
   struct Saved {
     uint32_t magic;
     uint8_t map[Binds::BUTTONS][BIND];
     uint8_t mac[Binds::MACROS][Binds::MACRO_STEPS * STEP];
+    char name[Binds::MACROS][Binds::NAME_LEN + 1];
+  };
+  struct OldSaved {
+    uint32_t magic;
+    uint8_t map[Binds::BUTTONS][BIND];
+    uint8_t mac[Binds::MACROS][OLD_STEPS * STEP];
   };
   Saved cur;
+
+  // The example macros (servos.cpp factory positions: arm 1 DOWN, 2 DIP;
+  // gripper 0 OPEN, 1 CLOSED). GRAB = the dip-grab (Arm::gripClose).
+  void putStep(uint8_t* m, int k, uint8_t op, uint8_t lo, uint8_t hi) { m[k * STEP] = op; m[k * STEP + 1] = lo; m[k * STEP + 2] = hi; }
+  void exampleGrab(int i) {
+    const uint8_t arm = ARM_SERVO_PORT - 1, grip = GRIPPER_SERVO_PORT - 1;
+    uint8_t* m = cur.mac[i];
+    memset(m, 0, sizeof cur.mac[i]);
+    putStep(m, 0, Binds::M_SKIP, arm, 1 | 5 << 4);   // arm not at DOWN: skip to the plain close
+    putStep(m, 1, Binds::M_SERVO, arm, 2);           // DIP
+    putStep(m, 2, Binds::M_WAIT, GRAB_DIP_MS & 255, GRAB_DIP_MS >> 8);
+    putStep(m, 3, Binds::M_SERVO, grip, 1);          // CLOSED
+    putStep(m, 4, Binds::M_WAIT, GRAB_CLOSE_MS & 255, GRAB_CLOSE_MS >> 8);
+    putStep(m, 5, Binds::M_SERVO, arm, 1);           // back to DOWN
+    putStep(m, 6, Binds::M_SERVO, grip, 1);          // CLOSED (already, after a dip)
+    strcpy(cur.name[i], "GRAB");
+  }
+  void exampleRelease(int i) {
+    uint8_t* m = cur.mac[i];
+    memset(m, 0, sizeof cur.mac[i]);
+    putStep(m, 0, Binds::M_SERVO, GRIPPER_SERVO_PORT - 1, 0);   // OPEN
+    strcpy(cur.name[i], "RELEASE");
+  }
 
   // Running macro.
   int runI = -1, runK = 0;
@@ -28,7 +59,7 @@ namespace {
     "none", "servo_go", "servo_toggle", "grab", "slow", "sensor_view",
     "macro1", "macro2", "macro3", "macro4"
   };
-  const char* const OP_NAMES[Binds::OP_COUNT] = { "end", "servo", "grab", "wait", "beep" };
+  const char* const OP_NAMES[Binds::OP_COUNT] = { "end", "servo", "grab", "wait", "beep", "skip" };
   static_assert(ADDR + sizeof(Saved) <= 3712, "bindings overlap the servos (store.h)");
 
   int hexVal(char c) {
@@ -43,6 +74,38 @@ namespace {
     for (int m = 0; m < Binds::MACROS; m++)
       for (int k = 0; k < Binds::MACRO_STEPS; k++)
         if (cur.mac[m][k * STEP] >= Binds::OP_COUNT) return false;
+    for (int m = 0; m < Binds::MACROS; m++) cur.name[m][Binds::NAME_LEN] = 0;
+    return true;
+  }
+  bool cleanName(const char* in, char* out) {   // A-Z 0-9 _, upper-cased; out zero-filled
+    memset(out, 0, Binds::NAME_LEN + 1);
+    int n = strlen(in);
+    if (n > Binds::NAME_LEN) return false;
+    for (int i = 0; i < n; i++) {
+      char c = toupper(in[i]);
+      if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) return false;
+      out[i] = c;
+    }
+    return true;
+  }
+  // Bindings saved by beta.8 and earlier: keep them. Buttons on the built-in
+  // GRAB get the GRAB macro instead (in the first empty macro), like a new robot.
+  bool loadOld() {
+    OldSaved o;
+    Store::get(ADDR, o);
+    if (o.magic != OLD_MAGIC) return false;
+    memset(&cur, 0, sizeof cur);
+    cur.magic = MAGIC;
+    memcpy(cur.map, o.map, sizeof cur.map);
+    for (int m = 0; m < Binds::MACROS; m++) memcpy(cur.mac[m], o.mac[m], sizeof o.mac[m]);
+    int g = -1;
+    for (int m = 0; m < Binds::MACROS && g < 0; m++) if (cur.mac[m][0] == Binds::M_END) g = m;
+    if (g >= 0) {
+      bool used = false;
+      for (int b = 0; b < Binds::BUTTONS; b++)
+        if (cur.map[b][0] == Binds::GRAB) { cur.map[b][0] = Binds::MACRO1 + g; used = true; }
+      if (used) exampleGrab(g);
+    }
     return true;
   }
 }
@@ -54,7 +117,9 @@ void Binds::defaults() {
   const uint8_t arm = ARM_SERVO_PORT - 1, grip = GRIPPER_SERVO_PORT - 1;
   bind(10, SERVO_GO, arm, 0);            // L1: arm UP
   bind(8,  SERVO_GO, arm, 1);            // L2: arm DOWN
-  bind(11, GRAB);                        // R1: grab (arm down: dip-grab)
+  exampleGrab(0);
+  exampleRelease(1);
+  bind(11, MACRO1);                      // R1: GRAB (arm down: dip-grab)
   bind(9,  SERVO_GO, grip, 0);           // R2: gripper OPEN
   bind(6,  SERVO_GO, arm, 3);            // d-pad down: arm ASCEND (hang on the rails)
   bind(15, SLOW);                        // square
@@ -64,7 +129,8 @@ void Binds::defaults() {
 
 void Binds::load() {
   Store::get(ADDR, cur);
-  if (cur.magic != MAGIC || !validMap()) defaults();
+  if (cur.magic == MAGIC && validMap()) return;
+  if (!loadOld() || !validMap()) defaults();
 }
 bool Binds::save() { return Store::put(ADDR, cur); }
 
@@ -93,7 +159,23 @@ bool Binds::setMacro(int i, const char* hex) {
   for (int k = 0; k < MACRO_STEPS; k++) if (m[k * STEP] >= OP_COUNT) return false;
   if (runI == i) cancelMacro();
   memcpy(cur.mac[i], m, sizeof m);
+  if (!len) memset(cur.name[i], 0, sizeof cur.name[i]);
   return true;
+}
+
+bool Binds::setName(int i, const char* n) {
+  char c[NAME_LEN + 1];
+  if (i < 0 || i >= MACROS || !cleanName(n, c)) return false;
+  memcpy(cur.name[i], c, sizeof c);
+  return true;
+}
+const char* Binds::macroName(int i) { return i >= 0 && i < MACROS ? cur.name[i] : ""; }
+uint8_t Binds::step(int i, int k, uint8_t& lo, uint8_t& hi) {
+  lo = hi = 0;
+  if (i < 0 || i >= MACROS || k < 0 || k >= MACRO_STEPS) return M_END;
+  const uint8_t* s = &cur.mac[i][k * STEP];
+  lo = s[1]; hi = s[2];
+  return s[0];
 }
 
 void Binds::macroHex(int i, char* out) {
@@ -145,6 +227,7 @@ void Binds::update() {
       case M_GRAB:     Arm::gripClose(); break;
       case M_BEEP:     UI::beep(1000, constrain(arg, 20, 1000)); break;
       case M_WAIT:     waitUntil = millis() + constrain(arg, 1, 10000); if (!waitUntil) waitUntil = 1; return;
+      case M_SKIP:     if (Servos::at(s[1]) != (s[2] & 15)) runK += s[2] >> 4; break;
     }
   }
   runI = -1;
