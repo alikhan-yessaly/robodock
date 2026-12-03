@@ -2,6 +2,7 @@
 #include "robot.h"
 #include "store.h"
 #include "config.h"
+#include "teleop.h"
 
 namespace {
   const int ADDR = 3456;
@@ -46,6 +47,13 @@ namespace {
     strcpy(cur.name[i], "RELEASE");
   }
 
+  // SERVO_BTN: which are down, since when (ms, low 16 bits), which became holds;
+  // the angle a hold is moving each servo to (fractions kept).
+  uint16_t btnDown = 0, btnHold = 0;
+  uint16_t downMs[Binds::BUTTONS];
+  float jog[Servos::COUNT];
+  unsigned long jogMs = 0;
+
   // Running macro.
   int runI = -1, runK = 0;
   unsigned long waitUntil = 0;
@@ -57,7 +65,7 @@ namespace {
   };
   const char* const ACTION_NAMES[Binds::ACTION_COUNT] = {
     "none", "servo_go", "servo_toggle", "grab", "slow", "sensor_view",
-    "macro1", "macro2", "macro3", "macro4"
+    "macro1", "macro2", "macro3", "macro4", "servo_btn"
   };
   const char* const OP_NAMES[Binds::OP_COUNT] = { "end", "servo", "grab", "wait", "beep", "skip" };
   static_assert(ADDR + sizeof(Saved) <= 3712, "bindings overlap the servos (store.h)");
@@ -115,12 +123,15 @@ void Binds::defaults() {
   cur.magic = MAGIC;
   // Factory servos (servos.cpp): arm 0 UP, 1 DOWN, 3 ASCEND; gripper 0 OPEN.
   const uint8_t arm = ARM_SERVO_PORT - 1, grip = GRIPPER_SERVO_PORT - 1;
-  bind(10, SERVO_GO, arm, 0);            // L1: arm UP
-  bind(8,  SERVO_GO, arm, 1);            // L2: arm DOWN
   exampleGrab(0);
   exampleRelease(1);
-  bind(11, MACRO1);                      // R1: GRAB (arm down: dip-grab)
-  bind(9,  SERVO_GO, grip, 0);           // R2: gripper OPEN
+  // Servo buttons: tap steps / acts, hold moves. Directions from the factory angles.
+  const uint8_t armUp = ARM_UP_ANGLE > ARM_DOWN_ANGLE ? BTN_UP : 0;
+  const uint8_t gripClose = GRIPPER_CLOSE_ANGLE > GRIPPER_OPEN_ANGLE ? BTN_UP : 0;
+  bind(10, SERVO_BTN, arm, 0, armUp | BTN_HOLD | TAP_STEP << TAP_SHIFT);              // L1: arm step up
+  bind(8,  SERVO_BTN, arm, 0, (armUp ^ BTN_UP) | BTN_HOLD | TAP_STEP << TAP_SHIFT);   // L2: arm step down
+  bind(11, SERVO_BTN, grip, 0, gripClose | BTN_HOLD | TAP_MACRO << TAP_SHIFT);        // R1: GRAB, hold closes
+  bind(9,  SERVO_BTN, grip, 0, (gripClose ^ BTN_UP) | BTN_HOLD | TAP_POS << TAP_SHIFT); // R2: OPEN, hold opens
   bind(6,  SERVO_GO, arm, 3);            // d-pad down: arm ASCEND (hang on the rails)
   bind(15, SLOW);                        // square
   bind(0,  SENSOR_VIEW);                 // select
@@ -142,6 +153,10 @@ bool Binds::bind(int b, uint8_t a, uint8_t s, uint8_t p, uint8_t q) {
   if (b < 0 || b >= BUTTONS || a >= ACTION_COUNT || fixed(b)) return false;
   if ((a == SERVO_GO || a == SERVO_TOGGLE) &&
       (s >= Servos::COUNT || p >= Servos::POSITIONS || q >= Servos::POSITIONS)) return false;
+  if (a == SERVO_BTN) {
+    uint8_t tap = q >> TAP_SHIFT & 3;
+    if (s >= Servos::COUNT || q >= 16 || (tap == TAP_POS && p >= Servos::POSITIONS) || (tap == TAP_MACRO && p >= MACROS)) return false;
+  }
   cur.map[b][0] = a; cur.map[b][1] = s; cur.map[b][2] = p; cur.map[b][3] = q;
   return true;
 }
@@ -190,10 +205,54 @@ bool Binds::pressed(Action a) {
   return false;
 }
 
+// SERVO_BTN tap: on release, so a hold never jumps first.
+static void servoTap(const uint8_t* m) {
+  uint8_t s = m[1], tap = m[3] >> Binds::TAP_SHIFT & 3;
+  if (tap == Binds::TAP_MACRO) {
+    if (Binds::macroRunning() == m[2]) Binds::cancelMacro();   // tap again: stop it
+    else Binds::runMacro(m[2]);
+    return;
+  }
+  uint8_t p = tap == Binds::TAP_STEP ? Servos::stepFrom(s, m[3] & Binds::BTN_UP) : tap == Binds::TAP_POS ? m[2] : Servos::NONE;
+  if (p == Servos::NONE) return;
+  Arm::cancelGrab();
+  Servos::go(s, p);
+}
+
 void Binds::servoButtons() {
+  unsigned long now = millis();
+  if (!jogMs || now - jogMs > 300) btnDown = btnHold = 0;   // teleop just (re)started: no stale presses
+  float dt = jogMs ? (now - jogMs) / 1000.0f : 0;
+  if (dt > 0.2f) dt = 0.2f;                // a slow loop must not jump the servo
+  jogMs = now;
   for (int b = 0; b < BUTTONS; b++) {
     const uint8_t* m = cur.map[b];
-    if ((m[0] != SERVO_GO && m[0] != SERVO_TOGGLE && m[0] != GRAB) || !Gamepad::pressed(1u << b)) continue;
+    const uint16_t bit = 1u << b;
+    if (m[0] == SERVO_BTN) {
+      bool held = Gamepad::held(bit);
+      uint8_t s = m[1];
+      if (held && !(btnDown & bit)) { btnDown |= bit; btnHold &= ~bit; downMs[b] = (uint16_t)now; }
+      else if (held) {
+        if ((m[3] & BTN_HOLD) && !(btnHold & bit) && (uint16_t)((uint16_t)now - downMs[b]) >= HOLD_MS) {
+          btnHold |= bit;                  // a hold: move from where the servo is
+          jog[s] = Servos::angle(s);
+          Arm::cancelGrab();
+          cancelMacro();
+        }
+        if (btnHold & bit) {
+          float v = Servos::holdSpeed(s) * (Teleop::slow() ? 0.5f : 1.0f) * dt;
+          jog[s] = constrain(jog[s] + ((m[3] & BTN_UP) ? v : -v), (float)Servos::lo(s), (float)Servos::hi(s));
+          int a = lroundf(jog[s]);
+          if (a != Servos::angle(s)) Servos::goAngle(s, a);
+        }
+      } else if (btnDown & bit) {
+        btnDown &= ~bit;
+        if (!(btnHold & bit)) servoTap(m);
+        btnHold &= ~bit;
+      }
+      continue;
+    }
+    if ((m[0] != SERVO_GO && m[0] != SERVO_TOGGLE && m[0] != GRAB) || !Gamepad::pressed(bit)) continue;
     if (m[0] == GRAB) { Arm::gripClose(); continue; }
     Arm::cancelGrab();
     uint8_t p = m[2];

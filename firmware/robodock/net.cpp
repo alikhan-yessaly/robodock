@@ -168,6 +168,8 @@ namespace {
         c.raw(",\"lo\":"); c.num(Servos::lo(s));
         c.raw(",\"hi\":"); c.num(Servos::hi(s));
         c.raw(",\"ms\":"); c.num(Servos::moveMs(s));
+        c.raw(",\"hs\":"); c.num(Servos::holdSpeed(s));
+        c.raw(",\"sm\":"); c.num(Servos::stepMask(s));
         c.raw(",\"at\":"); c.num(Servos::at(s) == Servos::NONE ? -1 : Servos::at(s));
         c.raw(",\"angle\":"); c.num(Servos::angle(s));
         c.raw(",\"pos\":[");
@@ -195,11 +197,13 @@ namespace {
       if (ok && (v = arg(query, "role")).length()) ok = Servos::setRole(s, v.toInt());
       if (ok && (v = arg(query, "boot")).length()) ok = Servos::setBoot(s, v.toInt());
       if (ok && (v = arg(query, "ms")).length()) ok = Servos::setMoveMs(s, v.toInt());
+      if (ok && (arg(query, "hs").length() || arg(query, "sm").length()))
+        ok = Servos::setHold(s, arg(query, "hs").length() ? arg(query, "hs").toInt() : -1, arg(query, "sm").length() ? arg(query, "sm").toInt() : -1);
       String lo = arg(query, "lo"), hi = arg(query, "hi");
       if (ok && (lo.length() || hi.length()))
         ok = Servos::setLimits(s, lo.length() ? lo.toInt() : Servos::lo(s), hi.length() ? hi.toInt() : Servos::hi(s));
       if (ok) replyText(c, "OK");
-      else replyText(c, "s=0..3; name A-Z 0-9 _ (max 8, unique); role 0..2; boot 0..5; lo<=hi 0..180; ms 0..3000", 400);
+      else replyText(c, "s=0..3; name A-Z 0-9 _ (max 8, unique); role 0..2; boot 0..5; lo<=hi 0..180; ms 0..3000; hs 1..255; sm 0..63", 400);
     } else if (path == "/pos") {           // live: set / rename / delete a position
       int s = arg(query, "s").toInt(), p = arg(query, "p").toInt();
       bool hasName = query.indexOf("name=") >= 0;

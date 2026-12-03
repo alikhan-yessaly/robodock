@@ -8,7 +8,13 @@
  * be rebound: TRIANGLE (one-touch activation) and CIRCLE (emergency stop).
  *
  * Every action runs once per press. SERVO_GO sends servo s to position p;
- * SERVO_TOGGLE flips servo s between positions p and q. A macro is up to
+ * SERVO_TOGGLE flips servo s between positions p and q. SERVO_BTN is the
+ * general servo button: it has a direction (towards higher or lower angles);
+ * a tap (released within HOLD_MS) does its tap action: step to the next
+ * step-list position that way (servos.h stepFrom), go to position p, run
+ * macro p, or nothing; holding it (if hold is on) moves the servo that way
+ * at its hold speed (half in slow mode) until released, within its limits.
+ * q packs the rest: bit 0 up, bit 1 hold, bits 2-3 tap (TAP_*). A macro is up to
  * MACRO_STEPS steps of {op, arg} with a name; it runs during driving without
  * blocking it. Pressing its button again cancels it. Sticks always drive.
  * Paths run macros too (path op "macro"), waiting for each step.
@@ -41,8 +47,12 @@ namespace Binds {
   enum Action : uint8_t {
     NONE, SERVO_GO, SERVO_TOGGLE, GRAB, SLOW, SENSOR_VIEW,
     MACRO1, MACRO2, MACRO3, MACRO4,
+    SERVO_BTN,
     ACTION_COUNT
   };
+  enum Tap : uint8_t { TAP_NONE, TAP_STEP, TAP_POS, TAP_MACRO };
+  const uint8_t BTN_UP = 1, BTN_HOLD = 2, TAP_SHIFT = 2;
+  const unsigned HOLD_MS = 300;          ///< pressed longer: a hold, not a tap
   /// Macro step ops. arg: SERVO = servo | position << 8, WAIT / BEEP = ms (1 kHz),
   /// SKIP = servo | (position | n << 4) << 8.
   enum Op : uint8_t { M_END, M_SERVO, M_GRAB, M_WAIT, M_BEEP, M_SKIP, OP_COUNT };
@@ -70,7 +80,7 @@ namespace Binds {
   uint8_t step(int i, int k, uint8_t& lo, uint8_t& hi);
 
   bool pressed(Action a);                ///< a button bound to `a` went down this loop
-  void servoButtons();                   ///< teleop loop: SERVO_GO / SERVO_TOGGLE / GRAB presses
+  void servoButtons();                   ///< teleop loop: servo buttons (go, toggle, grab, SERVO_BTN taps and holds)
 
   /// false: empty macro, or not driving (teleop / free play not running)
   bool runMacro(int i);

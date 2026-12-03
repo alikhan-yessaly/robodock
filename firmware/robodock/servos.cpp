@@ -19,13 +19,26 @@ namespace {
   static_assert(ADDR + sizeof(Saved) <= 4032, "servos overlap the next flash area (store.h)");
 
   Saved cur;
+  // Hold speeds and step lists: their own small record (the servo area is full).
+  const int EXTRA_ADDR = 536;
+  const uint32_t EXTRA_MAGIC = 0x4C445348;   // "HSDL"
+  const uint8_t HOLD_DEFAULT = 60;
+  struct Extra { uint32_t magic; uint8_t speed[COUNT]; uint8_t mask[COUNT]; };
+  static_assert(EXTRA_ADDR + sizeof(Extra) <= 1024, "servo extras overlap block 1 (store.h)");
+  Extra ext;
+  uint32_t storedExtraSum = 0;
+  void extraDefaults() {
+    ext.magic = EXTRA_MAGIC;
+    for (int s = 0; s < COUNT; s++) { ext.speed[s] = HOLD_DEFAULT; ext.mask[s] = (1 << POSITIONS) - 1; }
+  }
   uint32_t storedSum = 0;                // checksum of what flash holds (RAM is tight: no copy)
-  uint32_t sum(const Saved& v) {         // FNV-1a
+  uint32_t fnv(const void* p, size_t n) {   // FNV-1a
     uint32_t h = 2166136261u;
-    const uint8_t* b = (const uint8_t*)&v;
-    for (size_t i = 0; i < sizeof v; i++) h = (h ^ b[i]) * 16777619u;
+    const uint8_t* b = (const uint8_t*)p;
+    for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;
     return h;
   }
+  uint32_t sum(const Saved& v) { return fnv(&v, sizeof v); }
   uint8_t atPos[COUNT];
   uint8_t atAngle[COUNT];
   unsigned ver = 1;
@@ -74,6 +87,7 @@ namespace {
 }
 
 void Servos::defaults() {
+  extraDefaults();
   memset(&cur, 0, sizeof cur);
   cur.magic = MAGIC;
   for (int s = 0; s < COUNT; s++) { cur.s[s].hi = 180; cur.s[s].ms = 400; }
@@ -98,6 +112,11 @@ void Servos::load() {
   } else {
     storedSum = sum(cur);
   }
+  Store::get(EXTRA_ADDR, ext);
+  bool extOk = ext.magic == EXTRA_MAGIC;
+  for (int s = 0; s < COUNT && extOk; s++) if (!ext.speed[s] || ext.mask[s] >= (1 << POSITIONS)) extOk = false;
+  if (extOk) storedExtraSum = fnv(&ext, sizeof ext);
+  else { extraDefaults(); storedExtraSum = ~fnv(&ext, sizeof ext); }
   for (int s = 0; s < COUNT; s++) {
     atPos[s] = NONE; atAngle[s] = 90;
     if (used(s)) go(s, cur.s[s].boot);
@@ -105,11 +124,34 @@ void Servos::load() {
 }
 
 bool Servos::save() {
-  if (!Store::put(ADDR, cur)) return false;
+  if (!Store::put(ADDR, cur) || !Store::put(EXTRA_ADDR, ext)) return false;
   storedSum = sum(cur);
+  storedExtraSum = fnv(&ext, sizeof ext);
   return true;
 }
-bool Servos::saved() { return sum(cur) == storedSum; }
+bool Servos::saved() { return sum(cur) == storedSum && fnv(&ext, sizeof ext) == storedExtraSum; }
+
+int Servos::holdSpeed(int s) { return ok(s) ? ext.speed[s] : HOLD_DEFAULT; }
+uint8_t Servos::stepMask(int s) { return ok(s) ? ext.mask[s] : 0; }
+bool Servos::setHold(int s, int speed, int mask) {
+  if (!ok(s) || speed == 0 || speed > 255 || mask >= (1 << POSITIONS)) return false;
+  if (speed > 0) ext.speed[s] = speed;
+  if (mask >= 0) ext.mask[s] = mask;
+  ver++;
+  return true;
+}
+uint8_t Servos::stepFrom(int s, bool up) {
+  if (!used(s)) return NONE;
+  const Cfg& c = cur.s[s];
+  int from = atAngle[s], best = NONE, bestA = 0;
+  for (int p = 0; p < POSITIONS; p++) {
+    if (!c.pos[p].name[0] || !(ext.mask[s] & (1 << p))) continue;
+    int a = constrain(c.pos[p].angle, c.lo, c.hi);
+    if (up ? a <= from : a >= from) continue;
+    if (best == NONE || (up ? a < bestA : a > bestA)) { best = p; bestA = a; }
+  }
+  return best;
+}
 unsigned Servos::version() { return ver; }
 
 bool Servos::used(int s) { return ok(s) && cur.s[s].name[0]; }

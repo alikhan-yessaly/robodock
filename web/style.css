@@ -457,3 +457,5 @@ svg text { font-family: system-ui, sans-serif; }
   .guide-tick { width: 32px; height: 32px; }
   .guide li > button.small { min-height: 32px; }
 }
+.svsteps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 8px; }
+.bctl .chk { white-space: nowrap; }
