@@ -188,6 +188,8 @@ const STR = {
     "map.smooth.tip": "Round this corner: the robot drives an arc here without stopping (S).",
     "map.power": "power",
     "map.power.tip": "Drive power into this point; 0 = drive_speed",
+    "map.tpow": "turn", "map.tpow.tip": "Power for the turns on the spot at this point (before driving to it, and Turn actions here); 0 = turn_speed",
+    "map.tpow.old": "has a turn power, but the robot's firmware is too old to run it: update the firmware, or set turn to 0.",
     "map.dir.tip": "Which way the robot drives into this point. Back: the arm leads. Click or R to flip.",
     
     
@@ -217,6 +219,7 @@ const STR = {
     "map.tip.add": "+ point {n}: {turn}° back {d} mm (Fwd / R: forward)",
     "pop.move": "Drive to point (A = x mm forward, B = y mm left)",
     "pop.wait": "Wait (A = ms)", "pop.face": "Turn to heading (A = deg, left +)",
+    "pop.tpow": "Turn power for the turns that follow (A = power, 0 = turn_speed)",
     "pop.until": "Drive until a sensor triggers (A = limit mm, B = distance mm / colour id; condition in the flags)",
     "pop.follow": "Follow the line (A = distance limit mm, B = steering gain, 0 = default); stops at a junction",
     "pop.arc": "Arc (A = end heading in 0.1 deg, B = radius mm, left +)",
@@ -348,6 +351,7 @@ const STR = {
     "op2.servo": "Servo",
     "op2.until": "Drive until",
     "op2.follow": "Follow line",
+    "op2.tpow": "Turn power",
     "map.act.follow": "Follow line",
     "map.follow.gain.tip": "Steering gain (0.1 power per line error unit); 0 = default",
     "map.act.until": "Until",

@@ -81,8 +81,10 @@ static bool back(int degs, int speed = 0) {
   return Drive::forwardDegs(-speed, degs, Auto::shouldStop);
 }
 
+static int turnPow = 0;   // S_TPOW: power for the path's turns on the spot, 0 = turn_speed
+
 static bool turn(int degs, int speed = 0) {
-  if (!speed) speed = get(Params::P_TURN_SPEED);
+  if (!speed) speed = turnPow > 0 ? turnPow : get(Params::P_TURN_SPEED);
   return Drive::turn(speed, degs, true, Auto::shouldStop);
 }
 
@@ -350,6 +352,7 @@ void Auto::followPath(const PathStep* steps, int n) {
   const float DEG_PER_MM = Cal::degPerMm();
   cmdHeading = 0;              // Drive::resetHeading() ran at activation
   flowP = 0;
+  turnPow = 0;
   unsigned long servoUntil = 0; // a no-wait servo move still running until then
   for (int i = 0; i < n; i++) {
     const PathStep& p = steps[i];
@@ -422,6 +425,7 @@ void Auto::followPath(const PathStep* steps, int n) {
       case S_FACE: flowStop(); STEP(turnTo(p.a)); break;
       case S_UNTIL: STEP(driveUntil(p, DEG_PER_MM)); break;
       case S_FOLLOW: STEP(followLine(p)); break;
+      case S_TPOW: turnPow = constrain(p.a, 0, 100); break;
       default: break;
     }
   }

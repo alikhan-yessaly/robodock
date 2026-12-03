@@ -84,7 +84,12 @@ namespace Auto {
   // unit of error (0 = default 8.0), speed = power cap (0 = drive_speed, at most
   // 40: line following is slow). Needs the line sensor, else skipped. The
   // robot's heading afterwards is whatever the line made it.
-  enum StepOp : uint8_t { S_MOVE, S_SERVO, S_GRAB, S_WAIT, S_FACE, S_ARC, S_UNTIL, S_FOLLOW, S_OP_COUNT };
+  //
+  // S_TPOW: a = power for the turns on the spot that follow (the turn at the
+  // start of each S_MOVE and S_FACE), until the next S_TPOW; 0 = turn_speed.
+  // A path starts at 0. The site sends one before a point whose turn power
+  // differs from the one before it.
+  enum StepOp : uint8_t { S_MOVE, S_SERVO, S_GRAB, S_WAIT, S_FACE, S_ARC, S_UNTIL, S_FOLLOW, S_TPOW, S_OP_COUNT };
   enum StepFlag : uint8_t { F_REV = 1, F_NOWAIT = 2, F_FLOW = 4, F_ANGLE = 8 };
   enum UntilCond : uint8_t { U_DIST, U_COLOR, U_LINE, U_JUNCTION };
   const uint8_t F_COND_SHIFT = 4, F_COND_MASK = 7;
@@ -98,6 +103,7 @@ namespace Auto {
                        // S_ARC: a = end heading in 0.1 deg (start frame), b = radius mm (+ left, - right)
                        // S_UNTIL: a = distance limit mm, b = value for the condition (see above)
                        // S_FOLLOW: a = distance limit mm, b = gain (see above)
+                       // S_TPOW: a = turn power 0..100 (0 = turn_speed)
     int8_t  speed;     // S_MOVE / S_ARC / S_UNTIL / S_FOLLOW: drive power cap, 0 = drive_speed
   };
   void followPath(const PathStep* steps, int n);

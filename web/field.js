@@ -26,7 +26,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 // Actions at a point (firmware step ops). servo: { sv: servo name, pos:
 // position name } or { sv, ang: degrees }; the robot can wait for it or go on
 // while it moves. Names, not ids: servos.js finds the ids when the path is sent.
-const OP = { move: 0, servo: 1, grab: 2, wait: 3, face: 4, arc: 5, until: 6, follow: 7 };
+const OP = { move: 0, servo: 1, grab: 2, wait: 3, face: 4, arc: 5, until: 6, follow: 7, tpow: 8 };
 const ACTIONS = { servo: { servo: true, op: OP.servo }, grab: { op: OP.grab }, wait: { op: OP.wait }, face: { op: OP.face }, until: { sense: true, op: OP.until }, follow: { sense: true, op: OP.follow } };
 // Sensor drives ("until", firmware S_UNTIL): straight on the held heading until the sensor
 // triggers or `mm` is driven. { a: "until", cond, v, mm, rev, speed }. The map can't know
@@ -35,6 +35,7 @@ const ACTIONS = { servo: { servo: true, op: OP.servo }, grab: { op: OP.grab }, w
 const UNTIL = { dist: { n: 0, sensor: "laser" }, color: { n: 1, sensor: "color" }, line: { n: 2, sensor: "line" }, junction: { n: 3, sensor: "line" } };
 const COLORS = [10, 0, 9, 3, 6, 7, 4, 1];   // colour ids the sensor reports (robot.h)
 const isSense = a => ACTIONS[a.a]?.sense;
+let opsFn = () => null;                      // () => the connected robot's path step ops, or null
 let sensorsFn = () => null;                  // () => { laser, color, line } fitted, or null = unknown (no robot)
 const hasSensor = k => { const s = sensorsFn(); return !s || !!s[k]; };
 const untilOk = c => hasSensor(UNTIL[c].sensor);
@@ -168,9 +169,11 @@ function toStart(start, x, y) {
 export function planSteps(p) {
   normActs(p);
   const out = [], geo = geometry(p), start = p.start;
+  let tp = 0;                                  // turn power in force on the robot (0 = turn_speed)
   p.pts.forEach((q, i) => {
     const g = geo[i];
     if (i > 0) {
+      if ((q.tp | 0) !== tp) { tp = q.tp | 0; out.push({ op: OP.tpow, flags: 0, a: tp, b: 0, speed: 0, src: i }); }
       const [x, y] = toStart(start, ...(g ? g.tIn : [q.x, q.y]));
       out.push({ op: 0, flags: (q.rev ? 1 : 0) | (g ? 4 : 0), a: x, b: y, speed: q.speed | 0, src: i });
     }
@@ -200,7 +203,7 @@ export function stepsToPlan(steps, start = POSES.redA) {
   start = [...start];
   const th = start[2] / DEG, c = Math.cos(th), sn = Math.sin(th);
   const toField = (a, b) => [start[0] + (a * c - b * sn) / 1000, start[1] + (a * sn + b * c) / 1000];
-  let x = start[0], y = start[1], h = th, rev = true;
+  let x = start[0], y = start[1], h = th, rev = true, tp = 0;
   const pts = [{ x, y, rev: true, speed: 0, acts: [] }];
   for (const s of steps) {
     const last = pts[pts.length - 1];
@@ -208,13 +211,14 @@ export function stepsToPlan(steps, start = POSES.redA) {
       const [fx, fy] = toField(s.a, s.b);
       rev = !!(s.flags & 1);
       if (Math.hypot(fx - x, fy - y) > 0.001) h = Math.atan2(fy - y, fx - x) + (rev ? Math.PI : 0);
-      pts.push({ x: +fx.toFixed(4), y: +fy.toFixed(4), rev, speed: s.speed | 0, acts: [] });
+      pts.push({ x: +fx.toFixed(4), y: +fy.toFixed(4), rev, speed: s.speed | 0, ...(tp ? { tp } : {}), acts: [] });
       x = fx; y = fy;
     } else if (s.op === OP.servo) {
       const c = SV.getCat()[s.a], sv = c?.name || "RC" + (s.a + 1);
       last.acts.push(s.flags & 8 ? { a: "servo", sv, ang: s.b, wait: !(s.flags & 2) }
         : { a: "servo", sv, pos: c?.pos[s.b]?.[0] || "#" + s.b, wait: !(s.flags & 2) });
-    } else if (s.op === OP.grab) last.acts.push({ a: "grab" });
+    } else if (s.op === OP.tpow) tp = s.a | 0;
+    else if (s.op === OP.grab) last.acts.push({ a: "grab" });
     else if (s.op === OP.wait) last.acts.push({ a: "wait", ms: s.a });
     else if (s.op === OP.until) last.acts.push({ a: "until", cond: Object.keys(UNTIL).find(k => UNTIL[k].n === ((s.flags >> 4) & 7)) || "dist", v: s.b, mm: s.a, rev: !!(s.flags & 1), speed: s.speed | 0 });
     else if (s.op === OP.follow) last.acts.push({ a: "follow", mm: s.a, gain: s.b, speed: s.speed | 0 });
@@ -396,6 +400,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   const P = { wp: 0, drag: null, hover: null, undo: [], redo: [], ck: null, foot: true, dist: true, play: null, speed: 1 };
   try { Object.assign(P, JSON.parse(localStorage.getItem("robodock.mapview") || "{}")); } catch (e) {}
   if (opts.sensors) sensorsFn = opts.sensors;
+  if (opts.ops) opsFn = opts.ops;
   const toolsEl = opts.tools || document.createElement("div"), sideEl = opts.side || document.createElement("div");
   root.classList.add("map"); sideEl.classList.add("map");
   root.innerHTML = `<div class="map-stage"><canvas></canvas><div class="map-tip"></div></div>`;
@@ -853,6 +858,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
       const tools = !sel ? "" : `<div class="tools">
           ${i > 0 && i < n - 1 ? `<label class="chk small" title="${esc(t("map.smooth.tip"))}"><input type="checkbox" data-op="smooth" ${q.smooth ? "checked" : ""} ${blk && !q.smooth ? "disabled" : ""}>${t("map.smooth")}</label>` : ""}
           ${i > 0 ? `<label class="small" title="${esc(t("map.power.tip"))}">${t("map.power")} <input type="number" data-op="speed" value="${q.speed || 0}" min="0" max="100" style="width:4.5em"></label>` : ""}
+          ${i > 0 ? `<label class="small" title="${esc(t("map.tpow.tip"))}">${t("map.tpow")} <input type="number" data-op="tp" value="${q.tp || 0}" min="0" max="100" style="width:4.5em"></label>` : ""}
           <span class="grow"></span>
           ${i > 0 ? `<button data-op="up" ${i <= 1 ? "disabled" : ""}>${ic("up")}</button><button data-op="down" ${i === n - 1 ? "disabled" : ""}>${ic("down")}</button><button data-op="del" class="danger">${ic("x")}</button>` : ""}
         </div>
@@ -866,6 +872,8 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     const warns = [];
     p.pts.forEach((q, i) => q.acts.forEach(a => { if (isServo(a) && !SV.resolve(a)) warns.push({ leg: i, msg: t("map.sv.lost", { s: servoText(a) }) }); }));
     p.pts.forEach((q, i) => q.acts.forEach(a => { if (isSense(a) && !senseOk(a)) warns.push({ leg: i, msg: t("map.sense.lost", { s: senseText(a) }) }); }));
+    const ops = opsFn();                       // the robot's step ops (null = no robot): old firmware can't run "tpow"
+    if (ops && !ops.includes("tpow")) p.pts.forEach((q, i) => { if (q.tp) warns.push({ leg: i, msg: t("map.tpow.old") }); });
     p.pts.forEach((q, i) => { if (q.smooth && ck) { const b = smoothBlock(p.pts, i); if (b || !ck.geo[i]) warns.push({ leg: i, msg: t("map.sm.stops") + " " + t(b || "map.sm.tight") }); } });
     const where = x => `<b>${x.leg ? t("map.point") + " " + x.leg : t("map.start")}</b>`;
     $("check").innerHTML = !ck ? "" : ck.issues.map(x => `<div class="issue bad" data-leg="${x.leg}">${ic("x")} ${where(x)} ${esc(x.msg)}</div>`).join("") +
@@ -903,6 +911,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     edit();
     if (op === "smooth") { q.smooth = e.target.checked; if (!q.smooth) delete q.r; }
     else if (op === "speed") q.speed = Math.max(0, Math.min(100, +e.target.value || 0));
+    else if (op === "tp") { q.tp = Math.max(0, Math.min(100, +e.target.value || 0)); if (!q.tp) delete q.tp; }
     else if (actEl && op === "ms") q.acts[+actEl.dataset.k].ms = Math.max(0, Math.min(30000, +e.target.value || 0));
     else if (actEl && op === "deg") q.acts[+actEl.dataset.k].deg = wrap180(+e.target.value || 0);
     else if (actEl && op === "sv") {         // another servo: keep the position if it has one by that name

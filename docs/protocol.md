@@ -167,6 +167,7 @@ Names are at most 15 characters.
 | 5 | arc | end heading in 0.1° | radius mm (+ left, − right) |
 | 6 | until (drive straight until a sensor triggers) | distance limit mm | condition value (see below) |
 | 7 | follow (follow the line) | distance limit mm | steering gain, 0.1 power per error unit (0 = 8.0) |
+| 8 | turn power for the turns that follow | power 0..100 (0 = `turn_speed`) | |
 
 Coordinates and headings are in the start frame: where the robot stood when
 the program was activated, x forward, y left.
@@ -197,6 +198,13 @@ goes on. `speed` is the power cap (0 = `drive_speed`; never above 40). Skipped
 without the line sensor. The log says why it stopped. Heading afterwards is
 whatever the line made it; later moves are absolute, so they correct for it.
 
+**turn power** (op 8) sets the power for the turns on the spot that follow:
+the turn at the start of each move and each turn-to-heading step, until the next
+op 8. Every path starts at 0, which uses the `turn_speed` setting. The site
+sends one before a point whose turn power differs from the point before it.
+Firmware older than this op refuses the whole path (unknown op), so the site
+warns when the connected robot doesn't list `tpow` in `/describe` `slots.ops`.
+
 ## /describe
 
 ```json
@@ -208,7 +216,7 @@ whatever the line made it; later moves are absolute, so they correct for it.
   "servos": {"n":4, "positions":6, "name":8, "roles":["none","gripper","arm"],
              "role_pos":{"gripper":["OPEN","CLOSED"],"arm":["UP","DOWN","DIP","ASCEND"]}},
   "slots": {"n":8, "steps":40, "name":15,
-            "ops":["move","servo","grab","wait","face","arc","until","follow"],
+            "ops":["move","servo","grab","wait","face","arc","until","follow","tpow"],
             "flags":{"rev":1,"nowait":2,"flow":4,"angle":8},
             "until":["dist","color","line","junction"]},
   "binds": {"buttons":["select",...], "fixed":{"triangle":"activate","circle":"estop"},
