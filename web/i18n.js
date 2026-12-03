@@ -188,6 +188,8 @@ const STR = {
     "map.smooth.tip": "Round this corner: the robot drives an arc here without stopping (S).",
     "map.power": "power",
     "map.power.tip": "Drive power into this point; 0 = drive_speed",
+    "map.tpow": "turn", "map.tpow.tip": "Power for the turns on the spot at this point (before driving to it, and Turn actions here); 0 = turn_speed",
+    "map.tpow.old": "has a turn power, but the robot's firmware is too old to run it: update the firmware, or set turn to 0.",
     "map.dir.tip": "Which way the robot drives into this point. Back: the arm leads. Click or R to flip.",
     
     
@@ -217,6 +219,7 @@ const STR = {
     "map.tip.add": "+ point {n}: {turn}° back {d} mm (Fwd / R: forward)",
     "pop.move": "Drive to point (A = x mm forward, B = y mm left)",
     "pop.wait": "Wait (A = ms)", "pop.face": "Turn to heading (A = deg, left +)",
+    "pop.tpow": "Turn power for the turns that follow (A = power, 0 = turn_speed)",
     "pop.until": "Drive until a sensor triggers (A = limit mm, B = distance mm / colour id; condition in the flags)",
     "pop.follow": "Follow the line (A = distance limit mm, B = steering gain, 0 = default); stops at a junction",
     "pop.arc": "Arc (A = end heading in 0.1 deg, B = radius mm, left +)",
@@ -282,6 +285,7 @@ const STR = {
     "prm.turn_speed": "Turning speed", "prm.turn_speed.h": "Power for turns on the spot.",
     "prm.near_mm": "Near distance", "prm.near_mm.h": "The distance sensor calls anything closer than this \"near\".",
     
+    "prm.stop_mm": "Stopping overrun", "prm.stop_mm.h": "How far a straight move rolls past its end at power 50 (test straight 500: enc_mm − 500). Moves end that much early, scaled by their power. 0 = no correction.",
     "prm.batt_warn": "Low-battery warning", "prm.batt_warn.h": "Below this voltage the robot beeps once a minute while idle and the site shows a low-battery badge. 0 turns it off. The 2-cell pack is 8.4 V full and 6.8 V empty.",
     "prm.line_thr": "Line threshold", "prm.line_thr.h": "Readings above this count as the black line.",
     "prm.arc_k": "Arc power", "prm.arc_k.h": "Power on an arc of 100 mm radius.",
@@ -348,6 +352,7 @@ const STR = {
     "op2.servo": "Servo",
     "op2.until": "Drive until",
     "op2.follow": "Follow line",
+    "op2.tpow": "Turn power",
     "map.act.follow": "Follow line",
     "map.follow.gain.tip": "Steering gain (0.1 power per line error unit); 0 = default",
     "map.act.until": "Until",

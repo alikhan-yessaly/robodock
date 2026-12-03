@@ -171,7 +171,7 @@ const unsaved = () => on() && S.status && S.status.psaved === false;
 window.addEventListener("beforeunload", e => { if (unsaved()) { e.preventDefault(); e.returnValue = ""; } });
 
 // ------------------------------------------------------------------ paths (data)
-const OPS = ["move", "servo", "grab", "wait", "face", "arc", "until", "follow"];
+const OPS = ["move", "servo", "grab", "wait", "face", "arc", "until", "follow", "tpow"];
 // Which sensors the connected robot has working (status.ok lists only fitted ones); null: no robot, anything goes.
 const sensorsNow = () => (on() && S.status ? { laser: !!S.status.ok?.laser, color: !!S.status.ok?.color, line: !!S.status.ok?.line } : null);
 const sensorSig = () => { const x = sensorsNow(); return x ? `${+x.laser}${+x.color}${+x.line}` : ""; };
@@ -314,7 +314,7 @@ function buildMap() {
   stage.replaceChildren(); tools.replaceChildren(); side.replaceChildren();
   map = fieldEditor(stage, draft.plan, plan => {
     draft.steps = stepsOf(plan); keepLib(); renderInspHead(); if (UI.panel === "paths") renderStepsList();
-  }, { tools, side, sensors: sensorsNow });
+  }, { tools, side, sensors: sensorsNow, ops: () => (on() && S.desc?.slots?.ops) || null });
   renderInspHead();
 }
 function renderInspHead() {

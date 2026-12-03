@@ -56,6 +56,9 @@ namespace {
     // 2S 18650 pack: 8.4 V full, 6.8 V empty (MatrixMiniR4 setBattCell(2)). 7.00 V is
     // about 3.5 V a cell: roughly 15 % left, time to swap or charge.
     { "batt_warn",  700, 0, 1500, 2, 0 },
+    // Measured on robot ADDD: the overrun grows about linearly with power above ~18
+    // (4 mm at 30, 11 at 50, 19 at 75). 0 = no correction (set it from test straight).
+    { "stop_mm",      0, 0,  100, 0, 0 },
   };
 
   int values[Params::COUNT];

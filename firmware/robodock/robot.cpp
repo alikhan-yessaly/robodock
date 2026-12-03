@@ -140,8 +140,19 @@ void Drive::resetHeading() { targetYaw = heading(); }
 int Drive::targetHeading() { return (int)lroundf(targetYaw); }
 void Drive::shiftTarget(float yawDeg) { targetYaw = wrap180(targetYaw + yawDeg); }
 
+// A gyro move rolls on after the board brakes, more the faster it goes (about
+// linear in power above ~18). End it early by stop_mm (the overrun at power 50),
+// scaled to this move's power, so it stops on the mark.
+static int stopLeadDegs(int speed) {
+  float p = abs(speed);
+  float mm = Params::get(Params::P_STOP_MM) * (p - 18) / 32.0f;
+  return mm > 0 ? (int)lroundf(mm * Cal::degPerMm()) : 0;
+}
+
 bool Drive::forwardDegs(int speed, int degrees, AbortFn abort) {
-  MiniR4.DriveDC.MoveGyroDegs(speed, boardTarget(), abs(degrees), true, true);
+  int degs = abs(degrees);
+  degs = max(degs / 2, degs - stopLeadDegs(speed));   // a short move still drives at least half
+  MiniR4.DriveDC.MoveGyroDegs(speed, boardTarget(), degs, true, true);
   return waitDrive(abort);
 }
 
