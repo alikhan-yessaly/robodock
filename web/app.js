@@ -112,11 +112,14 @@ async function afterLink() {
     S.state = "pair";
     const p = await startPairing(S.link);
     S.pairMsg = p.code === 200 ? "" : t("robot.pair.ready");
+    if (UI.panel !== "robot") S.backTo = UI.panel;    // back there once connected (a restart can ask to pair for a moment)
     showPanel("robot");
     renderAll();
     return;
   }
   S.state = "on";
+  if (S.backTo && UI.panel === "robot") showPanel(S.backTo);
+  S.backTo = null;
   if (S.link.kind !== "demo") guide?.paired();
   guide?.done("connect");
   await loadAll();

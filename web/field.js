@@ -128,8 +128,8 @@ export function mirrorPlan(p, size = F) {
 }
 export const planSide = p => (isRed(p) ? "red" : "blue");
 
-export function newPlan(pose = "redA") {
-  const [x, y, th] = POSES[pose], s = newPt(x, y);
+export function newPlan(pose = "redA") {    // a base name or a start [x, y, heading]
+  const [x, y, th] = Array.isArray(pose) ? pose : POSES[pose] || POSES.redA, s = newPt(x, y);
   if (SV.byRole("gripper") >= 0) s.acts.push(newServoAct());
   return { start: [x, y, th], pts: [s] };
 }
