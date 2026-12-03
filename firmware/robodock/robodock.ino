@@ -62,9 +62,28 @@ struct SavedSel { uint32_t magic; char name[16]; };
 static const int SEL_ADDR = 400;
 static const uint32_t SEL_MAGIC = 0x4D47534C;   // "MGSL"
 
+// While running, the pick follows the routine itself, not its menu position:
+// saving a path into a lower empty slot moves the menu but keeps the pick.
+// Key: a built-in routine's index, 1000 + slot for a path, -1 for "Match no auto".
+static int selKey = 0;
+static char selName[16] = "";            // what flash holds (to re-save a renamed pick)
+static int keyOf(int i) {
+  if (i < Auto::COUNT) return i;
+  if (Auto::isNoAuto(i)) return -1;
+  return 1000 + Slots::slotOf(i - Auto::COUNT);
+}
+static int indexOfKey(int k) {
+  if (k == -1) return Auto::count() - 1;
+  if (k < 1000) return k < Auto::COUNT ? k : -1;
+  for (int j = Auto::COUNT; j < Auto::count() - 1; j++) if (keyOf(j) == k) return j;
+  return -1;                             // the picked slot was cleared
+}
+
 static void selectAuto(int i) {
   if (i < 0 || i >= Auto::count()) return;
   autoIndex = i;
+  selKey = keyOf(i);
+  strncpy(selName, Auto::name(i), sizeof(selName) - 1);
   SavedSel s, old;
   memset(&s, 0, sizeof(s));
   s.magic = SEL_MAGIC;
@@ -89,11 +108,12 @@ static void markMatch(bool on) {
 static bool resetInMatch = false;
 
 static void loadSelection() {
+  strncpy(selName, Auto::name(0), sizeof(selName) - 1);   // matches autoIndex 0: no flash write until a pick
   uint32_t m;
   Store::get(MATCH_ADDR, m);
   if (m == MATCH_MAGIC) {             // rebooted mid-match: manual, saved pick untouched
     resetInMatch = true;
-    autoIndex = 0;
+    autoIndex = 0; selKey = 0;
     Log.println("reset during a match: Manual drive picked");
     return;
   }
@@ -101,8 +121,9 @@ static void loadSelection() {
   Store::get(SEL_ADDR, s);
   if (s.magic != SEL_MAGIC) return;
   s.name[sizeof(s.name) - 1] = 0;
+  strncpy(selName, s.name, sizeof(selName) - 1);
   for (int i = 0; i < Auto::count(); i++)
-    if (strcmp(Auto::name(i), s.name) == 0) { autoIndex = i; return; }
+    if (strcmp(Auto::name(i), s.name) == 0) { autoIndex = i; selKey = keyOf(i); return; }
   Log.print("saved auto not in this build: ");   // stays on the first one
   Log.println(s.name);
 }
@@ -569,11 +590,16 @@ void loop() {
   conPoll();
   Arm::update();                       // dip-grab sequence (grip close with the arm down)
   unsigned long now = millis();
+  // keep the pick on its routine when paths are added, cleared or renamed
+  if (state == READY) {
+    int j = indexOfKey(selKey);
+    if (j < 0) selectAuto(0);                                   // picked slot cleared: Manual drive
+    else if (j != autoIndex || strncmp(Auto::name(j), selName, sizeof(selName) - 1) != 0) selectAuto(j);
+  }
 
   switch (state) {
     // -----------------------------------------------------------------------
     case READY:
-      if (autoIndex >= Auto::count()) autoIndex = 0;   // a picked slot was cleared
       Drive::applyParams();            // live direction / PID changes
       if (robotButton(UI::downPressed)) {
         resetInMatch = false;

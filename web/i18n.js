@@ -262,7 +262,7 @@ const STR = {
     "sb.saved": "Settings saved on the robot", "sb.unsaved": "Settings changed, not saved", "sb.demo": "Demo",
     "common.close": "Close",
     "tb.save.s": "Save", "tb.runs": "runs", "tb.runs.head": "Program the robot runs at the match", "tb.robotpanel": "Robot panel…",
-    "tb.rename": "Rename…", "tb.rename.ask": "Path name (up to 15 letters)", "tb.path.tip": "The path on the map: Play, Undo and Send act on it",
+    "tb.rename": "Rename…", "tb.rename.ask": "Path name (up to 15 Latin letters; Cyrillic takes twice the room, about 7)", "tb.rename.cut": "The robot keeps 15 bytes: the name is now \"{n}\".", "tb.path.tip": "The path on the map: Play, Undo and Send act on it",
     "insp.points": "Points", "run.this": "Run this at the match", "run.set": "The robot will run \"{n}\".",
     "paths.runs": "runs", "paths.onmap": "on the map",
 
@@ -421,7 +421,7 @@ const STR = {
     "guide.example": "Load the example", "guide.example.h": "Three ready-made paths and a setup.", "guide.example.go": "Load",
     "guide.play": "Play a path", "guide.play.h": "Watch it run on the map.", "guide.play.go": "Play",
     "guide.finished": "All done. You can hide this checklist; it stays in the Help menu.",
-    "m.mirror": "Mirror to {side}", "side.red": "Red", "side.blue": "Blue",
+    "m.mirror": "Mirror to {side}", "side.red.tag": "Red", "side.blue.tag": "Blue", "side.red": "Red", "side.blue": "Blue",
     "ex.load": "Load example", "ex.tip": "Three example paths for the Mission Go! kit; with a robot connected, also its example setup.",
     "ex.added": "Example paths added: Drive square, Smooth S, Fetch cube. Connect a robot (or the demo robot) and press Load example again to set the robot up too.",
     "ex.added.only": "Example paths added to this browser. The robot was not changed.",

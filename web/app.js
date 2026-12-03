@@ -206,7 +206,7 @@ async function sendSlot(i, data, name) {
     const r = await rx(`/slot?i=${i}&at=${at}&d=${tohex(data.subarray(at * 7, (at + 20) * 7))}`);
     if (r.code !== 200) throw new Error(r.body);
   }
-  const r = await rx(`/slot?i=${i}&n=${n}&crc=${crc32(data).toString(16).padStart(8, "0")}&name=${encodeURIComponent(name.slice(0, 15))}`);
+  const r = await rx(`/slot?i=${i}&n=${n}&crc=${crc32(data).toString(16).padStart(8, "0")}&name=${encodeURIComponent(cutName(name))}`);
   if (r.code === 409) throw new Error(t("paths.crc"));
   if (r.code !== 200) throw new Error(r.body);
 }
@@ -216,9 +216,17 @@ async function sendSlot(i, data, name) {
 // from elsewhere (a robot slot, an old file) become a plan with stepsToPlan.
 const stepsOf = plan => planSteps(plan).map(({ src, ...s }) => s);
 const uid = () => Math.random().toString(36).slice(2, 9);
+// The robot keeps 15 bytes of a path name (slots.h NAME_LEN). Cut by UTF-8 bytes,
+// whole letters only: a Cyrillic letter takes 2, so about 7 of them fit.
+const NAME_BYTES = 15, u8len = s => new TextEncoder().encode(s).length;
+function cutName(s, max = NAME_BYTES) {
+  let out = "";
+  for (const ch of s) { if (u8len(out + ch) > max) break; out += ch; }
+  return out;
+}
 const asPath = (name, steps, plan, start) => {
   plan = plan || stepsToPlan(steps || [], start || POSES.redA);
-  return { id: uid(), name: (name || t("paths.untitled")).slice(0, 15), plan, steps: stepsOf(plan), slot: null };
+  return { id: uid(), name: cutName(name || t("paths.untitled")), plan, steps: stepsOf(plan), slot: null };
 };
 let lib = store.get("lib", null);
 if (!Array.isArray(lib) || !lib.length) {          // first run, or the single draft of older versions
@@ -226,7 +234,7 @@ if (!Array.isArray(lib) || !lib.length) {          // first run, or the single d
   const old = d && !d.plan && JSON.stringify(d.steps) === '[{"op":0,"flags":0,"a":500,"b":0,"speed":0},{"op":2,"flags":0,"a":0,"b":0,"speed":0}]';
   lib = [d && !old ? asPath(d.name, d.steps, d.plan) : asPath(t("paths.first"), null, newPlan())];
 }
-lib.forEach(p => { try { p.steps = stepsOf(p.plan); } catch (e) {} });   // steps follow this site's ops
+lib.forEach(p => { p.name = cutName(p.name || ""); try { p.steps = stepsOf(p.plan); } catch (e) {} });   // names: what the robot keeps   // steps follow this site's ops
 let draft = lib.find(p => p.id === store.get("open", "")) || lib[0];
 const keepLib = () => { store.set("lib", lib); store.set("open", draft.id); };
 keepLib();
@@ -240,9 +248,9 @@ function newPath() {
   openPath(p);
 }
 function mirrorPath() {
-  const to = planSide(draft.plan) === "red" ? "blue" : "red", side = t("side." + to);
-  const base = draft.name.replace(new RegExp(`\\s+(${t("side.red")}|${t("side.blue")})$`), "");
-  const name = base.slice(0, 14 - side.length).trimEnd() + " " + side;   // names hold 15 chars: cut the end, keep the side
+  const to = planSide(draft.plan) === "red" ? "blue" : "red", side = t("side." + to + ".tag");   // short: names hold 15 bytes
+  const base = draft.name.replace(new RegExp(`\\s+(${t("side.red.tag")}|${t("side.blue.tag")}|${t("side.red")}|${t("side.blue")})$`), "");
+  const name = cutName(base, NAME_BYTES - u8len(" " + side)).trimEnd() + " " + side;   // 15 bytes: cut the end, keep the side
   openPath(asPath(name, null, mirrorPlan(draft.plan)));
 }
 function deletePath(p) {
@@ -260,7 +268,9 @@ async function openFile() {
 function renamePath() {
   const n = prompt(t("tb.rename.ask"), draft.name);
   if (n == null || !n.trim()) return;
-  draft.name = n.trim().slice(0, 15); keepLib(); renderToolbar(); renderPanel();
+  draft.name = cutName(n.trim());
+  if (draft.name !== n.trim()) toast(t("tb.rename.cut", { n: draft.name }));
+  keepLib(); renderToolbar(); renderPanel();
 }
 const saveFile = () => download((draft.name || "path") + ".json", JSON.stringify({ robodock_path: 1, name: draft.name, plan: draft.plan, steps: draft.steps }, null, 1));
 async function openSlot(i) {
