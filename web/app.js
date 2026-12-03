@@ -112,7 +112,8 @@ async function connect(kind) {
     await afterLink();
   } catch (e) {
     S.state = S.link ? S.state : "off";
-    if (!/cancel|chose|No port/i.test(String(e))) toast(String(e.message || e), true);
+    if (e.stale) toast(t("robot.ble.stale", { n: e.name || "robodock" }), true);
+    else if (!/cancel|chose|No port/i.test(String(e))) toast(String(e.message || e), true);
     renderChrome();
   }
 }

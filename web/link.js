@@ -63,10 +63,13 @@ export class BleLink extends Base {
   // Picker filtered to every RoboDock robot (a team may have two), so one PC
   // can set up both. The device is kept while the page is open: reconnects
   // (robot restart, out of range) need no picker.
+  // An entry that doesn't answer (an old one the computer remembers, see open()) throws
+  // an error with .stale, so the page can say what to do.
   static async pick() {
     const dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: PREFIX }], optionalServices: [SVC] });
     const l = new BleLink(dev);
-    await l.open();
+    try { await l.open(); }
+    catch (e) { l.close(); throw Object.assign(new Error("stale"), { stale: true, name: dev.name }); }
     return l;
   }
   // A robot this site connected before, without the picker (Chrome's getDevices;
@@ -92,8 +95,14 @@ export class BleLink extends Base {
     this.retrying = false;
     dev.addEventListener("gattserverdisconnected", () => this.dropped());
   }
+  // gatt.connect() can wait forever: on an entry the computer bonded with before a
+  // robot restart, or one that no longer advertises. Give up after 10 s.
   async open() {
-    const g = await this.dev.gatt.connect();
+    let timer;
+    const g = await Promise.race([this.dev.gatt.connect(), new Promise((_, rej) => { timer = setTimeout(() => {
+      try { this.dev.gatt.disconnect(); } catch (e) {}
+      rej(new Error("timeout"));
+    }, 10000); })]).finally(() => clearTimeout(timer));
     const s = await g.getPrimaryService(SVC);
     this.rx = await s.getCharacteristic(RX);
     const tx = await s.getCharacteristic(TX);

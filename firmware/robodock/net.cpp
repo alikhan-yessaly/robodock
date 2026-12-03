@@ -493,6 +493,10 @@ void Net::begin(StatusFn fn, StatusFn pfn, StatusFn dfn, bool radio) {
   if (!buf) buf = (char*)malloc(BLE_REPLY_CAP);   // first, so it sits low in the heap
   reqLine.reserve(BLE_LINE_MAX);
   if (!buf || !BLE.begin()) { Log.println("Bluetooth: failed to start"); return; }
+  // No OS-level bonding: the robot keeps no bond keys over a restart, so a
+  // computer that bonded would try its old keys and hang. The site has its own
+  // pairing (pair.h); the link itself needs no encryption.
+  BLE.setPairable(0);
   String a = BLE.address();                // "aa:bb:cc:dd:ee:ff"
   a.replace(":", "");
   a.toUpperCase();
