@@ -127,6 +127,11 @@ export function mirrorPlan(p, size = F) {
   return q;
 }
 export const planSide = p => (isRed(p) ? "red" : "blue");
+// Which base a start is at: { side: red|blue, letter: "A" | "B" | "" (not at a base) }.
+export function startBase(start) {
+  const k = Object.keys(POSES).find(k => Math.abs(POSES[k][0] - start[0]) < 0.02 && Math.abs(POSES[k][1] - start[1]) < 0.02);
+  return { side: isRed({ start }) ? "red" : "blue", letter: k ? k.slice(-1) : "" };
+}
 
 export function newPlan(pose = "redA") {    // a base name or a start [x, y, heading]
   const [x, y, th] = Array.isArray(pose) ? pose : POSES[pose] || POSES.redA, s = newPt(x, y);

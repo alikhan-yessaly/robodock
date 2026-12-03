@@ -3,7 +3,7 @@
 // (install, match mode, help) sit around it. No reloads, so a Bluetooth robot
 // picked once stays connected and reconnects without the picker.
 import { t, LANGS, getLang, setLang } from "./i18n.js";
-import { fieldEditor, planSteps, newPlan, stepsToPlan, POSES, mirrorPlan, planSide, setMotion, poseStep, splitPose } from "./field.js";
+import { fieldEditor, planSteps, newPlan, stepsToPlan, POSES, mirrorPlan, planSide, setMotion, poseStep, splitPose, startBase } from "./field.js";
 import { BleLink, UsbLink, DemoLink, Keys, login, startPairing, finishPairing } from "./link.js";
 import { DemoRobot } from "./demo.js";
 import { initGuide } from "./guide.js";
@@ -206,7 +206,7 @@ async function sendSlot(i, data, name) {
     const r = await rx(`/slot?i=${i}&at=${at}&d=${tohex(data.subarray(at * 7, (at + 20) * 7))}`);
     if (r.code !== 200) throw new Error(r.body);
   }
-  const r = await rx(`/slot?i=${i}&n=${n}&crc=${crc32(data).toString(16).padStart(8, "0")}&name=${encodeURIComponent(cutName(name))}`);
+  const r = await rx(`/slot?i=${i}&n=${n}&crc=${crc32(data).toString(16).padStart(8, "0")}&name=${encodeURIComponent(pathName(name) || "Path")}`);
   if (r.code === 409) throw new Error(t("paths.crc"));
   if (r.code !== 200) throw new Error(r.body);
 }
@@ -216,25 +216,25 @@ async function sendSlot(i, data, name) {
 // from elsewhere (a robot slot, an old file) become a plan with stepsToPlan.
 const stepsOf = plan => planSteps(plan).map(({ src, ...s }) => s);
 const uid = () => Math.random().toString(36).slice(2, 9);
-// The robot keeps 15 bytes of a path name (slots.h NAME_LEN). Cut by UTF-8 bytes,
-// whole letters only: a Cyrillic letter takes 2, so about 7 of them fit.
-const NAME_BYTES = 15, u8len = s => new TextEncoder().encode(s).length;
-function cutName(s, max = NAME_BYTES) {
-  let out = "";
-  for (const ch of s) { if (u8len(out + ch) > max) break; out += ch; }
-  return out;
+// Path names are English only (printable ASCII), at most 15 characters: the
+// robot keeps 15 bytes and its OLED font has no other letters. New paths are
+// Path1, Path2, ...: the first number no path here or on the robot uses.
+const pathName = s => String(s || "").replace(/[^\x20-\x7e]/g, "").replace(/\s+/g, " ").trim().slice(0, 15).trim();
+function nextName() {
+  const used = new Set([...(typeof lib !== "undefined" && lib ? lib : []).map(p => p.name), ...(S.slots?.slots || []).map(s => s.name)]);
+  for (let n = 1; ; n++) if (!used.has("Path" + n)) return "Path" + n;
 }
 const asPath = (name, steps, plan, start) => {
   plan = plan || stepsToPlan(steps || [], start || POSES.redA);
-  return { id: uid(), name: cutName(name || t("paths.untitled")), plan, steps: stepsOf(plan), slot: null };
+  return { id: uid(), name: pathName(name) || nextName(), plan, steps: stepsOf(plan), slot: null };
 };
 let lib = store.get("lib", null);
 if (!Array.isArray(lib) || !lib.length) {          // first run, or the single draft of older versions
   const d = store.get("draft", null);
   const old = d && !d.plan && JSON.stringify(d.steps) === '[{"op":0,"flags":0,"a":500,"b":0,"speed":0},{"op":2,"flags":0,"a":0,"b":0,"speed":0}]';
-  lib = [d && !old ? asPath(d.name, d.steps, d.plan) : asPath(t("paths.first"), null, newPlan())];
+  lib = [d && !old ? asPath(d.name, d.steps, d.plan) : asPath("Path1", null, newPlan())];
 }
-lib.forEach(p => { p.name = cutName(p.name || ""); try { p.steps = stepsOf(p.plan); } catch (e) {} });   // names: what the robot keeps   // steps follow this site's ops
+lib.forEach(p => { p.name = pathName(p.name) || nextName(); try { p.steps = stepsOf(p.plan); } catch (e) {} });   // English names only   // steps follow this site's ops
 let draft = lib.find(p => p.id === store.get("open", "")) || lib[0];
 const keepLib = () => { store.set("lib", lib); store.set("open", draft.id); };
 keepLib();
@@ -244,19 +244,16 @@ function openPath(p) {
   if (narrow()) closeSheet();
 }
 function newPath() {
-  const p = asPath(t("paths.untitled"), null, newPlan(draft.plan.start));
+  const p = asPath(null, null, newPlan(draft.plan.start));
   openPath(p);
 }
 function mirrorPath() {
-  const to = planSide(draft.plan) === "red" ? "blue" : "red", side = t("side." + to + ".tag");   // short: names hold 15 bytes
-  const base = draft.name.replace(new RegExp(`\\s+(${t("side.red.tag")}|${t("side.blue.tag")}|${t("side.red")}|${t("side.blue")})$`), "");
-  const name = cutName(base, NAME_BYTES - u8len(" " + side)).trimEnd() + " " + side;   // 15 bytes: cut the end, keep the side
-  openPath(asPath(name, null, mirrorPlan(draft.plan)));
+  openPath(asPath(null, null, mirrorPlan(draft.plan)));   // next PathN; the list's badge shows the side
 }
 function deletePath(p) {
   if (!confirm(t("paths.forget.ask", { n: p.name }))) return;
   lib = lib.filter(x => x !== p);
-  if (!lib.length) lib = [asPath(t("paths.untitled"), null, newPlan())];
+  if (!lib.length) lib = [asPath(null, null, newPlan())];
   if (draft === p) draft = lib[0];
   keepLib(); buildMap(); renderPanel(); renderToolbar();
 }
@@ -268,8 +265,10 @@ async function openFile() {
 function renamePath() {
   const n = prompt(t("tb.rename.ask"), draft.name);
   if (n == null || !n.trim()) return;
-  draft.name = cutName(n.trim());
-  if (draft.name !== n.trim()) toast(t("tb.rename.cut", { n: draft.name }));
+  const c = pathName(n);
+  if (!c) return toast(t("tb.rename.bad"), true);
+  if (c !== n.trim()) toast(t("tb.rename.cut", { n: c }));
+  draft.name = c;
   keepLib(); renderToolbar(); renderPanel();
 }
 const saveFile = () => download((draft.name || "path") + ".json", JSON.stringify({ robodock_path: 1, name: draft.name, plan: draft.plan, steps: draft.steps }, null, 1));
@@ -577,22 +576,48 @@ function needRobot(m) {
 const section = (title, ...kids) => h("section", { class: "sec" }, title ? h("h3", {}, title) : "", ...kids);
 
 // ---- Paths
+// Start badge: a circle with A or B, red or blue by where the path starts.
+// Robot slots: the start comes from the slot's pose step (fetched once per slot
+// version); slots saved by an older site have none and show "?".
+function baseDot(start) {
+  if (!start) return h("span", { class: "base-dot none", title: t("paths.base.none") }, "?");
+  const b = startBase(start);
+  return h("span", { class: "base-dot " + b.side, title: t("side." + b.side) + (b.letter ? " " + b.letter : "") }, b.letter);
+}
+const slotPose = new Map();   // "i|name|n" -> start or null
+let slotPoseBusy = false;
+async function loadSlotPoses() {
+  if (slotPoseBusy || !on() || !S.slots) return;
+  slotPoseBusy = true;
+  let got = false;
+  try {
+    for (const u of S.slots.slots) {
+      const k = `${u.i}|${u.name}|${u.n}`;
+      if (slotPose.has(k)) continue;
+      const s = await rj("/slot?i=" + u.i);
+      slotPose.set(k, splitPose(decodeSteps(unhex(s.d)))[0]);
+      got = true;
+    }
+  } catch (e) {} finally { slotPoseBusy = false; }
+  if (got && UI.panel === "paths") renderPanel();
+}
 let stepsBox = null;
 function pPaths(m) {
   const row = (p, extra) => h("div", { class: "li" + (p === draft ? " on" : ""), onclick: e => { if (!e.target.closest("button")) openPath(p); } },
-    h("span", { class: "nm" }, p.name), extra || "",
+    baseDot(p.plan?.start), h("span", { class: "nm" }, p.name), extra || "",
     h("button", { class: "ico-btn", title: t("paths.forget"), "aria-label": t("paths.forget"), onclick: () => deletePath(p) }, icEl("x")));
   // on the robot
   const robot = section(t("paths.slots"));
   if (on() && S.slots) {
     const used = S.slots.slots;
     robot.append(...used.map(u => h("div", { class: "li" + (draft.slot === u.i ? " on" : ""), onclick: e => { if (!e.target.closest("button")) openSlot(u.i); } },
-      h("b", { class: "num" }, u.i + 1), h("span", { class: "nm" }, u.name),
+      h("b", { class: "num" }, u.i + 1), slotPose.has(`${u.i}|${u.name}|${u.n}`) ? baseDot(slotPose.get(`${u.i}|${u.name}|${u.n}`)) : h("span", { class: "base-dot wait" }), h("span", { class: "nm" }, u.name),
       S.status?.sel === progOfSlot(u.i) ? h("span", { class: "tag run", title: t("tb.runs.head") }, icEl("play"), t("paths.runs")) : "",
       h("span", { class: "mut small" }, `${u.n} ${t("paths.steps")}`),
       h("button", { class: "ico-btn danger", title: t("paths.delete"), "aria-label": t("paths.delete"), onclick: () => clearSlot(u.i) }, icEl("trash")))),
       h("p", { class: "mut small" }, used.length ? t("paths.free", { n: S.slots.max - used.length, m: S.slots.max }) : t("paths.none")),
       h("p", { class: "mut small" }, t("paths.menu")));
+    loadSlotPoses();
   } else robot.append(h("p", { class: "mut small" }, t("paths.connect")));
   const local = section(t("paths.local"), ...lib.map(p => row(p, [p === draft ? h("span", { class: "tag map" }, t("paths.onmap")) : "",
     p.slot != null ? h("span", { class: "tag" }, t("paths.inslot", { s: p.slot + 1 })) : ""])),
