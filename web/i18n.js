@@ -57,8 +57,6 @@ const STR = {
     "robot.pair.wrong": "Wrong code. Check the screen and try again.",
     "robot.pair.ready": "Pairing works only on the robot's READY screen (not while it drives).",
     "robot.dropped": "Link lost. Reconnecting...",
-    "robot.last.fail": "Couldn't reach {n}. Switch it on and press Connect again to choose a robot.",
-    "robot.ble.stale": "{n} didn't answer. If the list shows it twice, pick the other one. If your computer's Bluetooth settings list it as paired or connected, remove it there (Forget this device), then connect again.",
     "robot.back": "Reconnected.",
     "robot.proto": "This robot runs a different protocol version ({r}) from the site ({s}). Install matching firmware, or use the site of the fork it came from.",
     "robot.status": "Status",

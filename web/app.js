@@ -74,7 +74,7 @@ let relogin = null;
 const rx = async (path, timeout) => {
   const r = await S.link.req(path, timeout);
   if (r.code === 401) {
-    if (!relogin && S.state === "on") relogin = afterLink().catch(() => S.link?.reconnect?.()).finally(() => { relogin = null; });
+    if (!relogin && S.state === "on") relogin = afterLink().catch(() => {}).finally(() => { relogin = null; });
     throw new Error("not paired");
   }
   return r;
@@ -96,24 +96,12 @@ async function connect(kind) {
     let l;
     if (kind === "demo") l = new DemoLink(new DemoRobot());
     else if (kind === "usb") l = await UsbLink.pick();
-    else {
-      // Bluetooth: the robot this browser used last, without the picker (Chrome
-      // remembers it). If it can't be reached, forget it, so the next Connect
-      // opens the picker: the picker needs a fresh click, it can't follow a wait.
-      const last = store.get("lastRobot", "");
-      if (last) {
-        try { l = await BleLink.known(last); }
-        catch (e) { store.set("lastRobot", ""); throw new Error(t("robot.last.fail", { n: last })); }
-        if (!l) store.set("lastRobot", "");
-      }
-      if (!l) l = await BleLink.pick();
-    }
+    else l = await BleLink.pick();
     attach(l);
     await afterLink();
   } catch (e) {
     S.state = S.link ? S.state : "off";
-    if (e.stale) toast(t("robot.ble.stale", { n: e.name || "robodock" }), true);
-    else if (!/cancel|chose|No port/i.test(String(e))) toast(String(e.message || e), true);
+    if (!/cancel|chose|No port/i.test(String(e))) toast(String(e.message || e), true);
     renderChrome();
   }
 }
@@ -137,8 +125,6 @@ async function afterLink() {
     return;
   }
   S.state = "on";
-  S.lastOk = Date.now();
-  if (S.link.kind === "ble") store.set("lastRobot", S.link.name);
   if (S.backTo && UI.panel === "robot") showPanel(S.backTo);
   S.backTo = null;
   if (S.link.kind !== "demo") guide?.paired();
@@ -163,7 +149,6 @@ async function loadServos() {
 }
 function disconnect() {
   clearTimeout(S.pollT);
-  if (S.link?.kind === "ble") store.set("lastRobot", "");   // chose to leave it: the next Connect asks which robot
   if (S.link) S.link.close();
   Object.assign(S, { link: null, state: "off", desc: null, params: null, status: null, binds: null, slots: null, servos: null });
   $("demoBanner").hidden = true;
@@ -175,7 +160,6 @@ async function poll() {
   if (!document.hidden) {
     try {
       const s = await rj("/status", 4000);
-      S.lastOk = Date.now();
       const selChanged = S.status?.sel !== s.sel, sig = sensorSig();
       S.status = s;
       if (sig !== sensorSig()) map?.refresh?.();
@@ -184,15 +168,9 @@ async function poll() {
       if (!s.busy && S.servos && s.sver != null && s.sver !== S.servos.ver) { if (await loadServos() && ["setup", "tuning", "controller"].includes(UI.panel) && !panelBusy()) renderPanel(); }
       renderStatus(); updateToolbar();
       panelUpdate?.();
-    } catch (e) {
-      // missed one: try again. No answer for a while: the link is stale (a
-      // robot restart the radio didn't report), so reconnect. Autos and tests
-      // don't serve Bluetooth while they run, so give those their time.
-      const busy = ["AUTO", "TEST", "BUFFER"].includes(S.status?.state);
-      if (Date.now() - (S.lastOk || 0) > (busy ? 45000 : 9000)) { S.lastOk = Date.now(); S.link?.reconnect?.(); }
-    }
+    } catch (e) { /* missed one: try again */ }
   }
-  clearTimeout(S.pollT);     // one poll loop, even when a reconnect started another
+  clearTimeout(S.pollT);
   S.pollT = setTimeout(poll, 1000);
 }
 async function saveToRobot() {

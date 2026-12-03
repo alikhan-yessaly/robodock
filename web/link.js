@@ -63,28 +63,20 @@ export class BleLink extends Base {
   // Picker filtered to every RoboDock robot (a team may have two), so one PC
   // can set up both. The device is kept while the page is open: reconnects
   // (robot restart, out of range) need no picker.
-  // An entry that doesn't answer (an old one the computer remembers, see open()) throws
-  // an error with .stale, so the page can say what to do.
   static async pick() {
     const dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: PREFIX }], optionalServices: [SVC] });
     const l = new BleLink(dev);
-    try { await l.open(); }
-    catch (e) { l.close(); throw Object.assign(new Error("stale"), { stale: true, name: dev.name }); }
+    await l.open();
     return l;
   }
-  // A robot this site connected before, without the picker (Chrome's getDevices;
-  // null when the browser has none or forgot it). Throws if it doesn't answer in 10 s.
+  // Chrome with getDevices (behind a flag in some versions): no picker at all.
   static async known(name) {
     if (!navigator.bluetooth?.getDevices) return null;
     const ds = await navigator.bluetooth.getDevices();
     const d = ds.find(x => x.name === name);
     if (!d) return null;
     const l = new BleLink(d);
-    let timer;
-    try {
-      await Promise.race([l.open(), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("timeout")), 10000); })]);
-    } catch (e) { l.close(); throw e; }      // robot off or out of range
-    finally { clearTimeout(timer); }
+    await l.open();
     return l;
   }
   constructor(dev) {
@@ -92,54 +84,28 @@ export class BleLink extends Base {
     this.dev = dev;
     this.name = dev.name;
     this.closing = false;
-    this.retrying = false;
     dev.addEventListener("gattserverdisconnected", () => this.dropped());
   }
-  // gatt.connect() can wait forever: on an entry the computer bonded with before a
-  // robot restart, or one that no longer advertises. Give up after 10 s.
   async open() {
-    let timer;
-    const g = await Promise.race([this.dev.gatt.connect(), new Promise((_, rej) => { timer = setTimeout(() => {
-      try { this.dev.gatt.disconnect(); } catch (e) {}
-      rej(new Error("timeout"));
-    }, 10000); })]).finally(() => clearTimeout(timer));
+    const g = await this.dev.gatt.connect();
     const s = await g.getPrimaryService(SVC);
     this.rx = await s.getCharacteristic(RX);
     const tx = await s.getCharacteristic(TX);
     await tx.startNotifications();
-    // one listener only: a reconnect must not feed each reply in twice
-    if (this.tx && this.onTx) this.tx.removeEventListener("characteristicvaluechanged", this.onTx);
     const dec = new TextDecoder();
-    this.onTx = e => this.replies.push(dec.decode(e.target.value));
-    this.tx = tx;
-    tx.addEventListener("characteristicvaluechanged", this.onTx);
-    this.replies.acc = "";
+    tx.addEventListener("characteristicvaluechanged", e => this.replies.push(dec.decode(e.target.value)));
   }
   async send(line) {
     const b = new TextEncoder().encode(line);
     for (let i = 0; i < b.length; i += 180) await this.rx.writeValueWithoutResponse(b.slice(i, i + 180));
   }
-  // Lost the robot (it restarted, or went out of range): keep trying without the
-  // picker. A retry counts only when the robot answers again (onBack logs in);
-  // a link that connects while the robot is still booting is dropped and tried again.
   async dropped() {
-    if (this.closing || this.retrying) return;
-    this.retrying = true;
+    if (this.closing) return;
     this.onDrop?.();
-    try {
-      for (let i = 0; i < 60 && !this.closing; i++) {     // ~2 min of retries
-        await new Promise(r => setTimeout(r, 2000));
-        try { await this.open(); await this.onBack?.(); return; }
-        catch (e) { try { this.dev.gatt.disconnect(); } catch (e2) {} }   // still booting: start over
-      }
-    } finally { this.retrying = false; }
-  }
-  // The link is up but the robot doesn't answer (it restarted under a link the
-  // radio kept): drop it and reconnect.
-  reconnect() {
-    if (this.closing || this.retrying) return;
-    try { this.dev.gatt.disconnect(); } catch (e) {}
-    this.dropped();      // in case no disconnect event comes
+    for (let i = 0; i < 40 && !this.closing; i++) {       // ~80 s of retries, no picker
+      await new Promise(r => setTimeout(r, 2000));
+      try { await this.open(); this.onBack?.(); return; } catch (e) { /* robot still off */ }
+    }
   }
   close() { this.closing = true; try { this.dev.gatt.disconnect(); } catch (e) {} }
 }
