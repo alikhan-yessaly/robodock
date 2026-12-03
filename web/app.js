@@ -67,13 +67,20 @@ const S = {
 const UI = { panel: store.get("panel", "paths"), insp: false };
 if (!PANELS.includes(UI.panel) && UI.panel !== null) UI.panel = "paths";
 const on = () => S.state === "on" && !!S.desc;
-const rx = async path => {
-  const r = await S.link.req(path);
-  if (r.code === 401) { S.state = "pair"; renderAll(); throw new Error("not paired"); }
+// 401: the robot forgot this connection's login (it restarted while the link
+// stayed up). Log in again with the saved key; only a robot that refuses the
+// key shows the pairing screen (afterLink).
+let relogin = null;
+const rx = async (path, timeout) => {
+  const r = await S.link.req(path, timeout);
+  if (r.code === 401) {
+    if (!relogin && S.state === "on") relogin = afterLink().catch(() => S.link?.reconnect?.()).finally(() => { relogin = null; });
+    throw new Error("not paired");
+  }
   return r;
 };
-const rj = async path => {
-  const r = await rx(path);
+const rj = async (path, timeout) => {
+  const r = await rx(path, timeout);
   if (r.code !== 200) throw new Error(r.body.trim());
   return JSON.parse(r.body);
 };
@@ -118,6 +125,7 @@ async function afterLink() {
     return;
   }
   S.state = "on";
+  S.lastOk = Date.now();
   if (S.backTo && UI.panel === "robot") showPanel(S.backTo);
   S.backTo = null;
   if (S.link.kind !== "demo") guide?.paired();
@@ -152,7 +160,8 @@ async function poll() {
   if (S.state !== "on" || !S.link) return;
   if (!document.hidden) {
     try {
-      const s = await rj("/status");
+      const s = await rj("/status", 4000);
+      S.lastOk = Date.now();
       const selChanged = S.status?.sel !== s.sel, sig = sensorSig();
       S.status = s;
       if (sig !== sensorSig()) map?.refresh?.();
@@ -161,8 +170,15 @@ async function poll() {
       if (!s.busy && S.servos && s.sver != null && s.sver !== S.servos.ver) { if (await loadServos() && ["setup", "tuning", "controller"].includes(UI.panel) && !panelBusy()) renderPanel(); }
       renderStatus(); updateToolbar();
       panelUpdate?.();
-    } catch (e) { /* missed one: try again */ }
+    } catch (e) {
+      // missed one: try again. No answer for a while: the link is stale (a
+      // robot restart the radio didn't report), so reconnect. Autos and tests
+      // don't serve Bluetooth while they run, so give those their time.
+      const busy = ["AUTO", "TEST", "BUFFER"].includes(S.status?.state);
+      if (Date.now() - (S.lastOk || 0) > (busy ? 45000 : 9000)) { S.lastOk = Date.now(); S.link?.reconnect?.(); }
+    }
   }
+  clearTimeout(S.pollT);     // one poll loop, even when a reconnect started another
   S.pollT = setTimeout(poll, 1000);
 }
 async function saveToRobot() {
