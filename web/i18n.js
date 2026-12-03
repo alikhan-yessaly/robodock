@@ -286,6 +286,7 @@ const STR = {
     "prm.near_mm": "Near distance", "prm.near_mm.h": "The distance sensor calls anything closer than this \"near\".",
     
     "prm.stop_mm": "Stopping overrun", "prm.stop_mm.h": "How far a straight move rolls past its end at power 50 (test straight 500: enc_mm − 500). Moves end that much early, scaled by their power. 0 = no correction.",
+    "prm.soft_mm": "Soft stop distance", "prm.soft_mm.h": "A straight move faster than power 40 drives its last part this long at power 30 before braking, so the wheels don't lock and the robot doesn't skid or twist. 0 = brake from full speed.",
     "prm.batt_warn": "Low-battery warning", "prm.batt_warn.h": "Below this voltage the robot beeps once a minute while idle and the site shows a low-battery badge. 0 turns it off. The 2-cell pack is 8.4 V full and 6.8 V empty.",
     "prm.line_thr": "Line threshold", "prm.line_thr.h": "Readings above this count as the black line.",
     "prm.arc_k": "Arc power", "prm.arc_k.h": "Power on an arc of 100 mm radius.",
