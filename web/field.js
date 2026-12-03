@@ -59,11 +59,12 @@ function newUntilAct() {
 const newFollowAct = () => ({ a: "follow", mm: 400, gain: 0, speed: 0 });
 function untilPick(a) {
   const opt = (v, cur, txt, off) => `<option value="${esc(v)}" ${v == cur ? "selected" : ""} ${off ? `disabled title="${esc(t("map.nosensor"))}"` : ""}>${esc(txt)}</option>`;
-  return `<select data-op="cond" class="svsel" aria-label="${esc(t("map.act.until"))}">${Object.keys(UNTIL).map(c => opt(c, a.cond, t("map.cond." + c), !untilOk(c) && c !== a.cond)).join("")}</select>` +
+  return `<select data-op="cond" class="svsel" aria-label="${esc(t("map.act.until"))}" title="${actTip("until")}">${Object.keys(UNTIL).map(c => opt(c, a.cond, t("map.cond." + c), !untilOk(c) && c !== a.cond)).join("")}</select>` +
     (a.cond === "dist" ? `<span class="mut">&lt;</span><input type="number" data-op="v" value="${a.v | 0}" min="0" max="2000" step="10" title="${esc(t("map.until.dist.tip"))}"> mm` : "") +
     (a.cond === "color" ? `<select data-op="v" class="svsel">${COLORS.map(c => opt(c, a.v, t("map.col." + c))).join("")}</select>` : "");
 }
 const actLabel = a => t("map.act." + a);
+const actTip = a => esc(t("map.tip." + a));
 const servoText = a => `${a.sv || "?"} → ${a.ang != null ? a.ang + "°" : a.pos || "?"}`;
 // Acts saved by older versions (open, close, arm up / down): the factory names.
 const OLD_ACT = { open: ["GRIPPER", "OPEN"], close: ["GRIPPER", "CLOSED"], arm_up: ["ARM", "UP"], arm_down: ["ARM", "DOWN"] };
@@ -82,7 +83,7 @@ function servoPick(a) {
   const s = SV.byName(a.sv), pos = SV.posNames(s);
   if (a.ang == null && a.pos && !pos.includes(a.pos)) pos.push(a.pos);
   const opt = (v, cur, txt = v) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(txt)}</option>`;
-  return `<select data-op="sv" class="svsel" aria-label="${esc(t("map.act.servo"))}">${names.map(n => opt(n, a.sv)).join("")}</select><span class="mut">→</span>` +
+  return `<select data-op="sv" class="svsel" aria-label="${esc(t("map.act.servo"))}" title="${actTip("servo")}">${names.map(n => opt(n, a.sv)).join("")}</select><span class="mut">→</span>` +
     `<select data-op="pos" class="svsel" aria-label="${esc(t("map.sv.pos"))}">${pos.map(n => opt(n, a.ang == null ? a.pos : null)).join("")}${opt("°", a.ang != null ? "°" : null, t("map.sv.angle"))}</select>` +
     (a.ang != null ? `<input type="number" data-op="ang" value="${a.ang | 0}" min="0" max="180" step="5" style="width:4.2em"> °` : "");
 }
@@ -851,19 +852,19 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
       const arcRow = g ? `<div class="act arc"><span class="ar">↷</span><span>${t("map.curve")} ${g.phi > 0 ? "+" : ""}${(g.phi * DEG).toFixed(0)}°</span><span class="mut">r ${Math.round(g.r * 1000)} mm</span></div>` : "";
       const acts = q.acts.map((a, k) => {
         let ctl = "";
-        let label = `<span>${actLabel(a.a)}</span>`;
+        let label = `<span title="${actTip(a.a)}">${actLabel(a.a)}</span>`;
         if (isServo(a)) {
           label = servoPick(a);
           ctl = `<button class="wt ${a.wait === false ? "go" : ""}" data-op="wait" title="${esc(t("map.wait.tip"))}">${a.wait === false ? t(i + 1 < n ? "map.whilemoving" : "map.nowait") : t("map.waits")}</button>`;
         }
         else if (isSense(a)) {
-          label = a.a === "follow" ? `<span>${actLabel("follow")}</span>` : untilPick(a);
+          label = a.a === "follow" ? `<span title="${actTip("follow")}">${actLabel("follow")}</span>` : untilPick(a);
           ctl = `<span class="mut">≤</span><input type="number" data-op="mm" value="${a.mm | 0}" min="0" max="5000" step="10" title="${esc(t("map.until.limit.tip"))}"> mm` +
             `<span class="mut">${t("map.power")}</span><input type="number" data-op="aspeed" value="${a.speed | 0}" min="0" max="100" style="width:3.6em" title="${esc(t("map.power.tip"))}">` +
             (a.a === "follow" ? `<input type="number" data-op="gain" value="${a.gain | 0}" min="0" max="500" step="5" style="width:3.8em" title="${esc(t("map.follow.gain.tip"))}">` :
             `<button class="wt ${a.rev ? "go" : ""}" data-op="arev" title="${esc(t("map.until.rev.tip"))}">${a.rev ? t("map.back") : t("map.fwd")}</button>`);
         }
-        else if (a.a === "wait") ctl = `<input type="number" data-op="ms" value="${+a.ms || 0}" min="0" max="30000" step="100"> ms`;
+        else if (a.a === "wait") ctl = `<input type="number" data-op="ms" value="${+a.ms || 0}" min="0" max="30000" step="100" title="${esc(t("map.wait.ms.tip"))}"> ms`;
         else if (a.a === "face") ctl = `<input type="number" data-op="deg" value="${+a.deg || 0}" step="5" title="${esc(t("map.face.tip"))}"> °`;
         const lost = isServo(a) && !SV.resolve(a);
         return `<div class="act ${isServo(a) && a.wait === false ? "go" : ""} ${isSense(a) ? "sense" : ""} ${lost || (isSense(a) && !senseOk(a)) ? "lost" : ""}" data-k="${k}"><span class="ar">${ic("sub")}</span>${label}${ctl}<button class="x" data-op="delact" aria-label="✕">${ic("x")}</button></div>`;
@@ -877,7 +878,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
           ${i > 0 ? `<button data-op="up" ${i <= 1 ? "disabled" : ""}>${ic("up")}</button><button data-op="down" ${i === n - 1 ? "disabled" : ""}>${ic("down")}</button><button data-op="del" class="danger">${ic("x")}</button>` : ""}
         </div>
         ${blk && !q.smooth ? `<div class="mut small">${t("map.sm.cant")} ${t(blk)}</div>` : ""}
-        <div class="add"><span class="mut small">${t("map.then")}</span>${Object.keys(ACTIONS).map(a => { const off = (a === "until" && !Object.keys(UNTIL).some(untilOk)) || (a === "follow" && !hasSensor("line")); return `<button data-add="${a}" ${off ? `disabled title="${esc(t("map.nosensor"))}"` : ""}>${actLabel(a)}</button>`; }).join("")}</div>`;
+        <div class="add"><span class="mut small">${t("map.then")}</span>${Object.keys(ACTIONS).map(a => { const off = (a === "until" && !Object.keys(UNTIL).some(untilOk)) || (a === "follow" && !hasSensor("line")); return `<button data-add="${a}" title="${off ? esc(t("map.nosensor")) : actTip(a)}" ${off ? "disabled" : ""}>${actLabel(a)}</button>`; }).join("")}</div>`;
       return `<div class="pt ${sel ? "sel" : ""} ${bad ? "bad" : ""}" data-i="${i}">
         <div class="main"><b class="badge">${i === 0 ? "S" : i}</b>${i > 0 ? `<button class="dir ${q.rev ? "back" : "fwd"}" data-op="dir" title="${esc(t("map.dir.tip"))}">${q.rev ? ic("back") + t("map.back") : t("map.fwd") + ic("fwd")}</button>` : ""}<span class="what">${what}</span></div>
         ${acts}${arcRow}${tools}</div>`;
