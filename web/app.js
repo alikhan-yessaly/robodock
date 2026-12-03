@@ -657,7 +657,7 @@ function paramRow(k, opts = {}) {
 // compares the gyro's turn with the wheels' to find where the tyres start to skid.
 // Result in /status test: "g30=1.00 r30=212 g45=... ok_p=60 arc_k=60" (g = grip,
 // r = radius really driven, ok_p = highest power that held, arc_k = ok_p scaled to R 100 mm).
-function arcTest() {
+function arcTest(title = t("arc.title")) {   // title null: no heading (inside Calibration)
   const out = h("div", { class: "small" });
   const sel = h("select", { "aria-label": t("arc.radius") }, [100, 150, 200, 300].map(r => h("option", { value: r, selected: r === 200 }, r + " mm")));
   let seq = null, running = false;
@@ -688,8 +688,87 @@ function arcTest() {
         h("small", { class: "mut" }, t("arc.save"))));
     }
   };
-  return section(t("arc.title"), h("p", { class: "mut small" }, t("arc.lead")),
+  return section(title, h("p", { class: "mut small" }, t("arc.lead")),
     h("div", { class: "row" }, h("label", { class: "small" }, t("arc.radius"), " ", sel), start, stop), out);
+}
+
+// ---- Calibration (Setup): the robot measures itself, one test at a time, in the
+// order the values build on each other: wheel size (needs a tape) -> track width
+// (spin: gyro vs wheels) -> arc grip -> stopping overrun -> turn check. Each step
+// shows what it measured and offers the value with a Use button.
+const kvs = raw => Object.fromEntries((raw || "").split(/\s+/).map(x => x.split("=")).filter(x => x.length === 2).map(([a, b]) => [a, +b]));
+function calTest(id, o) {     // o: { title, lead, query(), before?(), after?(), extra?, result(v) -> elements }
+  const out = h("div", { class: "small" });
+  let seq = null, running = false;
+  const done = () => { running = false; start.disabled = false; stop.hidden = true; o.after?.(); };
+  const start = h("button", { class: "primary", onclick: async () => {
+    seq = S.status?.test?.[0] ?? 0; running = true; start.disabled = true; stop.hidden = false;
+    out.textContent = t("cal.running");
+    await o.before?.();
+    const r = await rx(`/test?id=${id}&${o.query()}`);
+    if (r.code !== 200) { done(); out.textContent = r.body; }
+  } }, t("cal.run"));
+  const stop = h("button", { hidden: true, onclick: () => rx("/stop") }, t("arc.stop"));
+  const prevU = panelUpdate;
+  panelUpdate = () => {
+    prevU?.();
+    const tt = S.status?.test;
+    if (!running || !tt || tt[1] !== id || tt[0] === seq) return;
+    seq = tt[0]; done();
+    const raw = tt[2] || "";
+    out.replaceChildren(...(/^stopped/.test(raw) ? [h("p", {}, t("arc.stopped"))] : o.result(kvs(raw))));
+  };
+  return h("div", { class: "cal" }, h("h4", {}, o.title), h("p", { class: "mut small" }, o.lead), ...(o.extra || []), h("div", { class: "row" }, start, stop), out);
+}
+// "Use 64.40 mm": a setup value is saved and the robot restarts (it is read at boot);
+// a live one applies at once and is kept with Save.
+function useValue(k, raw) {
+  const p = pv(k); if (!p || !isFinite(raw)) return "";
+  const [, v, lo, hi, dec] = p, unit = PARAM_INFO[k]?.unit ? " " + PARAM_INFO[k].unit : "";
+  raw = Math.max(lo, Math.min(hi, Math.round(raw)));
+  const setup = S.desc.params.find(d => d.k === k)?.kind === "setup";
+  const txt = fmt(raw, dec) + unit;
+  if (raw === v) return h("p", { class: "mut" }, t("cal.same", { v: txt }));
+  return h("div", { class: "row" },
+    h("button", { class: "primary", onclick: async () => {
+      if (setup) { p[1] = raw; await rx(`/set?k=${k}&v=${raw}`); await rx("/save"); await rx("/reboot"); toast(t("setup.restarting")); }
+      else { setParam(k, raw); toast(t("cal.used", { k: pname(k), v: txt })); }
+    } }, t("cal.use", { k: pname(k), v: txt })),
+    h("small", { class: "mut" }, t(setup ? "cal.restart" : "arc.save")));
+}
+function calibration() {
+  const mm = x => Math.round(x) + " mm";
+  // 1. wheel size: drive 500 mm slowly, the user measures the real distance
+  const real = h("input", { type: "text", inputmode: "numeric", class: "num", placeholder: "500", "aria-label": t("cal.wheel.real") });
+  let lastEnc = 0;
+  const wheelOut = h("div", { class: "small" });
+  const wheelCalc = () => {
+    const r = parseFloat(real.value.replace(",", "."));
+    if (!(lastEnc > 0) || !(r > 100)) { wheelOut.replaceChildren(); return; }
+    wheelOut.replaceChildren(useValue("cal_wheel", pget("cal_wheel") * r / lastEnc));
+  };
+  real.oninput = wheelCalc;
+  const wheel = calTest("straight", { title: "1 · " + t("cal.wheel.t"), lead: t("cal.wheel.h"), query: () => "a=500&b=30",
+    result: v => { lastEnc = v.enc_mm; real.value = ""; wheelOut.replaceChildren(); return [h("p", {}, t("cal.wheel.res", { e: mm(v.enc_mm) })),
+      h("div", { class: "row" }, h("label", { class: "small" }, t("cal.wheel.real"), " ", real, " mm")), wheelOut]; } });
+  // 2. track width: spin 3 turns, gyro angle vs wheel travel
+  const track = calTest("spin", { title: "2 · " + t("cal.track.t"), lead: t("cal.track.h"), query: () => "a=3&b=40",
+    result: v => v.track > 0 ? [h("p", {}, t("cal.track.res", { tr: mm(v.track), deg: Math.round(Math.abs(v.turned)) })), useValue("cal_track", v.track * 10)]
+      : [h("p", {}, t("cal.none"))] });
+  // 4. stopping overrun: 500 mm at power 50 with a hard stop (soft stop off for this run)
+  let soft = null;
+  const stopT = calTest("straight", { title: "4 · " + t("cal.stop.t"), lead: t("cal.stop.h"), query: () => "a=500&b=50",
+    before: async () => { soft = pget("soft_mm"); if (soft) await rx("/set?k=soft_mm&v=0"); },
+    after: () => { if (soft) rx(`/set?k=soft_mm&v=${soft}`); soft = null; },
+    result: v => { const over = v.enc_mm - 500; return [h("p", {}, t("cal.stop.res", { e: mm(v.enc_mm), o: (over > 0 ? "+" : "") + Math.round(over) })),
+      useValue("stop_mm", Math.max(0, pget("stop_mm") + over))]; } });
+  // 5. turn check: how far past 90 deg a turn ends at turn_speed
+  const turn = calTest("turn", { title: "5 · " + t("cal.turn.t"), lead: t("cal.turn.h"), query: () => "a=90",
+    result: v => { const past = -v.err, ts = pget("turn_speed");
+      return [h("p", {}, t("cal.turn.res", { d: past.toFixed(1), s: v.time?.toFixed(2) ?? "?" })),
+        Math.abs(past) > 2 && ts > 20 ? h("div", {}, h("p", { class: "mut" }, t("cal.turn.slow")), useValue("turn_speed", ts - 5)) : h("p", { class: "mut" }, t("cal.turn.ok"))]; } });
+  return section(t("cal.title"), h("p", { class: "mut small" }, t("cal.lead")), wheel, track,
+    h("div", { class: "cal" }, h("h4", {}, "3 · " + t("arc.title")), arcTest(null)), stopT, turn);
 }
 
 // ---- Tuning: live settings
@@ -729,6 +808,7 @@ function pSetup(m) {
   m.append(section(t("setup.dirs"), h("p", { class: "mut small" }, t("setup.pulse.h")), h("div", { class: "row" }, pulse), res,
     GROUPS.dirs.filter(k => have.has(k)).map(k => paramRow(k))));
   m.append(section(t("setup.size"), GROUPS.size.filter(k => have.has(k)).map(k => paramRow(k))));
+  if (["cal_wheel", "cal_track", "stop_mm"].every(k => have.has(k))) m.append(calibration());
   const known = new Set([...GROUPS.ports, ...GROUPS.sensors, ...GROUPS.dirs, ...GROUPS.size]);
   const extra = S.desc.params.filter(d => d.kind === "setup" && !known.has(d.k));
   if (extra.length) m.append(h("details", { class: "sec adv" }, h("summary", {}, t("grp.other")), extra.map(d => paramRow(d.k))));
