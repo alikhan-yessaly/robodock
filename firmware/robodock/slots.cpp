@@ -33,6 +33,10 @@ namespace {
   }
 }
 
+// Names are English only: the OLED font has printable ASCII, so anything else
+// (a UTF-8 byte of a Cyrillic letter, say) is shown and kept as '_'.
+static void asciiName(char* n) { for (; *n; n++) if (*n < 0x20 || *n > 0x7E) *n = '_'; }
+
 void Slots::load() {
   for (int s = 0; s < SLOTS; s++) {
     Header h; Store::get(base(s), h);
@@ -40,6 +44,7 @@ void Slots::load() {
     counts[s] = ok ? h.n : 0;
     h.name[NAME_LEN] = 0;
     strcpy(names[s], ok ? h.name : "");
+    asciiName(names[s]);
   }
 }
 
@@ -81,6 +86,7 @@ int Slots::commit(int slot, int n, uint32_t crc, const char* nm) {
   memset(&h, 0, sizeof h);
   h.magic = MAGIC; h.n = n; h.crc = crc;
   strncpy(h.name, nm && *nm ? nm : "Path", NAME_LEN);
+  asciiName(h.name);
   Store::put(base(slot), h);
   strcpy(names[slot], h.name);
   counts[slot] = n;

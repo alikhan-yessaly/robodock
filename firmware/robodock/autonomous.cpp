@@ -426,6 +426,7 @@ void Auto::followPath(const PathStep* steps, int n) {
       case S_UNTIL: STEP(driveUntil(p, DEG_PER_MM)); break;
       case S_FOLLOW: STEP(followLine(p)); break;
       case S_TPOW: turnPow = constrain(p.a, 0, 100); break;
+      case S_POSE: break;          // for the site only (where the path starts on the field)
       default: break;
     }
   }

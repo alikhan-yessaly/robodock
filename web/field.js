@@ -26,7 +26,16 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 // Actions at a point (firmware step ops). servo: { sv: servo name, pos:
 // position name } or { sv, ang: degrees }; the robot can wait for it or go on
 // while it moves. Names, not ids: servos.js finds the ids when the path is sent.
-const OP = { move: 0, servo: 1, grab: 2, wait: 3, face: 4, arc: 5, until: 6, follow: 7, tpow: 8 };
+const OP = { move: 0, servo: 1, grab: 2, wait: 3, face: 4, arc: 5, until: 6, follow: 7, tpow: 8, pose: 9 };
+// The start pose as a step (op 9, ignored by the robot) so a path read back from the
+// robot lands where it was drawn: a/b = x/y mm, speed = heading / 2, flags = odd degree.
+export function poseStep(start) {
+  const hd = Math.round(((start[2] % 360) + 540) % 360 - 180) || 0, half = Math.floor((hd === -180 ? 180 : hd) / 2);
+  return { op: OP.pose, flags: (hd === -180 ? 180 : hd) - half * 2, a: Math.round(start[0] * 1000), b: Math.round(start[1] * 1000), speed: half };
+}
+// [start or null, the other steps]
+export const splitPose = steps => steps[0]?.op === OP.pose
+  ? [[steps[0].a / 1000, steps[0].b / 1000, (steps[0].speed * 2 + (steps[0].flags & 1)) || 0], steps.slice(1)] : [null, steps];
 const ACTIONS = { servo: { servo: true, op: OP.servo }, grab: { op: OP.grab }, wait: { op: OP.wait }, face: { op: OP.face }, until: { sense: true, op: OP.until }, follow: { sense: true, op: OP.follow } };
 // Sensor drives ("until", firmware S_UNTIL): straight on the held heading until the sensor
 // triggers or `mm` is driven. { a: "until", cond, v, mm, rev, speed }. The map can't know
@@ -118,9 +127,14 @@ export function mirrorPlan(p, size = F) {
   return q;
 }
 export const planSide = p => (isRed(p) ? "red" : "blue");
+// Which base a start is at: { side: red|blue, letter: "A" | "B" | "" (not at a base) }.
+export function startBase(start) {
+  const k = Object.keys(POSES).find(k => Math.abs(POSES[k][0] - start[0]) < 0.02 && Math.abs(POSES[k][1] - start[1]) < 0.02);
+  return { side: isRed({ start }) ? "red" : "blue", letter: k ? k.slice(-1) : "" };
+}
 
-export function newPlan(pose = "redA") {
-  const [x, y, th] = POSES[pose], s = newPt(x, y);
+export function newPlan(pose = "redA") {    // a base name or a start [x, y, heading]
+  const [x, y, th] = Array.isArray(pose) ? pose : POSES[pose] || POSES.redA, s = newPt(x, y);
   if (SV.byRole("gripper") >= 0) s.acts.push(newServoAct());
   return { start: [x, y, th], pts: [s] };
 }

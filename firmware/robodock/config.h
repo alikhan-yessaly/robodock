@@ -29,8 +29,11 @@
 
 // DEFAULTS ONLY. The live values are params (cal_*) set by the simulator
 // app's Robot tab calibration and saved in EEPROM — no re-upload needed.
-#define WHEEL_DIAMETER_MM  65.0f   // MATRIX TT wheel            -> cal_wheel
-#define TRACK_WIDTH_MM     130.0f  // left-right wheel contact    -> cal_track
+#define WHEEL_DIAMETER_MM  64.42f  // MATRIX TT wheel, effective -> cal_wheel
+                                   // (ADDD wizard 2026-12-03: 501 counted = 496.5 taped)
+#define TRACK_WIDTH_MM     196.6f  // effective, from the spin test -> cal_track
+                                   // (MA321 kit, robot ADDD 2026-12-03, two runs 196.4/196.6;
+                                   //  wider than the 130 mm contact width: the tyres scrub)
 
 // Sign conventions (defaults for cal_imu / cal_enc_l / cal_enc_r):
 //   turn the robot LEFT by hand: yaw should increase  -> IMU_YAW_LEFT_POSITIVE 1
@@ -47,7 +50,7 @@
 
 // Default autonomous speeds (power, -100..100)
 #define DRIVE_SPEED      50
-#define TURN_SPEED       40
+#define TURN_SPEED       35        // tested 2026-12-03: ends ~1.5 deg past 90
 
 // ---------------------------------------------------------------------------
 // Servos: factory defaults only. A fresh robot starts with these two; names,

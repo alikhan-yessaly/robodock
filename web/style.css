@@ -153,6 +153,9 @@ body.panel-open .panel { display: flex; }
 .insp-body { overflow: auto; padding: 10px 12px 24px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
 .statusbar { display: flex; align-items: center; gap: 14px; padding: 0 12px; height: 26px; font: .74rem var(--mono); color: var(--mut);
   background: var(--panel); border-top: 1px solid var(--line); flex: none; white-space: nowrap; overflow: hidden; }
+.statusbar .sb-btn { font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; height: 18px; cursor: pointer; flex: none; }
+.statusbar .sb-btn:hover, .statusbar .sb-btn.on { color: var(--fg); border-color: var(--mut); }
+.statusbar .sb-btn.warn { color: var(--warn); border-color: currentColor; }
 .statusbar .oled-line { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 /* menus, dialogs, toast */
@@ -203,6 +206,10 @@ details.sec > summary { font: 600 .72rem var(--mono); text-transform: uppercase;
 .li .num { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 2px; background: var(--bg); border: 1px solid var(--line); font: .78rem var(--mono); }
 .li .ico-btn { visibility: hidden; } .li:hover .ico-btn, .li.on .ico-btn { visibility: visible; }
 @media (hover: none) { .li .ico-btn { visibility: visible; } }
+.base-dot { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 18px; height: 18px; border-radius: 50%;
+  font: 700 .66rem var(--mono); color: #fff; }
+.base-dot.red { background: #e5484d; } .base-dot.blue { background: #3b82f6; }
+.base-dot.none { border: 1px dashed var(--mut); color: var(--mut); } .base-dot.wait { border: 1px solid var(--line); }
 .tag.run { color: var(--ok); border-color: var(--ok); } .tag.map { color: var(--acc); border-color: var(--acc); }
 .tag { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; font: .66rem var(--mono); text-transform: uppercase; letter-spacing: .05em;
   color: var(--mut); border: 1px solid var(--line); border-radius: 2px; padding: 1px 6px; }

@@ -3,7 +3,7 @@
 // (install, match mode, help) sit around it. No reloads, so a Bluetooth robot
 // picked once stays connected and reconnects without the picker.
 import { t, LANGS, getLang, setLang } from "./i18n.js";
-import { fieldEditor, planSteps, newPlan, stepsToPlan, POSES, mirrorPlan, planSide, setMotion } from "./field.js";
+import { fieldEditor, planSteps, newPlan, stepsToPlan, POSES, mirrorPlan, planSide, setMotion, poseStep, splitPose, startBase } from "./field.js";
 import { BleLink, UsbLink, DemoLink, Keys, login, startPairing, finishPairing } from "./link.js";
 import { DemoRobot } from "./demo.js";
 import { initGuide } from "./guide.js";
@@ -112,11 +112,14 @@ async function afterLink() {
     S.state = "pair";
     const p = await startPairing(S.link);
     S.pairMsg = p.code === 200 ? "" : t("robot.pair.ready");
+    if (UI.panel !== "robot") S.backTo = UI.panel;    // back there once connected (a restart can ask to pair for a moment)
     showPanel("robot");
     renderAll();
     return;
   }
   S.state = "on";
+  if (S.backTo && UI.panel === "robot") showPanel(S.backTo);
+  S.backTo = null;
   if (S.link.kind !== "demo") guide?.paired();
   guide?.done("connect");
   await loadAll();
@@ -171,7 +174,7 @@ const unsaved = () => on() && S.status && S.status.psaved === false;
 window.addEventListener("beforeunload", e => { if (unsaved()) { e.preventDefault(); e.returnValue = ""; } });
 
 // ------------------------------------------------------------------ paths (data)
-const OPS = ["move", "servo", "grab", "wait", "face", "arc", "until", "follow", "tpow"];
+const OPS = ["move", "servo", "grab", "wait", "face", "arc", "until", "follow", "tpow", "pose"];
 // Which sensors the connected robot has working (status.ok lists only fitted ones); null: no robot, anything goes.
 const sensorsNow = () => (on() && S.status ? { laser: !!S.status.ok?.laser, color: !!S.status.ok?.color, line: !!S.status.ok?.line } : null);
 const sensorSig = () => { const x = sensorsNow(); return x ? `${+x.laser}${+x.color}${+x.line}` : ""; };
@@ -203,7 +206,7 @@ async function sendSlot(i, data, name) {
     const r = await rx(`/slot?i=${i}&at=${at}&d=${tohex(data.subarray(at * 7, (at + 20) * 7))}`);
     if (r.code !== 200) throw new Error(r.body);
   }
-  const r = await rx(`/slot?i=${i}&n=${n}&crc=${crc32(data).toString(16).padStart(8, "0")}&name=${encodeURIComponent(name.slice(0, 15))}`);
+  const r = await rx(`/slot?i=${i}&n=${n}&crc=${crc32(data).toString(16).padStart(8, "0")}&name=${encodeURIComponent(pathName(name) || "Path")}`);
   if (r.code === 409) throw new Error(t("paths.crc"));
   if (r.code !== 200) throw new Error(r.body);
 }
@@ -213,17 +216,25 @@ async function sendSlot(i, data, name) {
 // from elsewhere (a robot slot, an old file) become a plan with stepsToPlan.
 const stepsOf = plan => planSteps(plan).map(({ src, ...s }) => s);
 const uid = () => Math.random().toString(36).slice(2, 9);
+// Path names are English only (printable ASCII), at most 15 characters: the
+// robot keeps 15 bytes and its OLED font has no other letters. New paths are
+// Path1, Path2, ...: the first number no path here or on the robot uses.
+const pathName = s => String(s || "").replace(/[^\x20-\x7e]/g, "").replace(/\s+/g, " ").trim().slice(0, 15).trim();
+function nextName() {
+  const used = new Set([...(typeof lib !== "undefined" && lib ? lib : []).map(p => p.name), ...(S.slots?.slots || []).map(s => s.name)]);
+  for (let n = 1; ; n++) if (!used.has("Path" + n)) return "Path" + n;
+}
 const asPath = (name, steps, plan, start) => {
   plan = plan || stepsToPlan(steps || [], start || POSES.redA);
-  return { id: uid(), name: (name || t("paths.untitled")).slice(0, 15), plan, steps: stepsOf(plan), slot: null };
+  return { id: uid(), name: pathName(name) || nextName(), plan, steps: stepsOf(plan), slot: null };
 };
 let lib = store.get("lib", null);
 if (!Array.isArray(lib) || !lib.length) {          // first run, or the single draft of older versions
   const d = store.get("draft", null);
   const old = d && !d.plan && JSON.stringify(d.steps) === '[{"op":0,"flags":0,"a":500,"b":0,"speed":0},{"op":2,"flags":0,"a":0,"b":0,"speed":0}]';
-  lib = [d && !old ? asPath(d.name, d.steps, d.plan) : asPath(t("paths.first"), null, newPlan())];
+  lib = [d && !old ? asPath(d.name, d.steps, d.plan) : asPath("Path1", null, newPlan())];
 }
-lib.forEach(p => { try { p.steps = stepsOf(p.plan); } catch (e) {} });   // steps follow this site's ops
+lib.forEach(p => { p.name = pathName(p.name) || nextName(); try { p.steps = stepsOf(p.plan); } catch (e) {} });   // English names only   // steps follow this site's ops
 let draft = lib.find(p => p.id === store.get("open", "")) || lib[0];
 const keepLib = () => { store.set("lib", lib); store.set("open", draft.id); };
 keepLib();
@@ -233,19 +244,16 @@ function openPath(p) {
   if (narrow()) closeSheet();
 }
 function newPath() {
-  const p = asPath(t("paths.untitled"), null, newPlan(draft.plan.start));
+  const p = asPath(null, null, newPlan(draft.plan.start));
   openPath(p);
 }
 function mirrorPath() {
-  const to = planSide(draft.plan) === "red" ? "blue" : "red", side = t("side." + to);
-  const base = draft.name.replace(new RegExp(`\\s+(${t("side.red")}|${t("side.blue")})$`), "");
-  const name = base.slice(0, 14 - side.length).trimEnd() + " " + side;   // names hold 15 chars: cut the end, keep the side
-  openPath(asPath(name, null, mirrorPlan(draft.plan)));
+  openPath(asPath(null, null, mirrorPlan(draft.plan)));   // next PathN; the list's badge shows the side
 }
 function deletePath(p) {
   if (!confirm(t("paths.forget.ask", { n: p.name }))) return;
   lib = lib.filter(x => x !== p);
-  if (!lib.length) lib = [asPath(t("paths.untitled"), null, newPlan())];
+  if (!lib.length) lib = [asPath(null, null, newPlan())];
   if (draft === p) draft = lib[0];
   keepLib(); buildMap(); renderPanel(); renderToolbar();
 }
@@ -257,14 +265,19 @@ async function openFile() {
 function renamePath() {
   const n = prompt(t("tb.rename.ask"), draft.name);
   if (n == null || !n.trim()) return;
-  draft.name = n.trim().slice(0, 15); keepLib(); renderToolbar(); renderPanel();
+  const c = pathName(n);
+  if (!c) return toast(t("tb.rename.bad"), true);
+  if (c !== n.trim()) toast(t("tb.rename.cut", { n: c }));
+  draft.name = c;
+  keepLib(); renderToolbar(); renderPanel();
 }
 const saveFile = () => download((draft.name || "path") + ".json", JSON.stringify({ robodock_path: 1, name: draft.name, plan: draft.plan, steps: draft.steps }, null, 1));
 async function openSlot(i) {
   const s = await rj("/slot?i=" + i);
-  const ex = lib.find(p => p.slot === i && p.name === s.name && JSON.stringify(p.steps) === JSON.stringify(decodeSteps(unhex(s.d))));
+  const [start, steps] = splitPose(decodeSteps(unhex(s.d)));   // start: where it was drawn (newer sites)
+  const ex = lib.find(p => p.slot === i && p.name === s.name && JSON.stringify(p.steps) === JSON.stringify(steps));
   if (ex) return openPath(ex);
-  const p = asPath(s.name, decodeSteps(unhex(s.d)), null, draft.plan.start); p.slot = i;
+  const p = asPath(s.name, steps, null, start || draft.plan.start); p.slot = i;
   openPath(p);
 }
 // The robot's program menu: Manual drive, the used slots in slot order, Match no auto.
@@ -289,7 +302,9 @@ async function sendTo(i) {
   const u = S.slots?.slots.find(s => s.i === i);
   if (u && u.name !== draft.name && !confirm(t("paths.replace.ask", { n: u.name, s: i + 1 }))) return;
   try {
-    await sendSlot(i, encodeSteps(draft.steps), draft.name || "Path");
+    // the start pose goes first when the robot knows the op and there is room for it
+    const withPose = S.desc?.slots?.ops?.includes("pose") && draft.steps.length < (S.desc.slots.steps || 40);
+    await sendSlot(i, encodeSteps(withPose ? [poseStep(draft.plan.start), ...draft.steps] : draft.steps), draft.name || "Path");
     draft.slot = i; keepLib();
     S.slots = await rj("/slots"); S.params = await rj("/params");
     renderToolbar(); renderPanel();
@@ -497,12 +512,18 @@ function updateToolbar() {
 // ------------------------------------------------------------------ status bar
 function renderStatus() {
   const s = S.status, sb = $("statusbar");
+  if (!sb) return;
+  const [gn, gt] = guide?.progress?.() || [0, 0];   // ?.(): a stale cached guide.js must not break the bar
+  const gBtn = guide?.toggle ? h("button", { class: "sb-btn" + (guide.shown() ? " on" : ""), "aria-pressed": guide.shown(), title: t("guide.title"),
+    onclick: () => guide.toggle() }, `☑ ${t("guide.short")} ${gn}/${gt}`) : "";
   if (S.state !== "on") {
-    sb.replaceChildren(h("span", {}, S.state === "off" ? t("sb.off") : S.state === "pair" ? t("robot.pair.title") : t("tb.connecting")),
+    sb.replaceChildren(gBtn, h("span", {}, S.state === "off" ? t("sb.off") : S.state === "pair" ? t("robot.pair.title") : t("tb.connecting")),
       h("span", { class: "grow" }), h("span", {}, t("sb.local")));
     return;
   }
-  sb.replaceChildren(
+  const calNeeded = S.link.kind !== "demo" && pv("stop_mm") && !calibrated();
+  sb.replaceChildren(gBtn,
+    calNeeded ? h("button", { class: "sb-btn warn", title: t("cal.needed.h"), onclick: openCalibration }, t("cal.needed")) : "",
     h("span", { class: "oled-line" }, (s?.oled || []).filter(Boolean).slice(0, 3).join("  ·  ")),
     h("span", { class: "grow" }),
     s?.low ? h("span", { class: "bad" }, t("robot.battwarn")) : s?.batt < 6 ? h("span", { class: "bad" }, t("robot.lowbatt")) : "",
@@ -555,22 +576,48 @@ function needRobot(m) {
 const section = (title, ...kids) => h("section", { class: "sec" }, title ? h("h3", {}, title) : "", ...kids);
 
 // ---- Paths
+// Start badge: a circle with A or B, red or blue by where the path starts.
+// Robot slots: the start comes from the slot's pose step (fetched once per slot
+// version); slots saved by an older site have none and show "?".
+function baseDot(start) {
+  if (!start) return h("span", { class: "base-dot none", title: t("paths.base.none") }, "?");
+  const b = startBase(start);
+  return h("span", { class: "base-dot " + b.side, title: t("side." + b.side) + (b.letter ? " " + b.letter : "") }, b.letter);
+}
+const slotPose = new Map();   // "i|name|n" -> start or null
+let slotPoseBusy = false;
+async function loadSlotPoses() {
+  if (slotPoseBusy || !on() || !S.slots) return;
+  slotPoseBusy = true;
+  let got = false;
+  try {
+    for (const u of S.slots.slots) {
+      const k = `${u.i}|${u.name}|${u.n}`;
+      if (slotPose.has(k)) continue;
+      const s = await rj("/slot?i=" + u.i);
+      slotPose.set(k, splitPose(decodeSteps(unhex(s.d)))[0]);
+      got = true;
+    }
+  } catch (e) {} finally { slotPoseBusy = false; }
+  if (got && UI.panel === "paths") renderPanel();
+}
 let stepsBox = null;
 function pPaths(m) {
   const row = (p, extra) => h("div", { class: "li" + (p === draft ? " on" : ""), onclick: e => { if (!e.target.closest("button")) openPath(p); } },
-    h("span", { class: "nm" }, p.name), extra || "",
+    baseDot(p.plan?.start), h("span", { class: "nm" }, p.name), extra || "",
     h("button", { class: "ico-btn", title: t("paths.forget"), "aria-label": t("paths.forget"), onclick: () => deletePath(p) }, icEl("x")));
   // on the robot
   const robot = section(t("paths.slots"));
   if (on() && S.slots) {
     const used = S.slots.slots;
     robot.append(...used.map(u => h("div", { class: "li" + (draft.slot === u.i ? " on" : ""), onclick: e => { if (!e.target.closest("button")) openSlot(u.i); } },
-      h("b", { class: "num" }, u.i + 1), h("span", { class: "nm" }, u.name),
+      h("b", { class: "num" }, u.i + 1), slotPose.has(`${u.i}|${u.name}|${u.n}`) ? baseDot(slotPose.get(`${u.i}|${u.name}|${u.n}`)) : h("span", { class: "base-dot wait" }), h("span", { class: "nm" }, u.name),
       S.status?.sel === progOfSlot(u.i) ? h("span", { class: "tag run", title: t("tb.runs.head") }, icEl("play"), t("paths.runs")) : "",
       h("span", { class: "mut small" }, `${u.n} ${t("paths.steps")}`),
       h("button", { class: "ico-btn danger", title: t("paths.delete"), "aria-label": t("paths.delete"), onclick: () => clearSlot(u.i) }, icEl("trash")))),
       h("p", { class: "mut small" }, used.length ? t("paths.free", { n: S.slots.max - used.length, m: S.slots.max }) : t("paths.none")),
       h("p", { class: "mut small" }, t("paths.menu")));
+    loadSlotPoses();
   } else robot.append(h("p", { class: "mut small" }, t("paths.connect")));
   const local = section(t("paths.local"), ...lib.map(p => row(p, [p === draft ? h("span", { class: "tag map" }, t("paths.onmap")) : "",
     p.slot != null ? h("span", { class: "tag" }, t("paths.inslot", { s: p.slot + 1 })) : ""])),
@@ -657,7 +704,7 @@ function paramRow(k, opts = {}) {
 // compares the gyro's turn with the wheels' to find where the tyres start to skid.
 // Result in /status test: "g30=1.00 r30=212 g45=... ok_p=60 arc_k=60" (g = grip,
 // r = radius really driven, ok_p = highest power that held, arc_k = ok_p scaled to R 100 mm).
-function arcTest() {
+function arcTest(title = t("arc.title")) {   // title null: no heading (inside Calibration)
   const out = h("div", { class: "small" });
   const sel = h("select", { "aria-label": t("arc.radius") }, [100, 150, 200, 300].map(r => h("option", { value: r, selected: r === 200 }, r + " mm")));
   let seq = null, running = false;
@@ -688,8 +735,107 @@ function arcTest() {
         h("small", { class: "mut" }, t("arc.save"))));
     }
   };
-  return section(t("arc.title"), h("p", { class: "mut small" }, t("arc.lead")),
+  return section(title, h("p", { class: "mut small" }, t("arc.lead")),
     h("div", { class: "row" }, h("label", { class: "small" }, t("arc.radius"), " ", sel), start, stop), out);
+}
+
+// ---- Calibration (Setup): the robot measures itself, one test at a time, in the
+// order the values build on each other: wheel size (needs a tape) -> track width
+// (spin: gyro vs wheels) -> arc grip -> stopping overrun -> turn check. Each step
+// shows what it measured and offers the value with a Use button.
+const kvs = raw => Object.fromEntries((raw || "").split(/\s+/).map(x => x.split("=")).filter(x => x.length === 2).map(([a, b]) => [a, +b]));
+function calTest(id, o) {     // o: { title, lead, query(), before?(), after?(), extra?, result(v) -> elements }
+  const out = h("div", { class: "small" });
+  let seq = null, running = false;
+  const done = () => { running = false; start.disabled = false; stop.hidden = true; o.after?.(); };
+  const start = h("button", { class: "primary", onclick: async () => {
+    seq = S.status?.test?.[0] ?? 0; running = true; start.disabled = true; stop.hidden = false;
+    out.textContent = t("cal.running");
+    await o.before?.();
+    const r = await rx(`/test?id=${id}&${o.query()}`);
+    if (r.code !== 200) { done(); out.textContent = r.body; }
+  } }, t("cal.run"));
+  const stop = h("button", { hidden: true, onclick: () => rx("/stop") }, t("arc.stop"));
+  const prevU = panelUpdate;
+  panelUpdate = () => {
+    prevU?.();
+    const tt = S.status?.test;
+    if (!running || !tt || tt[1] !== id || tt[0] === seq) return;
+    seq = tt[0]; done();
+    const raw = tt[2] || "";
+    if (/^stopped/.test(raw)) { out.replaceChildren(h("p", {}, t("arc.stopped"))); return; }
+    out.replaceChildren(...o.result(kvs(raw)));
+    if (o.mark) calDone(o.mark);
+  };
+  return h("div", { class: "cal" }, h("h4", {}, o.title), h("p", { class: "mut small" }, o.lead), ...(o.extra || []), h("div", { class: "row" }, start, stop), out);
+}
+// "Use 64.40 mm": a setup value is saved and the robot restarts (it is read at boot);
+// a live one applies at once and is kept with Save.
+function useValue(k, raw) {
+  const p = pv(k); if (!p || !isFinite(raw)) return "";
+  const [, v, lo, hi, dec] = p, unit = PARAM_INFO[k]?.unit ? " " + PARAM_INFO[k].unit : "";
+  raw = Math.max(lo, Math.min(hi, Math.round(raw)));
+  const setup = S.desc.params.find(d => d.k === k)?.kind === "setup";
+  const txt = fmt(raw, dec) + unit;
+  if (raw === v) return h("p", { class: "mut" }, t("cal.same", { v: txt }));
+  return h("div", { class: "row" },
+    h("button", { class: "primary", onclick: async () => {
+      if (setup) { p[1] = raw; await rx(`/set?k=${k}&v=${raw}`); await rx("/save"); await rx("/reboot"); toast(t("setup.restarting")); }
+      else { setParam(k, raw); toast(t("cal.used", { k: pname(k), v: txt })); }
+    } }, t("cal.use", { k: pname(k), v: txt })),
+    h("small", { class: "mut" }, t(setup ? "cal.restart" : "arc.save")));
+}
+// Which robots this browser has calibrated (by name), and which steps: the
+// status bar nudges until wheel, track and stopping are done for the robot.
+const CAL_NEED = ["wheel", "track", "stop"];
+const robotName = () => S.link?.hello?.name || S.link?.name || "";
+const calibrated = () => { const c = store.get("calibrated", {})?.[robotName()] || {}; return CAL_NEED.every(k => c[k]); };
+function calDone(step) {
+  const all = store.get("calibrated", {}) || {}, n = robotName();
+  all[n] = { ...(all[n] || {}), [step]: Date.now() };
+  store.set("calibrated", all);
+  if (calibrated()) guide?.done("calibrate");
+  renderStatus();
+}
+function openCalibration() {
+  showPanel("setup", true);
+  requestAnimationFrame(() => document.getElementById("cal")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+}
+function calibration() {
+  const mm = x => Math.round(x) + " mm";
+  // 1. wheel size: drive 500 mm slowly, the user measures the real distance
+  const real = h("input", { type: "text", inputmode: "numeric", class: "num", placeholder: "500", "aria-label": t("cal.wheel.real") });
+  let lastEnc = 0;
+  const wheelOut = h("div", { class: "small" });
+  const wheelCalc = () => {
+    const r = parseFloat(real.value.replace(",", "."));
+    if (!(lastEnc > 0) || !(r > 100)) { wheelOut.replaceChildren(); return; }
+    wheelOut.replaceChildren(useValue("cal_wheel", pget("cal_wheel") * r / lastEnc));
+  };
+  real.oninput = wheelCalc;
+  const wheel = calTest("straight", { mark: "wheel", title: "1 · " + t("cal.wheel.t"), lead: t("cal.wheel.h"), query: () => "a=500&b=30",
+    result: v => { lastEnc = v.enc_mm; real.value = ""; wheelOut.replaceChildren(); return [h("p", {}, t("cal.wheel.res", { e: mm(v.enc_mm) })),
+      h("div", { class: "row" }, h("label", { class: "small" }, t("cal.wheel.real"), " ", real, " mm")), wheelOut]; } });
+  // 2. track width: spin 3 turns, gyro angle vs wheel travel
+  const track = calTest("spin", { mark: "track", title: "2 · " + t("cal.track.t"), lead: t("cal.track.h"), query: () => "a=3&b=40",
+    result: v => v.track > 0 ? [h("p", {}, t("cal.track.res", { tr: mm(v.track), deg: Math.round(Math.abs(v.turned)) })), useValue("cal_track", v.track * 10)]
+      : [h("p", {}, t("cal.none"))] });
+  // 4. stopping overrun: 500 mm at power 50 with a hard stop (soft stop off for this run)
+  let soft = null;
+  const stopT = calTest("straight", { mark: "stop", title: "4 · " + t("cal.stop.t"), lead: t("cal.stop.h"), query: () => "a=500&b=50",
+    before: async () => { soft = pget("soft_mm"); if (soft) await rx("/set?k=soft_mm&v=0"); },
+    after: () => { if (soft) rx(`/set?k=soft_mm&v=${soft}`); soft = null; },
+    result: v => { const over = v.enc_mm - 500; return [h("p", {}, t("cal.stop.res", { e: mm(v.enc_mm), o: (over > 0 ? "+" : "") + Math.round(over) })),
+      useValue("stop_mm", Math.max(0, pget("stop_mm") + over))]; } });
+  // 5. turn check: how far past 90 deg a turn ends at turn_speed
+  const turn = calTest("turn", { title: "5 · " + t("cal.turn.t"), lead: t("cal.turn.h"), query: () => "a=90",
+    result: v => { const past = -v.err, ts = pget("turn_speed");
+      return [h("p", {}, t("cal.turn.res", { d: past.toFixed(1), s: v.time?.toFixed(2) ?? "?" })),
+        Math.abs(past) > 2 && ts > 20 ? h("div", {}, h("p", { class: "mut" }, t("cal.turn.slow")), useValue("turn_speed", ts - 5)) : h("p", { class: "mut" }, t("cal.turn.ok"))]; } });
+  const sec = section(t("cal.title"), h("p", { class: "mut small" }, t("cal.lead")), wheel, track,
+    h("div", { class: "cal" }, h("h4", {}, "3 · " + t("arc.title")), arcTest(null)), stopT, turn);
+  sec.id = "cal";
+  return sec;
 }
 
 // ---- Tuning: live settings
@@ -729,6 +875,7 @@ function pSetup(m) {
   m.append(section(t("setup.dirs"), h("p", { class: "mut small" }, t("setup.pulse.h")), h("div", { class: "row" }, pulse), res,
     GROUPS.dirs.filter(k => have.has(k)).map(k => paramRow(k))));
   m.append(section(t("setup.size"), GROUPS.size.filter(k => have.has(k)).map(k => paramRow(k))));
+  if (["cal_wheel", "cal_track", "stop_mm"].every(k => have.has(k))) m.append(calibration());
   const known = new Set([...GROUPS.ports, ...GROUPS.sensors, ...GROUPS.dirs, ...GROUPS.size]);
   const extra = S.desc.params.filter(d => d.kind === "setup" && !known.has(d.k));
   if (extra.length) m.append(h("details", { class: "sec adv" }, h("summary", {}, t("grp.other")), extra.map(d => paramRow(d.k))));
@@ -1163,7 +1310,14 @@ async function applyBackup(b, partial = false) {
   for (let i = 0; i < 16; i++) if (i !== 12 && i !== 13) { const v = b.binds.map[i] || [0, 0, 0, 0]; await rx(`/bind?b=${i}&a=${v[0]}&s=${v[1]}&p=${v[2]}&q=${v[3]}`); }
   for (let i = 0; i < b.binds.macros.length; i++) await rx(`/macro?i=${i}&d=${b.binds.macros[i]}`);
   const have = new Set(S.slots.slots.map(s => s.i));
-  for (const s of b.slots) { await sendSlot(s.i, unhex(s.d), s.name); have.delete(s.i); }
+  // a backup from newer firmware may start a path with the start-pose step (op 9);
+  // firmware without "pose" would refuse the whole path, so drop the step there
+  const pose = S.desc?.slots?.ops?.includes("pose");
+  for (const s of b.slots) {
+    let d = unhex(s.d);
+    if (!pose && d[0] === 9) d = d.subarray(7);
+    await sendSlot(s.i, d, s.name); have.delete(s.i);
+  }
   if (!partial) for (const i of have) await rx(`/slot?i=${i}&clear=1`);
   if (!partial) await rx(`/match?on=${b.match ? 1 : 0}`);
   await rx("/save");
@@ -1482,15 +1636,17 @@ window.addEventListener("resize", () => {
 
 document.body.classList.toggle("panel-open", !!UI.panel && !narrow());
 renderAll();
-guide = initGuide({ h, t, store, actions: {
+guide = initGuide({ h, t, store, onChange: () => renderStatus(), actions: {
   install: installDialog,
   connect: () => showPanel("robot", true),
   spin: () => showPanel("setup", true),
+  calibrate: openCalibration,
   example: loadExample,
   play: () => { if (!map) return; map.play(); guide.done("play"); },
 } });
 // the map's own Play button (field.js) is not wrapped: tick on click
 document.addEventListener("click", e => { if (e.target.closest('[data-el="play"]')) guide?.done("play"); });
+renderStatus();   // the checklist button
 buildMap();
 if (location.hash) route();
 else if (!store.get("welcomed", 0)) welcomeDialog();
