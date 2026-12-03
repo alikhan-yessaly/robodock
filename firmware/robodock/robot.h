@@ -31,9 +31,11 @@ namespace Drive {
   // Gyro-assisted motions. They run asynchronously and poll `abort` every
   // few ms; return false if aborted (robot is stopped in that case).
   //
-  // The library's MoveGyro*/TurnGyro take an ABSOLUTE IMU yaw target
-  // (MiniR4DriveDC.h: "Target Degree of the IMU Yaw"). Drive keeps a target
-  // heading so callers can think in relative turns:
+  // The library documents MoveGyro*/TurnGyro's target as an absolute IMU yaw,
+  // but the motor board zeroes its yaw when each command starts. Drive zeroes
+  // it first, keeps heading() continuous with an offset and sends the target
+  // relative to the current heading (robot.cpp, boardTarget). Callers keep
+  // one target heading and think in relative turns:
   //   forward*()  holds the current target heading
   //   turn(+90)   moves the target heading 90 deg (yaw-positive direction)
   void resetHeading();                  // target = current yaw (call at activation)
