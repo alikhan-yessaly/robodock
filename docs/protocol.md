@@ -113,7 +113,7 @@ its `boot` position. Changes apply at once; `/save` keeps them.
 | `/servo?s=S&p=P` | move servo S to position P now (READY and free play) |
 | `/servo?s=S&a=ANGLE` | move to a raw angle (clamped to `lo`..`hi`) |
 | `/servo?grab=1` | run Grab now |
-| `/servocfg?s=S&name=&role=&boot=&lo=&hi=&ms=` | change any of these; `name=` (empty) frees the servo; a role moves from any other servo |
+| `/servocfg?s=S&name=&role=&boot=&lo=&hi=&ms=&hs=&sm=` | change any of these; `name=` (empty) frees the servo; a role moves from any other servo; `hs` = hold speed (deg/s, 1..255, default 60) and `sm` = step list (bit p: position p is a step; default all) for servo buttons. `/servos` reports both |
 | `/pos?s=S&p=P&name=NAME&a=ANGLE` | set a position (moving the servo if it is there now); `name=` (empty) deletes it |
 
 ### Button bindings and macros
@@ -126,7 +126,7 @@ built-in `grab` action move to the GRAB macro.
 | Request | Reply |
 | --- | --- |
 | `/binds` | `{"map":[[action, servo, position, position2] x16],"macros":["hex",x4],"names":["GRAB",x4]}` |
-| `/bind?b=0..15&a=ACTION&s=&p=&q=` | bind a button now; `servo_go` uses `s`, `p`; `servo_toggle` flips `s` between `p` and `q`; 403 for the fixed buttons (triangle = activate, circle = emergency stop, LOM rules) |
+| `/bind?b=0..15&a=ACTION&s=&p=&q=` | bind a button now; `servo_go` uses `s`, `p`; `servo_toggle` flips `s` between `p` and `q`; `servo_btn` (servo button) uses `s`, `p` and `q` = bit 0 up (towards higher angles), bit 1 hold moves, bits 2-3 tap: 0 nothing, 1 step to the next step-list position that way, 2 go to position `p`, 3 run macro `p`. A tap acts on release (< 0.3 s); a hold moves the servo at its hold speed (half in slow mode) within its limits; 403 for the fixed buttons (triangle = activate, circle = emergency stop, LOM rules) |
 | `/bind?defaults=1` | default layout |
 | `/macro?i=0..3&d=HEX` | set a macro: 6 hex digits per step (op, arg low byte, arg high byte), up to 12 steps. `servo`: low = servo, high = position; `wait` / `beep`: ms; `skip`: low = servo, high = position \| n << 4 (if the servo is not at that position, skip the next n steps). An empty `d` clears the macro and its name |
 | `/macro?i=0..3&name=NAME` | name it: A-Z 0-9 _, up to 8 (empty: no name). Paths find macros by name |

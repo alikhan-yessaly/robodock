@@ -1055,7 +1055,15 @@ function servoSetup(onChange) {
         return e;
       };
       box.append(h("div", { class: "svgrid" }, field(t("sv.role"), role), field(t("sv.boot"), boot),
-        field(t("sv.lo"), num(c.lo, 0, 180, "lo")), field(t("sv.hi"), num(c.hi, 0, 180, "hi")), field(t("sv.ms"), num(c.ms, 0, 3000, "ms"))));
+        field(t("sv.lo"), num(c.lo, 0, 180, "lo")), field(t("sv.hi"), num(c.hi, 0, 180, "hi")), field(t("sv.ms"), num(c.ms, 0, 3000, "ms")),
+        c.hs != null ? h("label", { class: "svf", title: t("sv.hs.tip") }, h("span", { class: "mut small" }, t("sv.hs")), num(c.hs, 1, 255, "hs")) : ""));
+      if (c.sm != null && c.pos.some(q => q[0])) {   // firmware with servo buttons: which positions a tap steps through
+        const ticks = c.pos.map(([n, a], p) => n ? h("label", { class: "chk small" }, h("input", { type: "checkbox", checked: !!(c.sm & (1 << p)), onchange: e => {
+          const v = e.target.checked ? c.sm | (1 << p) : c.sm & ~(1 << p);
+          cfg("sm=" + v, () => { c.sm = v; });
+        } }), `${n} ${a}°`) : null).filter(Boolean);
+        box.append(h("div", { class: "svsteps", title: t("sv.sm.tip") }, h("span", { class: "mut small" }, t("sv.sm")), ...ticks));
+      }
       const need = SV.ROLE_POS[SV.ROLES[c.role]]?.filter(n => !c.pos.some(q => q[0] === n));
       if (need?.length) box.append(h("p", { class: "msg warn small" }, t("sv.needpos", { r: SV.ROLES[c.role], n: need.join(", ") })));
       box.append(h("div", { class: "svposwrap" }, h("div", { class: "mut small svposh" }, t("sv.positions")), ...servoPosEditor(c, s, rows)));
@@ -1074,7 +1082,16 @@ function pController(m) {
   const pad = h("div", { class: "pad" }), list = h("div", { class: "binds" });
   const actName = a => { const n = B.actions[a], m = /^macro(\d)$/.exec(n), nm = m && S.binds.names?.[m[1] - 1];
     return t("act." + n) + (nm ? " · " + nm : ""); };
+  // servo_btn: q bit 0 up (towards higher angles), bit 1 hold, bits 2-3 tap (none, step, position p, macro p)
+  const posName = (s, p) => S.servos?.servos[s]?.pos[p]?.[0] || "#" + p;
+  const dirName = (s, up) => {   // the position furthest that way, so "towards OPEN" reads right whatever the mounting
+    const ps = (S.servos?.servos[s]?.pos || []).filter(q => q[0]).sort((x, y) => x[1] - y[1]);
+    return (up ? "↑ " : "↓ ") + (ps.length ? t("btn.towards", { p: (up ? ps[ps.length - 1] : ps[0])[0] }) : up ? "+°" : "−°");
+  };
+  const tapText = (s, p, q) => { const k = q >> 2 & 3;
+    return k === 1 ? t("btn.tap.step") : k === 2 ? posName(s, p) : k === 3 ? (S.binds.names?.[p] || t("act.macro" + (p + 1))) : t("btn.tap.none"); };
   const bindText = b => { const [a, s, p, q] = S.binds.map[b]; const n = B.actions[a];
+    if (n === "servo_btn") return `${svName(s)} ${dirName(s, q & 1)} · ${t("btn.tap")}: ${tapText(s, p, q)}${q & 2 ? " · " + t("btn.hold") : ""}`;
     return n === "servo_go" ? `${svName(s)} → ${S.servos?.servos[s]?.pos[p]?.[0] || "#" + p}`
       : n === "servo_toggle" ? `${svName(s)} ${S.servos?.servos[s]?.pos[p]?.[0] || "#" + p} ⇄ ${S.servos?.servos[s]?.pos[q]?.[0] || "#" + q}` : actName(a); };
   const fixed = i => i === 12 || i === 13;
@@ -1102,7 +1119,11 @@ function pController(m) {
         B.actions.map((a, k) => a === "grab" && cur[0] !== k ? null : h("option", { value: k, selected: cur[0] === k }, actName(k))));   // built-in grab: the GRAB macro does it now
       s.onchange = () => {
         const a = +s.value, n = B.actions[a];
-        if (n.startsWith("servo_")) {   // start on the first servo with positions
+        if (n === "servo_btn") {        // first servo with positions: tap steps up, hold moves
+          const sv = SV.used().find(x => x.pos.some(q => q[0])) || SV.used()[0];
+          if (!sv) { toast(t("sv.none"), true); s.value = cur[0]; return; }
+          send([a, sv.i, 0, 1 | 2 | 1 << 2]);
+        } else if (n.startsWith("servo_")) {   // start on the first servo with positions
           const sv = SV.used().find(x => x.pos.filter(q => q[0]).length >= (n === "servo_toggle" ? 2 : 1));
           if (!sv) { toast(t("sv.none"), true); s.value = cur[0]; return; }
           const ps = sv.pos.map((q, k) => q[0] ? k : -1).filter(k => k >= 0);
@@ -1111,6 +1132,22 @@ function pController(m) {
       };
       const extra = [];
       const n = B.actions[cur[0]];
+      if (n === "servo_btn") {
+        const [, sv0, p0, q0] = cur;
+        const sv = h("select", { class: "svsel", "aria-label": t("map.act.servo"), onfocus: focus, onchange: () => { const k = q0 >> 2 & 3; send([cur[0], +sv.value, k === 3 ? p0 : 0, q0 & 3 | (k === 2 ? 1 : k) << 2]); } },   // new servo: keep direction, hold and a macro tap; a position tap becomes step
+          SV.used().map(x => h("option", { value: x.i, selected: x.i === sv0 }, x.name)));
+        const dir = h("select", { class: "svsel", title: t("btn.dir.tip"), onfocus: focus, onchange: () => send([cur[0], sv0, p0, q0 & ~1 | +dir.value]) },
+          [1, 0].map(u => h("option", { value: u, selected: (q0 & 1) === u }, dirName(sv0, u))));
+        const taps = [["1:0", t("btn.tap.step")],
+          ...(S.servos?.servos[sv0]?.pos || []).map(([pn], j) => pn ? ["2:" + j, t("btn.tap.pos", { p: pn })] : null).filter(Boolean),
+          ...(S.binds.macros || []).map((hx, j) => hx ? ["3:" + j, t("btn.tap.macro", { m: S.binds.names?.[j] || t("act.macro" + (j + 1)) })] : null).filter(Boolean),
+          ["0:0", t("btn.tap.none")]];
+        const curTap = (q0 >> 2 & 3) + ":" + ((q0 >> 2 & 3) >= 2 ? p0 : 0);
+        const tap = h("select", { class: "svsel", title: t("btn.tap.tip"), onfocus: focus, onchange: () => { const [k, p] = tap.value.split(":").map(Number); send([cur[0], sv0, p, q0 & 3 | k << 2]); } },
+          taps.map(([v, l]) => h("option", { value: v, selected: v === curTap }, l)));
+        const hold = h("label", { class: "chk small", title: t("btn.hold.tip") }, h("input", { type: "checkbox", checked: !!(q0 & 2), onfocus: focus, onchange: e => send([cur[0], sv0, p0, e.target.checked ? q0 | 2 : q0 & ~2]) }), t("btn.hold"));
+        extra.push(sv, dir, h("span", { class: "mut small" }, t("btn.tap") + ":"), tap, hold);
+      }
       if (n === "servo_go" || n === "servo_toggle") {
         const sv = h("select", { class: "svsel", "aria-label": t("map.act.servo"), onfocus: focus, onchange: () => {
           const k = +sv.value, ps = S.servos.servos[k].pos.map((q, j) => q[0] ? j : -1).filter(j => j >= 0);

@@ -20,11 +20,17 @@
  *   `/servos`                           servo table + where each one is now
  *   `/servo?s=S&p=P` | `&a=ANGLE`       move now (READY / free play)
  *   `/servo?grab=1`                     run Grab now
- *   `/servocfg?s=S&name=&role=&boot=&lo=&hi=&ms=`   change a servo (any subset)
+ *   `/servocfg?s=S&name=&role=&boot=&lo=&hi=&ms=&hs=&sm=`   change a servo (any subset);
+ *                                       hs = hold speed deg/s (1..255), sm = step list
+ *                                       (bit p: position p is a step, 0..63)
  *   `/pos?s=S&p=P&name=&a=`             set a position; name= (empty) deletes it
  *   `/save`                             saves servos with the params
  *
- * Flash 3712..4031 (map: store.h).
+ * Servo buttons (binds.h SERVO_BTN) step through a servo's positions in angle
+ * order (only those in its step list) and fine-move it while held, at its
+ * hold speed.
+ *
+ * Flash 3712..4031, hold speeds and step lists 536..547 (map: store.h).
  */
 #include <Arduino.h>
 
@@ -58,6 +64,12 @@ namespace Servos {
   bool setMoveMs(int s, int ms);
   bool setPos(int s, int p, const char* n, int angle);   ///< n == nullptr: keep the name
   bool clearPos(int s, int p);
+  int holdSpeed(int s);                ///< deg/s while a servo button is held
+  uint8_t stepMask(int s);             ///< bit p: position p is in the step list
+  bool setHold(int s, int speed, int mask);   ///< speed 1..255, mask 0..63; < 0: keep
+  /// Next step-list position above (up) or below the angle the servo is at,
+  /// by angle (clamped to its limits); NONE if there is none.
+  uint8_t stepFrom(int s, bool up);
 
   /// Move servo s to position p (no-op if unused). wait: block for moveMs.
   void go(int s, int p, bool wait = false);
