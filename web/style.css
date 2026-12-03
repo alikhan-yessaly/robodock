@@ -299,6 +299,11 @@ svg text { font-family: system-ui, sans-serif; }
 .mrow { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
 .mrow select { flex: 1; min-width: 0; padding: 3px 6px; }
 .mrow .num { width: 4.5rem; padding: 3px 6px; }
+.mrow.skip { flex-wrap: wrap; }
+.mrow.skip select { flex: 0 1 auto; }
+.mrow.skip .num { width: 3rem; }
+.mhead2 .svname { flex: 1; width: auto; min-width: 5.5em; }
+.mhead2 b { flex: none; }
 .board svg { width: 100%; max-width: 440px; display: block; margin: 0 auto; font-family: var(--mono); }
 .board .rail { fill: #1f8a8c; } .board .hole { fill: var(--bg); }
 .board .shell { fill: #eeeae2; stroke: #d6cfc2; stroke-width: 2; }

@@ -6,6 +6,7 @@
 #include "odom.h"
 #include "log.h"
 #include "line.h"
+#include "binds.h"
 
 using Params::get;
 
@@ -102,6 +103,27 @@ static bool dipGrab() {
 }
 
 static bool grab() { return dipGrab(); }
+
+// A controller macro as a path step: same steps, but each one waits.
+static bool runMacro(int i) {
+  Arm::cancelGrab();
+  unsigned long until = millis();
+  for (int k = 0; k < Binds::MACRO_STEPS; k++) {
+    uint8_t lo, hi, op = Binds::step(i, k, lo, hi);
+    uint16_t arg = lo | hi << 8;
+    if (op == Binds::M_END) break;
+    if (op == Binds::M_SERVO) {
+      Servos::go(lo, hi);
+      unsigned long u = millis() + Servos::moveMs(lo);
+      if ((long)(u - until) > 0) until = u;
+    } else if (op == Binds::M_GRAB) { if (!dipGrab()) return false; }
+    else if (op == Binds::M_WAIT) { if (!waitMs(constrain(arg, 1, 10000))) return false; }
+    else if (op == Binds::M_BEEP) UI::beep(1000, constrain(arg, 20, 1000));
+    else if (op == Binds::M_SKIP) { if (Servos::at(lo) != (hi & 15)) k += hi >> 4; }
+  }
+  long left = (long)(until - millis());
+  return left <= 0 || waitMs(left);
+}
 
 static bool release() {
   Gripper::open(false);
@@ -427,6 +449,7 @@ void Auto::followPath(const PathStep* steps, int n) {
       case S_FOLLOW: STEP(followLine(p)); break;
       case S_TPOW: turnPow = constrain(p.a, 0, 100); break;
       case S_POSE: break;          // for the site only (where the path starts on the field)
+      case S_MACRO: flowStop(); STEP(runMacro(p.a)); break;
       default: break;
     }
   }

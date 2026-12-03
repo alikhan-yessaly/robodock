@@ -84,3 +84,25 @@ export function gripClosed(angle) {
   return Math.abs(angle - cat[s].pos[c][1]) < Math.abs(angle - cat[s].pos[o][1]);
 }
 export const moveMs = name => { const s = byName(name); return s < 0 ? 400 : cat[s].ms; };
+
+// The robot's controller macros (firmware binds.h), for path "macro" steps:
+// [{ name, hex }] x4, from the connected robot (/binds), else the last robot
+// seen, else the two examples a new robot has. Paths keep the macro's NAME
+// (and its number for unnamed ones); the number is looked up when sent.
+const exampleMacros = () => [{ name: "GRAB", hex: "050251010202032c01010301035e01010201010301" }, { name: "RELEASE", hex: "010300" }, { name: "", hex: "" }, { name: "", hex: "" }];
+let macros = (() => { try { const v = JSON.parse(localStorage.getItem("robodock.macros")); return Array.isArray(v) ? v : exampleMacros(); } catch (e) { return exampleMacros(); } })();
+export const getMacros = () => macros;
+export function setMacros(binds) {
+  macros = (binds.macros || []).map((hex, i) => ({ name: binds.names?.[i] || "", hex: hex || "" }));
+  try { localStorage.setItem("robodock.macros", JSON.stringify(macros)); } catch (e) {}
+  listeners.forEach(f => f());
+}
+// A path act { a: "macro", name, m } -> macro index, or -1 if this robot has no such macro.
+export function macroIndex(a) {
+  if (a.name) return macros.findIndex(m => m.hex && m.name === a.name);
+  return macros[a.m]?.hex ? a.m : -1;
+}
+export const macroLabel = (a, t) => a.name || t("act.macro" + ((a.m | 0) + 1));
+// Macro steps: [{ op, lo, hi }] (op names from firmware binds.h order).
+export const MACRO_OPS = ["end", "servo", "grab", "wait", "beep", "skip"];
+export const macroSteps = hex => (hex.match(/.{6}/g) || []).map(s => ({ op: parseInt(s.slice(0, 2), 16), lo: parseInt(s.slice(2, 4), 16), hi: parseInt(s.slice(4, 6), 16) }));

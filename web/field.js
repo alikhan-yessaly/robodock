@@ -26,7 +26,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 // Actions at a point (firmware step ops). servo: { sv: servo name, pos:
 // position name } or { sv, ang: degrees }; the robot can wait for it or go on
 // while it moves. Names, not ids: servos.js finds the ids when the path is sent.
-const OP = { move: 0, servo: 1, grab: 2, wait: 3, face: 4, arc: 5, until: 6, follow: 7, tpow: 8, pose: 9 };
+const OP = { move: 0, servo: 1, grab: 2, wait: 3, face: 4, arc: 5, until: 6, follow: 7, tpow: 8, pose: 9, macro: 10 };
 // The start pose as a step (op 9, ignored by the robot) so a path read back from the
 // robot lands where it was drawn: a/b = x/y mm, speed = heading / 2, flags = odd degree.
 export function poseStep(start) {
@@ -36,7 +36,9 @@ export function poseStep(start) {
 // [start or null, the other steps]
 export const splitPose = steps => steps[0]?.op === OP.pose
   ? [[steps[0].a / 1000, steps[0].b / 1000, (steps[0].speed * 2 + (steps[0].flags & 1)) || 0], steps.slice(1)] : [null, steps];
-const ACTIONS = { servo: { servo: true, op: OP.servo }, grab: { op: OP.grab }, wait: { op: OP.wait }, face: { op: OP.face }, until: { sense: true, op: OP.until }, follow: { sense: true, op: OP.follow } };
+// macro: { name, m } runs the robot's controller macro by that name (m: its number, for an
+// unnamed one). grab: the built-in grab of older paths; new paths use the GRAB macro.
+const ACTIONS = { servo: { servo: true, op: OP.servo }, macro: { op: OP.macro }, grab: { op: OP.grab, old: true }, wait: { op: OP.wait }, face: { op: OP.face }, until: { sense: true, op: OP.until }, follow: { sense: true, op: OP.follow } };
 // Sensor drives ("until", firmware S_UNTIL): straight on the held heading until the sensor
 // triggers or `mm` is driven. { a: "until", cond, v, mm, rev, speed }. The map can't know
 // where the sensor triggers, so it draws the limit (the planned leg) in magenta, dashed.
@@ -87,6 +89,18 @@ function servoPick(a) {
     `<select data-op="pos" class="svsel" aria-label="${esc(t("map.sv.pos"))}">${pos.map(n => opt(n, a.ang == null ? a.pos : null)).join("")}${opt("°", a.ang != null ? "°" : null, t("map.sv.angle"))}</select>` +
     (a.ang != null ? `<input type="number" data-op="ang" value="${a.ang | 0}" min="0" max="180" step="5" style="width:4.2em"> °` : "");
 }
+// Macro act control: [macro ▾] (the robot's macros with steps; a missing one stays listed).
+function macroPick(a) {
+  const ms = SV.getMacros(), cur = SV.macroIndex(a);
+  const opts = ms.map((m, i) => m.hex ? `<option value="${i}" ${i === cur ? "selected" : ""}>${esc(m.name || t("act.macro" + (i + 1)))}</option>` : "").join("");
+  return `<select data-op="mac" class="svsel" aria-label="${esc(t("map.act.macro"))}" title="${actTip("macro")}">${opts}${cur < 0 ? `<option value="-1" selected>${esc(SV.macroLabel(a, t))}</option>` : ""}</select>`;
+}
+// A new macro act: GRAB if the robot has it, else its first macro.
+function newMacroAct() {
+  const ms = SV.getMacros(), i = Math.max(0, ms.findIndex(m => m.hex && m.name === "GRAB") >= 0 ? ms.findIndex(m => m.hex && m.name === "GRAB") : ms.findIndex(m => m.hex));
+  return { a: "macro", name: ms[i]?.name || "", m: i };
+}
+const hasMacros = () => SV.getMacros().some(m => m.hex);
 // A new servo act: the gripper's OPEN, else the first servo's first position.
 function newServoAct() {
   const g = SV.byRole("gripper"), cat = SV.getCat();
@@ -199,6 +213,7 @@ export function planSteps(p) {
       } else if (a.a === "until") out.push({ op: OP.until, flags: ((UNTIL[a.cond]?.n | 0) << 4) | (a.rev ? 1 : 0), a: Math.max(0, Math.min(5000, a.mm | 0)), b: a.cond === "line" || a.cond === "junction" ? 0 : a.v | 0, speed: a.speed | 0, src: i });
       else if (a.a === "follow") out.push({ op: OP.follow, flags: 0, a: Math.max(0, Math.min(5000, a.mm | 0)), b: Math.max(0, Math.min(500, a.gain | 0)), speed: a.speed | 0, src: i });
       else if (a.a === "grab") out.push({ op: OP.grab, flags: 0, a: 0, b: 0, speed: 0, src: i });
+      else if (a.a === "macro") { const m = SV.macroIndex(a); if (m >= 0) out.push({ op: OP.macro, flags: 0, a: m, b: 0, speed: 0, src: i }); }
       else if (a.a === "wait") out.push({ op: OP.wait, flags: 0, a: Math.max(0, Math.min(30000, a.ms | 0)), b: 0, speed: 0, src: i });
       else if (a.a === "face") out.push({ op: OP.face, flags: 0, a: Math.round(wrap180((a.deg | 0) - start[2])), b: 0, speed: 0, src: i });
     }
@@ -234,6 +249,7 @@ export function stepsToPlan(steps, start = POSES.redA) {
         : { a: "servo", sv, pos: c?.pos[s.b]?.[0] || "#" + s.b, wait: !(s.flags & 2) });
     } else if (s.op === OP.tpow) tp = s.a | 0;
     else if (s.op === OP.grab) last.acts.push({ a: "grab" });
+    else if (s.op === OP.macro) last.acts.push({ a: "macro", name: SV.getMacros()[s.a]?.name || "", m: s.a });
     else if (s.op === OP.wait) last.acts.push({ a: "wait", ms: s.a });
     else if (s.op === OP.until) last.acts.push({ a: "until", cond: Object.keys(UNTIL).find(k => UNTIL[k].n === ((s.flags >> 4) & 7)) || "dist", v: s.b, mm: s.a, rev: !!(s.flags & 1), speed: s.speed | 0 });
     else if (s.op === OP.follow) last.acts.push({ a: "follow", mm: s.a, gain: s.b, speed: s.speed | 0 });
@@ -303,6 +319,12 @@ function simulate(p, geo = geometry(p)) {
   const boot = r => { const s = SV.byRole(r), c = SV.getCat()[s]; return s < 0 ? null : c.pos[c.boot]?.[1] ?? null; };
   let h = p.start[2] / DEG, closed = boot("gripper") != null && SV.gripClosed(boot("gripper")), flowing = false;
   let arm = boot("arm") != null ? SV.armF(boot("arm")) : 1;
+  const at = SV.getCat().map(c => c.name ? c.boot : -1);   // position each servo is at (-1: an angle)
+  const moved = (s, ang) => {                               // the drawing follows the gripper and the arm
+    if (ang == null) return;
+    if (s === SV.byRole("gripper")) closed = SV.gripClosed(ang);
+    if (s === SV.byRole("arm")) arm = SV.armF(ang);
+  };
   const push = (leg, arc, dt = 0) => samples.push({ x, y, th: h, leg, closed, arm, arc, dt });
   const turnTo = (target, leg) => {
     const d = turnDeg(h, target), n = Math.ceil(Math.abs(d) / 4);
@@ -327,10 +349,25 @@ function simulate(p, geo = geometry(p)) {
     leg.heading = h;
     for (const a of q.acts) {
       if (isServo(a)) {
-        const ang = SV.actAngle(a), s = SV.byName(a.sv);
-        if (ang != null && s === SV.byRole("gripper")) closed = SV.gripClosed(ang);
-        if (ang != null && s === SV.byRole("arm")) arm = SV.armF(ang);
+        const ang = SV.actAngle(a), s = SV.byName(a.sv), r = SV.resolve(a);
+        moved(s, ang);
+        if (r) at[r.s] = r.p ?? -1;
         push(i, false, a.wait === false ? 0 : SV.moveMs(a.sv) / 1000);
+      }
+      if (a.a === "macro") {                 // its steps, like the robot runs them in a path
+        const m = SV.getMacros()[SV.macroIndex(a)], st = m ? SV.macroSteps(m.hex) : [], cat = SV.getCat();
+        let left = 0;                          // servo still moving (s)
+        for (let k = 0; k < st.length; k++) {
+          const { op, lo, hi } = st[k], name = SV.MACRO_OPS[op];
+          if (name === "end") break;
+          if (name === "servo" && cat[lo]?.pos[hi]?.[0]) {
+            at[lo] = hi; moved(lo, Math.max(cat[lo].lo, Math.min(cat[lo].hi, cat[lo].pos[hi][1])));
+            push(i, false, 0); left = Math.max(left, cat[lo].ms / 1000);
+          } else if (name === "wait") { const d = Math.min(10000, lo | hi << 8) / 1000; push(i, false, d); left = Math.max(0, left - d); }
+          else if (name === "skip" && at[lo] !== (hi & 15)) k += hi >> 4;
+          else if (name === "grab") { closed = true; push(i, false, 0.4); }
+        }
+        if (left) push(i, false, left);
       }
       if (a.a === "grab") {                  // arm down: dip, close, back to down; else a plain close
         closed = true;
@@ -853,6 +890,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
       const acts = q.acts.map((a, k) => {
         let ctl = "";
         let label = `<span title="${actTip(a.a)}">${actLabel(a.a)}</span>`;
+        if (a.a === "macro") label = macroPick(a);
         if (isServo(a)) {
           label = servoPick(a);
           ctl = `<button class="wt ${a.wait === false ? "go" : ""}" data-op="wait" title="${esc(t("map.wait.tip"))}">${a.wait === false ? t(i + 1 < n ? "map.whilemoving" : "map.nowait") : t("map.waits")}</button>`;
@@ -866,7 +904,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
         }
         else if (a.a === "wait") ctl = `<input type="number" data-op="ms" value="${+a.ms || 0}" min="0" max="30000" step="100" title="${esc(t("map.wait.ms.tip"))}"> ms`;
         else if (a.a === "face") ctl = `<input type="number" data-op="deg" value="${+a.deg || 0}" step="5" title="${esc(t("map.face.tip"))}"> °`;
-        const lost = isServo(a) && !SV.resolve(a);
+        const lost = (isServo(a) && !SV.resolve(a)) || (a.a === "macro" && SV.macroIndex(a) < 0);
         return `<div class="act ${isServo(a) && a.wait === false ? "go" : ""} ${isSense(a) ? "sense" : ""} ${lost || (isSense(a) && !senseOk(a)) ? "lost" : ""}" data-k="${k}"><span class="ar">${ic("sub")}</span>${label}${ctl}<button class="x" data-op="delact" aria-label="✕">${ic("x")}</button></div>`;
       }).join("");
       const blk = i > 0 && i < n - 1 ? smoothBlock(p.pts, i) : null;
@@ -878,7 +916,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
           ${i > 0 ? `<button data-op="up" ${i <= 1 ? "disabled" : ""}>${ic("up")}</button><button data-op="down" ${i === n - 1 ? "disabled" : ""}>${ic("down")}</button><button data-op="del" class="danger">${ic("x")}</button>` : ""}
         </div>
         ${blk && !q.smooth ? `<div class="mut small">${t("map.sm.cant")} ${t(blk)}</div>` : ""}
-        <div class="add"><span class="mut small">${t("map.then")}</span>${Object.keys(ACTIONS).map(a => { const off = (a === "until" && !Object.keys(UNTIL).some(untilOk)) || (a === "follow" && !hasSensor("line")); return `<button data-add="${a}" title="${off ? esc(t("map.nosensor")) : actTip(a)}" ${off ? "disabled" : ""}>${actLabel(a)}</button>`; }).join("")}</div>`;
+        <div class="add"><span class="mut small">${t("map.then")}</span>${Object.keys(ACTIONS).filter(a => !ACTIONS[a].old).map(a => { const why = (a === "until" && !Object.keys(UNTIL).some(untilOk)) || (a === "follow" && !hasSensor("line")) ? "map.nosensor" : a === "macro" && !hasMacros() ? "map.macro.none" : a === "macro" && opsFn() && !opsFn().includes("macro") ? "map.macro.old" : ""; return `<button data-add="${a}" title="${why ? esc(t(why)) : actTip(a)}" ${why ? "disabled" : ""}>${actLabel(a)}</button>`; }).join("")}</div>`;
       return `<div class="pt ${sel ? "sel" : ""} ${bad ? "bad" : ""}" data-i="${i}">
         <div class="main"><b class="badge">${i === 0 ? "S" : i}</b>${i > 0 ? `<button class="dir ${q.rev ? "back" : "fwd"}" data-op="dir" title="${esc(t("map.dir.tip"))}">${q.rev ? ic("back") + t("map.back") : t("map.fwd") + ic("fwd")}</button>` : ""}<span class="what">${what}</span></div>
         ${acts}${arcRow}${tools}</div>`;
@@ -887,7 +925,9 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     const warns = [];
     p.pts.forEach((q, i) => q.acts.forEach(a => { if (isServo(a) && !SV.resolve(a)) warns.push({ leg: i, msg: t("map.sv.lost", { s: servoText(a) }) }); }));
     p.pts.forEach((q, i) => q.acts.forEach(a => { if (isSense(a) && !senseOk(a)) warns.push({ leg: i, msg: t("map.sense.lost", { s: senseText(a) }) }); }));
+    p.pts.forEach((q, i) => q.acts.forEach(a => { if (a.a === "macro" && SV.macroIndex(a) < 0) warns.push({ leg: i, msg: t("map.macro.lost", { m: SV.macroLabel(a, t) }) }); }));
     const ops = opsFn();                       // the robot's step ops (null = no robot): old firmware can't run "tpow"
+    if (ops && !ops.includes("macro")) p.pts.forEach((q, i) => { if (q.acts.some(a => a.a === "macro")) warns.push({ leg: i, msg: t("map.macro.old") }); });
     if (ops && !ops.includes("tpow")) p.pts.forEach((q, i) => { if (q.tp) warns.push({ leg: i, msg: t("map.tpow.old") }); });
     p.pts.forEach((q, i) => { if (q.smooth && ck) { const b = smoothBlock(p.pts, i); if (b || !ck.geo[i]) warns.push({ leg: i, msg: t("map.sm.stops") + " " + t(b || "map.sm.tight") }); } });
     const where = x => `<b>${x.leg ? t("map.point") + " " + x.leg : t("map.start")}</b>`;
@@ -905,6 +945,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
       edit();
       const a = { a: add };
       if (ACTIONS[add].servo) Object.assign(a, newServoAct());
+      if (add === "macro") Object.assign(a, newMacroAct());
       if (add === "wait") a.ms = 500;
       if (add === "until") Object.assign(a, newUntilAct());
       if (add === "follow") Object.assign(a, newFollowAct());
@@ -927,6 +968,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     if (op === "smooth") { q.smooth = e.target.checked; if (!q.smooth) delete q.r; }
     else if (op === "speed") q.speed = Math.max(0, Math.min(100, +e.target.value || 0));
     else if (op === "tp") { q.tp = Math.max(0, Math.min(100, +e.target.value || 0)); if (!q.tp) delete q.tp; }
+    else if (actEl && op === "mac") { const a = q.acts[+actEl.dataset.k], m = +e.target.value; if (m >= 0) { a.m = m; a.name = SV.getMacros()[m]?.name || ""; } }
     else if (actEl && op === "ms") q.acts[+actEl.dataset.k].ms = Math.max(0, Math.min(30000, +e.target.value || 0));
     else if (actEl && op === "deg") q.acts[+actEl.dataset.k].deg = wrap180(+e.target.value || 0);
     else if (actEl && op === "sv") {         // another servo: keep the position if it has one by that name

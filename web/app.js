@@ -149,7 +149,7 @@ async function afterLink() {
 async function loadAll() {
   S.desc = await rj("/describe");
   S.params = await rj("/params"); syncMotion();
-  S.binds = await rj("/binds");
+  S.binds = await rj("/binds"); SV.setMacros(S.binds);
   S.slots = await rj("/slots");
   if (S.desc.servos) await loadServos();
 }
@@ -1093,7 +1093,8 @@ function pController(m) {
   const B = S.desc.binds;
   let sel = -1;
   const pad = h("div", { class: "pad" }), list = h("div", { class: "binds" });
-  const actName = a => t("act." + B.actions[a]);
+  const actName = a => { const n = B.actions[a], m = /^macro(\d)$/.exec(n), nm = m && S.binds.names?.[m[1] - 1];
+    return t("act." + n) + (nm ? " · " + nm : ""); };
   const bindText = b => { const [a, s, p, q] = S.binds.map[b]; const n = B.actions[a];
     return n === "servo_go" ? `${svName(s)} → ${S.servos?.servos[s]?.pos[p]?.[0] || "#" + p}`
       : n === "servo_toggle" ? `${svName(s)} ${S.servos?.servos[s]?.pos[p]?.[0] || "#" + p} ⇄ ${S.servos?.servos[s]?.pos[q]?.[0] || "#" + q}` : actName(a); };
@@ -1119,7 +1120,7 @@ function pController(m) {
         if (r.code === 200) { S.binds.map[i] = v; if (S.status) S.status.psaved = false; updateToolbar(); draw(); } else toast(r.body, true);
       };
       const s = h("select", { "aria-label": b[0], onfocus: focus },
-        B.actions.map((a, k) => h("option", { value: k, selected: cur[0] === k }, actName(k))));
+        B.actions.map((a, k) => a === "grab" && cur[0] !== k ? null : h("option", { value: k, selected: cur[0] === k }, actName(k))));   // built-in grab: the GRAB macro does it now
       s.onchange = () => {
         const a = +s.value, n = B.actions[a];
         if (n.startsWith("servo_")) {   // start on the first servo with positions
@@ -1153,7 +1154,7 @@ function pController(m) {
   };
   draw();
   m.append(h("p", { class: "mut small" }, t("ctl.lead")), pad, h("p", { class: "mut small" }, t("ctl.sticks")), sticksSection(drawPadOnly), section(t("ctl.buttons"), list,
-    h("div", { class: "row" }, h("button", { onclick: async () => { if (!confirm(t("ctl.defaults.ask"))) return; await rx("/bind?defaults=1"); S.binds = await rj("/binds"); draw(); } }, t("ctl.defaults")))));
+    h("div", { class: "row" }, h("button", { onclick: async () => { if (!confirm(t("ctl.defaults.ask"))) return; await rx("/bind?defaults=1"); S.binds = await rj("/binds"); SV.setMacros(S.binds); draw(); drawMacros(); } }, t("ctl.defaults")))));
   // macros: the ones in use, plus "new"
   const mc = section(t("ctl.macros"), h("p", { class: "mut small" }, t("ctl.macros.lead")));
   const drawMacros = () => {
@@ -1209,15 +1210,41 @@ function macroEditor(mi, B, redraw) {
   const send = async () => {
     const d = encode(steps);
     const r = await rx(`/macro?i=${mi}&d=${d}`);
-    if (r.code === 200) { S.binds.macros[mi] = d; if (UI.newMacro === mi) UI.newMacro = null; if (S.status) S.status.psaved = false; updateToolbar(); } else toast(r.body, true);
+    if (r.code === 200) { S.binds.macros[mi] = d; if (!d && S.binds.names) S.binds.names[mi] = ""; SV.setMacros(S.binds); if (UI.newMacro === mi) UI.newMacro = null; if (S.status) S.status.psaved = false; updateToolbar(); } else toast(r.body, true);
   };
+  const named = B.ops.includes("skip");      // firmware with names and the skip step
+  const nameIn = named && h("input", { type: "text", class: "svname", value: S.binds.names?.[mi] || "", maxlength: 8, spellcheck: false, autocapitalize: "characters",
+    placeholder: t("ctl.macro.name"), title: t("ctl.macro.name.tip"), "aria-label": t("ctl.macro.name") });
+  if (nameIn) {
+    nameIn.oninput = () => { const v = cleanName(nameIn.value); if (v !== nameIn.value) nameIn.value = v; };
+    nameIn.onchange = async () => {
+      const v = cleanName(nameIn.value);
+      const r = await rx(`/macro?i=${mi}&name=${v}`);
+      if (r.code !== 200) { toast(r.body, true); nameIn.value = S.binds.names?.[mi] || ""; return; }
+      S.binds.names[mi] = v; SV.setMacros(S.binds); if (S.status) S.status.psaved = false; updateToolbar();
+    };
+  }
+  // skip step: arg = servo | (position | n << 4) << 8
+  const skipArg = (sv, ps, n) => sv | ((ps & 15) | (Math.max(1, Math.min(15, n)) << 4)) << 8;
   const draw = () => {
-    box.replaceChildren(h("div", { class: "mhead2" }, h("b", {}, t("act.macro" + (mi + 1))),
+    box.replaceChildren(h("div", { class: "mhead2" }, h("b", {}, t("act.macro" + (mi + 1))), nameIn || "",
         h("button", { class: "small", onclick: async () => { const r = await rx(`/macro?i=${mi}&run=1`); if (r.code !== 200) toast(t("ctl.macro.tryerr")); } }, t("ctl.macro.try")),
         h("button", { class: "ico-btn danger", title: t("paths.delete"), "aria-label": t("paths.delete"), onclick: async () => { steps = []; await send(); UI.newMacro = null; redraw(); } }, icEl("trash"))),
       ...steps.map((s, k) => {
-        const op = h("select", { onchange: () => { s.op = +op.value; s.arg = B.ops[s.op] === "servo" ? firstPos() : B.ops[s.op] === "wait" ? 300 : B.ops[s.op] === "beep" ? 100 : 0; draw(); send(); } },
-          B.ops.map((o, i) => i ? h("option", { value: i, selected: s.op === i }, t("op2." + o)) : null));
+        const op = h("select", { onchange: () => { s.op = +op.value; const o = B.ops[s.op];
+            s.arg = o === "servo" ? firstPos() : o === "wait" ? 300 : o === "beep" ? 100 : o === "skip" ? skipArg(firstPos() & 255, firstPos() >> 8, 1) : 0; draw(); send(); } },
+          B.ops.map((o, i) => i && (o !== "grab" || s.op === i) ? h("option", { value: i, selected: s.op === i }, t("op2." + o)) : null));   // built-in grab: older macros only
+        const del = () => h("button", { class: "ico-btn", "aria-label": t("paths.delete"), onclick: () => { steps.splice(k, 1); draw(); send(); } }, icEl("x"));
+        if (B.ops[s.op] === "skip") {
+          const sv = s.arg & 255, ps = (s.arg >> 8) & 15, n = s.arg >> 12;
+          const svs = h("select", { class: "svsel", onchange: () => { const k2 = +svs.value; s.arg = skipArg(k2, Math.max(0, S.servos.servos[k2].pos.findIndex(q => q[0])), n); draw(); send(); } },
+            SV.used().map(x => h("option", { value: x.i, selected: x.i === sv }, x.name)));
+          const pss = h("select", { class: "svsel", onchange: () => { s.arg = skipArg(sv, +pss.value, n); send(); } },
+            (S.servos?.servos[sv]?.pos || []).map(([pn], j) => pn ? h("option", { value: j, selected: j === ps }, pn) : null));
+          const nIn = h("input", { type: "text", inputmode: "numeric", class: "num", value: n, title: t("ctl.skip.n.tip"), onchange: () => { const v = Math.max(1, Math.min(15, parseInt(nIn.value) || 1)); nIn.value = v; s.arg = skipArg(sv, ps, v); send(); } });
+          return h("div", { class: "mrow skip", title: t("ctl.skip.tip") }, h("span", { class: "mut small" }, k + 1), op, svs, h("span", { class: "mut small" }, t("ctl.skip.if")), pss,
+            h("span", { class: "mut small" }, t("ctl.skip.then")), nIn, del());
+        }
         const needsArg = B.ops[s.op] === "wait" || B.ops[s.op] === "beep";
         if (B.ops[s.op] === "servo") {
           const sv = s.arg & 255, ps = s.arg >> 8;
@@ -1359,7 +1386,7 @@ async function applyBackup(b, partial = false) {
     if (c.name) await rx(`/servocfg?s=${s}&name=${c.name}&role=${c.role}&boot=${c.boot}&lo=${c.lo}&hi=${c.hi}&ms=${c.ms}`);
   }
   for (let i = 0; i < 16; i++) if (i !== 12 && i !== 13) { const v = b.binds.map[i] || [0, 0, 0, 0]; await rx(`/bind?b=${i}&a=${v[0]}&s=${v[1]}&p=${v[2]}&q=${v[3]}`); }
-  for (let i = 0; i < b.binds.macros.length; i++) await rx(`/macro?i=${i}&d=${b.binds.macros[i]}`);
+  for (let i = 0; i < b.binds.macros.length; i++) await rx(`/macro?i=${i}&d=${b.binds.macros[i]}` + (b.binds.names && S.desc.binds.ops.includes("skip") ? `&name=${b.binds.names[i] || ""}` : ""));
   const have = new Set(S.slots.slots.map(s => s.i));
   // a backup from newer firmware may start a path with the start-pose step (op 9);
   // firmware without "pose" would refuse the whole path, so drop the step there

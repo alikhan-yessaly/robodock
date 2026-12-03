@@ -118,12 +118,18 @@ its `boot` position. Changes apply at once; `/save` keeps them.
 
 ### Button bindings and macros
 
+A new robot comes with two example macros: GRAB (macro 1, on R1: with the arm at
+DOWN it dips, closes the gripper and rises back; otherwise it only closes) and
+RELEASE (gripper OPEN). Bindings saved by older firmware are kept; buttons on the
+built-in `grab` action move to the GRAB macro.
+
 | Request | Reply |
 | --- | --- |
-| `/binds` | `{"map":[[action, servo, position, position2] x16],"macros":["hex",x4]}` |
+| `/binds` | `{"map":[[action, servo, position, position2] x16],"macros":["hex",x4],"names":["GRAB",x4]}` |
 | `/bind?b=0..15&a=ACTION&s=&p=&q=` | bind a button now; `servo_go` uses `s`, `p`; `servo_toggle` flips `s` between `p` and `q`; 403 for the fixed buttons (triangle = activate, circle = emergency stop, LOM rules) |
 | `/bind?defaults=1` | default layout |
-| `/macro?i=0..3&d=HEX` | set a macro: 6 hex digits per step (op, arg low byte, arg high byte), up to 8 steps. `servo`: low = servo, high = position; `wait` / `beep`: ms |
+| `/macro?i=0..3&d=HEX` | set a macro: 6 hex digits per step (op, arg low byte, arg high byte), up to 12 steps. `servo`: low = servo, high = position; `wait` / `beep`: ms; `skip`: low = servo, high = position \| n << 4 (if the servo is not at that position, skip the next n steps). An empty `d` clears the macro and its name |
+| `/macro?i=0..3&name=NAME` | name it: A-Z 0-9 _, up to 8 (empty: no name). Paths find macros by name |
 | `/macro?i=0..3&run=1` | try it now; 409 unless the robot is driving (free play / teleop) |
 
 Button bits (also in `/status` `btns`): 0 select, 1 L3, 2 R3, 3 start, 4 up,
@@ -169,6 +175,7 @@ Names are at most 15 characters.
 | 7 | follow (follow the line) | distance limit mm | steering gain, 0.1 power per error unit (0 = 8.0) |
 | 8 | turn power for the turns that follow | power 0..100 (0 = `turn_speed`) | |
 | 9 | start pose (the robot ignores it) | start x mm (field) | start y mm (field); `speed` = heading ÷ 2 (floor), flags = the odd degree |
+| 10 | run controller macro | macro 0..3 | — (each step waits; then the last servo it moved) |
 
 Coordinates and headings are in the start frame: where the robot stood when
 the program was activated, x forward, y left.
@@ -222,12 +229,12 @@ without it the path is drawn from that browser's current start.
   "servos": {"n":4, "positions":6, "name":8, "roles":["none","gripper","arm"],
              "role_pos":{"gripper":["OPEN","CLOSED"],"arm":["UP","DOWN","DIP","ASCEND"]}},
   "slots": {"n":8, "steps":40, "name":15,
-            "ops":["move","servo","grab","wait","face","arc","until","follow","tpow","pose"],
+            "ops":["move","servo","grab","wait","face","arc","until","follow","tpow","pose","macro"],
             "flags":{"rev":1,"nowait":2,"flow":4,"angle":8},
             "until":["dist","color","line","junction"]},
   "binds": {"buttons":["select",...], "fixed":{"triangle":"activate","circle":"estop"},
             "actions":["none","servo_go","servo_toggle","grab",...],
-            "ops":["end","servo","grab","wait","beep"], "macros":4, "steps":8}
+            "ops":["end","servo","grab","wait","beep","skip"], "macros":4, "steps":12}
 }
 ```
 
