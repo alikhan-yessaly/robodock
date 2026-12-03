@@ -1,9 +1,9 @@
 // First-run guide: a small checklist card. Steps tick themselves when app.js
 // calls done(id); each can also be ticked by hand. Progress lives in
 // localStorage (via the app's store, which swallows storage errors).
-const STEPS = ["install", "connect", "spin", "example", "play"];
+const STEPS = ["install", "connect", "spin", "calibrate", "example", "play"];
 
-export function initGuide({ h, t, store, actions }) {
+export function initGuide({ h, t, store, actions, onChange }) {
   const root = h("aside", { class: "guide", id: "guide", "aria-label": t("guide.title"), hidden: true });
   document.body.append(root);
   const load = () => { const g = store.get("guide", null); return g && typeof g === "object" ? g : {}; };
@@ -19,6 +19,7 @@ export function initGuide({ h, t, store, actions }) {
 
   function render() {
     root.hidden = !visible();
+    onChange?.();
     if (root.hidden) return;
     const n = STEPS.filter(s => g.done[s]).length;
     root.classList.toggle("min", !!g.min);
@@ -46,6 +47,9 @@ export function initGuide({ h, t, store, actions }) {
     // a robot was connected over BLE/USB: not a new user any more next visit
     paired() { if (!store.get("paired", 0)) store.set("paired", 1); },
     open() { g.dismissed = false; g.reopened = true; g.min = false; save(g); render(); },
+    toggle() { if (visible()) dismiss(); else this.open(); },
+    shown: () => visible(),
+    progress: () => [STEPS.filter(s => g.done[s]).length, STEPS.length],
     render,
   };
 }

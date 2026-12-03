@@ -35,7 +35,7 @@ namespace {
     { "pid_sync_p", SP, 0,   1000, 3 },
     { "pid_sync_i", SI, 0,   1000, 3 },
     { "pid_sync_d", SD, 0,   1000, 3 },
-    { "arc_k",      40, 10,  100, 0 },
+    { "arc_k",      53, 10,  100, 0 },   // arc test, robot ADDD 2026-12-03
     { "flow_ramp",  60,  5,  200, 0 },
     { "flow_kp",   150,  0, 1000, 2 },
     { "arc_kp",    200,  0, 1000, 2 },
@@ -57,8 +57,8 @@ namespace {
     // about 3.5 V a cell: roughly 15 % left, time to swap or charge.
     { "batt_warn",  700, 0, 1500, 2, 0 },
     // Measured on robot ADDD: the overrun grows about linearly with power above ~18
-    // (4 mm at 30, 11 at 50, 19 at 75). 0 = no correction (set it from test straight).
-    { "stop_mm",      0, 0,  100, 0, 0 },
+    // (4 mm at 30, 11 at 50, 19 at 75). 0 = no correction; Setup > Calibration measures it.
+    { "stop_mm",     11, 0,  100, 0, 0 },   // taped on robot ADDD 2026-12-03
     // A hard brake from power 75 locks the wheels and the robot twists ~4 deg (ADDD);
     // 100 mm lands 75 and 50 within ~4 mm by tape, 60 left 75 about 12 mm long.
     { "soft_mm",    100, 0,  300, 0, 0 },

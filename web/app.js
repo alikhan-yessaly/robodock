@@ -497,12 +497,18 @@ function updateToolbar() {
 // ------------------------------------------------------------------ status bar
 function renderStatus() {
   const s = S.status, sb = $("statusbar");
+  if (!sb) return;
+  const [gn, gt] = guide?.progress?.() || [0, 0];   // ?.(): a stale cached guide.js must not break the bar
+  const gBtn = guide?.toggle ? h("button", { class: "sb-btn" + (guide.shown() ? " on" : ""), "aria-pressed": guide.shown(), title: t("guide.title"),
+    onclick: () => guide.toggle() }, `☑ ${t("guide.short")} ${gn}/${gt}`) : "";
   if (S.state !== "on") {
-    sb.replaceChildren(h("span", {}, S.state === "off" ? t("sb.off") : S.state === "pair" ? t("robot.pair.title") : t("tb.connecting")),
+    sb.replaceChildren(gBtn, h("span", {}, S.state === "off" ? t("sb.off") : S.state === "pair" ? t("robot.pair.title") : t("tb.connecting")),
       h("span", { class: "grow" }), h("span", {}, t("sb.local")));
     return;
   }
-  sb.replaceChildren(
+  const calNeeded = S.link.kind !== "demo" && pv("stop_mm") && !calibrated();
+  sb.replaceChildren(gBtn,
+    calNeeded ? h("button", { class: "sb-btn warn", title: t("cal.needed.h"), onclick: openCalibration }, t("cal.needed")) : "",
     h("span", { class: "oled-line" }, (s?.oled || []).filter(Boolean).slice(0, 3).join("  ·  ")),
     h("span", { class: "grow" }),
     s?.low ? h("span", { class: "bad" }, t("robot.battwarn")) : s?.batt < 6 ? h("span", { class: "bad" }, t("robot.lowbatt")) : "",
@@ -716,7 +722,9 @@ function calTest(id, o) {     // o: { title, lead, query(), before?(), after?(),
     if (!running || !tt || tt[1] !== id || tt[0] === seq) return;
     seq = tt[0]; done();
     const raw = tt[2] || "";
-    out.replaceChildren(...(/^stopped/.test(raw) ? [h("p", {}, t("arc.stopped"))] : o.result(kvs(raw))));
+    if (/^stopped/.test(raw)) { out.replaceChildren(h("p", {}, t("arc.stopped"))); return; }
+    out.replaceChildren(...o.result(kvs(raw)));
+    if (o.mark) calDone(o.mark);
   };
   return h("div", { class: "cal" }, h("h4", {}, o.title), h("p", { class: "mut small" }, o.lead), ...(o.extra || []), h("div", { class: "row" }, start, stop), out);
 }
@@ -736,6 +744,22 @@ function useValue(k, raw) {
     } }, t("cal.use", { k: pname(k), v: txt })),
     h("small", { class: "mut" }, t(setup ? "cal.restart" : "arc.save")));
 }
+// Which robots this browser has calibrated (by name), and which steps: the
+// status bar nudges until wheel, track and stopping are done for the robot.
+const CAL_NEED = ["wheel", "track", "stop"];
+const robotName = () => S.link?.hello?.name || S.link?.name || "";
+const calibrated = () => { const c = store.get("calibrated", {})?.[robotName()] || {}; return CAL_NEED.every(k => c[k]); };
+function calDone(step) {
+  const all = store.get("calibrated", {}) || {}, n = robotName();
+  all[n] = { ...(all[n] || {}), [step]: Date.now() };
+  store.set("calibrated", all);
+  if (calibrated()) guide?.done("calibrate");
+  renderStatus();
+}
+function openCalibration() {
+  showPanel("setup", true);
+  requestAnimationFrame(() => document.getElementById("cal")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+}
 function calibration() {
   const mm = x => Math.round(x) + " mm";
   // 1. wheel size: drive 500 mm slowly, the user measures the real distance
@@ -748,16 +772,16 @@ function calibration() {
     wheelOut.replaceChildren(useValue("cal_wheel", pget("cal_wheel") * r / lastEnc));
   };
   real.oninput = wheelCalc;
-  const wheel = calTest("straight", { title: "1 · " + t("cal.wheel.t"), lead: t("cal.wheel.h"), query: () => "a=500&b=30",
+  const wheel = calTest("straight", { mark: "wheel", title: "1 · " + t("cal.wheel.t"), lead: t("cal.wheel.h"), query: () => "a=500&b=30",
     result: v => { lastEnc = v.enc_mm; real.value = ""; wheelOut.replaceChildren(); return [h("p", {}, t("cal.wheel.res", { e: mm(v.enc_mm) })),
       h("div", { class: "row" }, h("label", { class: "small" }, t("cal.wheel.real"), " ", real, " mm")), wheelOut]; } });
   // 2. track width: spin 3 turns, gyro angle vs wheel travel
-  const track = calTest("spin", { title: "2 · " + t("cal.track.t"), lead: t("cal.track.h"), query: () => "a=3&b=40",
+  const track = calTest("spin", { mark: "track", title: "2 · " + t("cal.track.t"), lead: t("cal.track.h"), query: () => "a=3&b=40",
     result: v => v.track > 0 ? [h("p", {}, t("cal.track.res", { tr: mm(v.track), deg: Math.round(Math.abs(v.turned)) })), useValue("cal_track", v.track * 10)]
       : [h("p", {}, t("cal.none"))] });
   // 4. stopping overrun: 500 mm at power 50 with a hard stop (soft stop off for this run)
   let soft = null;
-  const stopT = calTest("straight", { title: "4 · " + t("cal.stop.t"), lead: t("cal.stop.h"), query: () => "a=500&b=50",
+  const stopT = calTest("straight", { mark: "stop", title: "4 · " + t("cal.stop.t"), lead: t("cal.stop.h"), query: () => "a=500&b=50",
     before: async () => { soft = pget("soft_mm"); if (soft) await rx("/set?k=soft_mm&v=0"); },
     after: () => { if (soft) rx(`/set?k=soft_mm&v=${soft}`); soft = null; },
     result: v => { const over = v.enc_mm - 500; return [h("p", {}, t("cal.stop.res", { e: mm(v.enc_mm), o: (over > 0 ? "+" : "") + Math.round(over) })),
@@ -767,8 +791,10 @@ function calibration() {
     result: v => { const past = -v.err, ts = pget("turn_speed");
       return [h("p", {}, t("cal.turn.res", { d: past.toFixed(1), s: v.time?.toFixed(2) ?? "?" })),
         Math.abs(past) > 2 && ts > 20 ? h("div", {}, h("p", { class: "mut" }, t("cal.turn.slow")), useValue("turn_speed", ts - 5)) : h("p", { class: "mut" }, t("cal.turn.ok"))]; } });
-  return section(t("cal.title"), h("p", { class: "mut small" }, t("cal.lead")), wheel, track,
+  const sec = section(t("cal.title"), h("p", { class: "mut small" }, t("cal.lead")), wheel, track,
     h("div", { class: "cal" }, h("h4", {}, "3 · " + t("arc.title")), arcTest(null)), stopT, turn);
+  sec.id = "cal";
+  return sec;
 }
 
 // ---- Tuning: live settings
@@ -1562,15 +1588,17 @@ window.addEventListener("resize", () => {
 
 document.body.classList.toggle("panel-open", !!UI.panel && !narrow());
 renderAll();
-guide = initGuide({ h, t, store, actions: {
+guide = initGuide({ h, t, store, onChange: () => renderStatus(), actions: {
   install: installDialog,
   connect: () => showPanel("robot", true),
   spin: () => showPanel("setup", true),
+  calibrate: openCalibration,
   example: loadExample,
   play: () => { if (!map) return; map.play(); guide.done("play"); },
 } });
 // the map's own Play button (field.js) is not wrapped: tick on click
 document.addEventListener("click", e => { if (e.target.closest('[data-el="play"]')) guide?.done("play"); });
+renderStatus();   // the checklist button
 buildMap();
 if (location.hash) route();
 else if (!store.get("welcomed", 0)) welcomeDialog();

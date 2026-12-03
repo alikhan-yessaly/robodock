@@ -153,6 +153,9 @@ body.panel-open .panel { display: flex; }
 .insp-body { overflow: auto; padding: 10px 12px 24px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
 .statusbar { display: flex; align-items: center; gap: 14px; padding: 0 12px; height: 26px; font: .74rem var(--mono); color: var(--mut);
   background: var(--panel); border-top: 1px solid var(--line); flex: none; white-space: nowrap; overflow: hidden; }
+.statusbar .sb-btn { font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; height: 18px; cursor: pointer; flex: none; }
+.statusbar .sb-btn:hover, .statusbar .sb-btn.on { color: var(--fg); border-color: var(--mut); }
+.statusbar .sb-btn.warn { color: var(--warn); border-color: currentColor; }
 .statusbar .oled-line { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 
 /* menus, dialogs, toast */
