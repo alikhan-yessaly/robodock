@@ -115,7 +115,8 @@ static bool waitDrive(AbortFn abort) {
   return true;
 }
 
-static float targetYaw = 0;
+static float targetYaw = 0;    // held heading, in heading() terms
+static float yawOffset = 0;    // heading() = board yaw + yawOffset
 
 static float wrap180(float a) {
   while (a > 180) a -= 360;
@@ -123,26 +124,36 @@ static float wrap180(float a) {
   return a;
 }
 
+// The motor board (STM32 fw 6.00) zeroes its IMU yaw whenever a MoveGyro* or
+// TurnGyro command starts, so the target it steers to is really relative to
+// the heading at that moment. Zero it ourselves first (so boards that don't
+// do this behave the same), keep heading() continuous with the offset, and
+// send the held heading relative to here.
+static int boardTarget() {
+  float h = Drive::heading();
+  MiniR4.Motion.resetIMUValues();
+  yawOffset = h;
+  return (int)lroundf(wrap180(targetYaw - h));
+}
+
 void Drive::resetHeading() { targetYaw = heading(); }
 int Drive::targetHeading() { return (int)lroundf(targetYaw); }
 void Drive::shiftTarget(float yawDeg) { targetYaw = wrap180(targetYaw + yawDeg); }
 
 bool Drive::forwardDegs(int speed, int degrees, AbortFn abort) {
-  MiniR4.DriveDC.MoveGyroDegs(speed, targetHeading(), abs(degrees), true, true);
+  MiniR4.DriveDC.MoveGyroDegs(speed, boardTarget(), abs(degrees), true, true);
   return waitDrive(abort);
 }
 
 bool Drive::forwardTime(int speed, float seconds, AbortFn abort) {
-  MiniR4.DriveDC.MoveGyroTime(speed, targetHeading(), seconds, true, true);
+  MiniR4.DriveDC.MoveGyroTime(speed, boardTarget(), seconds, true, true);
   return waitDrive(abort);
 }
 
 bool Drive::turn(int speed, int degrees, bool pivot, AbortFn abort) {
-  // TODO(hardware): check how the lower controller handles targets that
-  // cross +-180; the library accepts -360..360.
   targetYaw = wrap180(targetYaw + degrees);
   // mode 0 = single wheel, 1 = both wheels (spin in place)
-  MiniR4.DriveDC.TurnGyro(abs(speed), targetHeading(), pivot ? 1 : 0, true, true);
+  MiniR4.DriveDC.TurnGyro(abs(speed), boardTarget(), pivot ? 1 : 0, true, true);
   return waitDrive(abort);
 }
 
@@ -154,7 +165,7 @@ void Drive::resetCounter() {
 long Drive::encoderDegs() { return MiniR4.DriveDC.getDegrees(); }
 long Drive::leftDegs() { return Cal::encL() * motorDegs(Ports::motL); }
 long Drive::rightDegs() { return Cal::encR() * motorDegs(Ports::motR); }
-float Drive::heading() { return MiniR4.Motion.getEuler(MiniR4Motion::AxisType::Yaw); }
+float Drive::heading() { return wrap180(MiniR4.Motion.getEuler(MiniR4Motion::AxisType::Yaw) + yawOffset); }
 
 // ===========================================================================
 // Gripper and Arm: the servos with those roles (servos.h), found by role and
