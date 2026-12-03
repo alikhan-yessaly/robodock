@@ -96,7 +96,18 @@ async function connect(kind) {
     let l;
     if (kind === "demo") l = new DemoLink(new DemoRobot());
     else if (kind === "usb") l = await UsbLink.pick();
-    else l = await BleLink.pick();
+    else {
+      // Bluetooth: the robot this browser used last, without the picker (Chrome
+      // remembers it). If it can't be reached, forget it, so the next Connect
+      // opens the picker: the picker needs a fresh click, it can't follow a wait.
+      const last = store.get("lastRobot", "");
+      if (last) {
+        try { l = await BleLink.known(last); }
+        catch (e) { store.set("lastRobot", ""); throw new Error(t("robot.last.fail", { n: last })); }
+        if (!l) store.set("lastRobot", "");
+      }
+      if (!l) l = await BleLink.pick();
+    }
     attach(l);
     await afterLink();
   } catch (e) {
@@ -126,6 +137,7 @@ async function afterLink() {
   }
   S.state = "on";
   S.lastOk = Date.now();
+  if (S.link.kind === "ble") store.set("lastRobot", S.link.name);
   if (S.backTo && UI.panel === "robot") showPanel(S.backTo);
   S.backTo = null;
   if (S.link.kind !== "demo") guide?.paired();
@@ -150,6 +162,7 @@ async function loadServos() {
 }
 function disconnect() {
   clearTimeout(S.pollT);
+  if (S.link?.kind === "ble") store.set("lastRobot", "");   // chose to leave it: the next Connect asks which robot
   if (S.link) S.link.close();
   Object.assign(S, { link: null, state: "off", desc: null, params: null, status: null, binds: null, slots: null, servos: null });
   $("demoBanner").hidden = true;

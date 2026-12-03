@@ -69,14 +69,19 @@ export class BleLink extends Base {
     await l.open();
     return l;
   }
-  // Chrome with getDevices (behind a flag in some versions): no picker at all.
+  // A robot this site connected before, without the picker (Chrome's getDevices;
+  // null when the browser has none or forgot it). Throws if it doesn't answer in 10 s.
   static async known(name) {
     if (!navigator.bluetooth?.getDevices) return null;
     const ds = await navigator.bluetooth.getDevices();
     const d = ds.find(x => x.name === name);
     if (!d) return null;
     const l = new BleLink(d);
-    await l.open();
+    let timer;
+    try {
+      await Promise.race([l.open(), new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("timeout")), 10000); })]);
+    } catch (e) { l.close(); throw e; }      // robot off or out of range
+    finally { clearTimeout(timer); }
     return l;
   }
   constructor(dev) {
