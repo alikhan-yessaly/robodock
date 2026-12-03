@@ -145,7 +145,19 @@ export class DemoRobot {
       case "/stop": this.st.state = "READY"; return this.ok();
       case "/reboot": this.authed = false; return this.ok("OK rebooting");
       case "/unpair": return this.ok();
-      case "/btn": return this.ok();
+      case "/btn": {   // like the robot: DOWN = next program, UP = free play; DOWN while driving = back
+        const b = this.arg(q, "b"), st = this.st;
+        if (st.state === "READY" && b === "down") st.sel = (st.sel + 1) % this.params.autos.length;
+        else if (st.state === "READY" && b === "up") st.state = "FREE PLAY";
+        else if (st.state !== "READY" && b === "down") st.state = "READY";
+        return this.ok();
+      }
+      case "/run":
+        if (this.st.state === "READY") {
+          if (this.st.sel === 0) this.st.state = "FREE PLAY";
+          else { this.st.state = "AUTO"; setTimeout(() => { this.st.state = "READY"; }, 3000); }
+        }
+        return this.ok();
       case "/test": {   // straight/spin/turn: plausible numbers for the calibration steps
         const CANNED = {
           straight: (mm, sp) => `cmd_mm=${mm} enc_mm=${Math.round(mm * 1.01 + (sp > 40 ? 11 : 2))} side_mm=3 hdg_err=0.4 time=${(mm / (sp * 6)).toFixed(2)}`,

@@ -554,10 +554,32 @@ function renderStatus() {
   sb.replaceChildren(gBtn,
     calNeeded ? h("button", { class: "sb-btn warn", title: t("cal.needed.h"), onclick: openCalibration }, t("cal.needed")) : "",
     h("span", { class: "oled-line" }, (s?.oled || []).filter(Boolean).slice(0, 3).join("  ·  ")),
+    ...robotKeys(s),
     h("span", { class: "grow" }),
     s?.low ? h("span", { class: "bad" }, t("robot.battwarn")) : s?.batt < 6 ? h("span", { class: "bad" }, t("robot.lowbatt")) : "",
     h("span", { class: unsaved() ? "warn" : "" }, unsaved() ? t("sb.unsaved") : t("sb.saved")),
     h("span", {}, S.link.kind === "ble" ? "Bluetooth" : S.link.kind === "usb" ? "USB" : t("sb.demo")));
+}
+
+// The robot's own UP / DOWN buttons and the controller's START, from the site
+// (training without a controller). The robot ORs a site press into its real
+// button for one check (UI::upPressed), so the real buttons keep working.
+function robotKeys(s) {
+  const st = s?.state;
+  if (!st || s.busy) return [];
+  const press = async (url, ok) => {
+    const r = await rx(url);
+    if (r.code !== 200) { toast(r.body, true); return; }
+    if (ok) toast(ok);
+    setTimeout(poll, 300);   // show the new state soon
+  };
+  const key = (label, tip, url, cls = "", ok) => h("button", { class: "sb-btn " + cls, title: tip, onclick: () => press(url, ok) }, label);
+  if (st === "READY") return [
+    key("▲ UP", t("keys.up.ready"), "/btn?b=up"),
+    key("▼ DOWN", t("keys.down.ready"), "/btn?b=down"),
+    key("▶ " + t("keys.start"), t("keys.start.tip"), "/run", "go")];
+  if (st === "FREE PLAY" || st === "TELEOP") return [key("▼ DOWN", t("keys.down.drive"), "/btn?b=down")];
+  return [];
 }
 
 // ------------------------------------------------------------------ rail and panels
