@@ -1275,7 +1275,14 @@ async function applyBackup(b, partial = false) {
   for (let i = 0; i < 16; i++) if (i !== 12 && i !== 13) { const v = b.binds.map[i] || [0, 0, 0, 0]; await rx(`/bind?b=${i}&a=${v[0]}&s=${v[1]}&p=${v[2]}&q=${v[3]}`); }
   for (let i = 0; i < b.binds.macros.length; i++) await rx(`/macro?i=${i}&d=${b.binds.macros[i]}`);
   const have = new Set(S.slots.slots.map(s => s.i));
-  for (const s of b.slots) { await sendSlot(s.i, unhex(s.d), s.name); have.delete(s.i); }
+  // a backup from newer firmware may start a path with the start-pose step (op 9);
+  // firmware without "pose" would refuse the whole path, so drop the step there
+  const pose = S.desc?.slots?.ops?.includes("pose");
+  for (const s of b.slots) {
+    let d = unhex(s.d);
+    if (!pose && d[0] === 9) d = d.subarray(7);
+    await sendSlot(s.i, d, s.name); have.delete(s.i);
+  }
   if (!partial) for (const i of have) await rx(`/slot?i=${i}&clear=1`);
   if (!partial) await rx(`/match?on=${b.match ? 1 : 0}`);
   await rx("/save");
