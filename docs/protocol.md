@@ -168,6 +168,7 @@ Names are at most 15 characters.
 | 6 | until (drive straight until a sensor triggers) | distance limit mm | condition value (see below) |
 | 7 | follow (follow the line) | distance limit mm | steering gain, 0.1 power per error unit (0 = 8.0) |
 | 8 | turn power for the turns that follow | power 0..100 (0 = `turn_speed`) | |
+| 9 | start pose (the robot ignores it) | start x mm (field) | start y mm (field); `speed` = heading ÷ 2 (floor), flags = the odd degree |
 
 Coordinates and headings are in the start frame: where the robot stood when
 the program was activated, x forward, y left.
@@ -205,6 +206,11 @@ sends one before a point whose turn power differs from the point before it.
 Firmware older than this op refuses the whole path (unknown op), so the site
 warns when the connected robot doesn't list `tpow` in `/describe` `slots.ops`.
 
+**start pose** (op 9) is first in a path the site sends, when the robot lists
+`pose` in `ops` and the path has room for it. The robot skips it. A browser that
+didn't draw the path uses it to put the path back where it starts on the field;
+without it the path is drawn from that browser's current start.
+
 ## /describe
 
 ```json
@@ -216,7 +222,7 @@ warns when the connected robot doesn't list `tpow` in `/describe` `slots.ops`.
   "servos": {"n":4, "positions":6, "name":8, "roles":["none","gripper","arm"],
              "role_pos":{"gripper":["OPEN","CLOSED"],"arm":["UP","DOWN","DIP","ASCEND"]}},
   "slots": {"n":8, "steps":40, "name":15,
-            "ops":["move","servo","grab","wait","face","arc","until","follow","tpow"],
+            "ops":["move","servo","grab","wait","face","arc","until","follow","tpow","pose"],
             "flags":{"rev":1,"nowait":2,"flow":4,"angle":8},
             "until":["dist","color","line","junction"]},
   "binds": {"buttons":["select",...], "fixed":{"triangle":"activate","circle":"estop"},

@@ -3,7 +3,7 @@
 // (install, match mode, help) sit around it. No reloads, so a Bluetooth robot
 // picked once stays connected and reconnects without the picker.
 import { t, LANGS, getLang, setLang } from "./i18n.js";
-import { fieldEditor, planSteps, newPlan, stepsToPlan, POSES, mirrorPlan, planSide, setMotion } from "./field.js";
+import { fieldEditor, planSteps, newPlan, stepsToPlan, POSES, mirrorPlan, planSide, setMotion, poseStep, splitPose } from "./field.js";
 import { BleLink, UsbLink, DemoLink, Keys, login, startPairing, finishPairing } from "./link.js";
 import { DemoRobot } from "./demo.js";
 import { initGuide } from "./guide.js";
@@ -171,7 +171,7 @@ const unsaved = () => on() && S.status && S.status.psaved === false;
 window.addEventListener("beforeunload", e => { if (unsaved()) { e.preventDefault(); e.returnValue = ""; } });
 
 // ------------------------------------------------------------------ paths (data)
-const OPS = ["move", "servo", "grab", "wait", "face", "arc", "until", "follow", "tpow"];
+const OPS = ["move", "servo", "grab", "wait", "face", "arc", "until", "follow", "tpow", "pose"];
 // Which sensors the connected robot has working (status.ok lists only fitted ones); null: no robot, anything goes.
 const sensorsNow = () => (on() && S.status ? { laser: !!S.status.ok?.laser, color: !!S.status.ok?.color, line: !!S.status.ok?.line } : null);
 const sensorSig = () => { const x = sensorsNow(); return x ? `${+x.laser}${+x.color}${+x.line}` : ""; };
@@ -262,9 +262,10 @@ function renamePath() {
 const saveFile = () => download((draft.name || "path") + ".json", JSON.stringify({ robodock_path: 1, name: draft.name, plan: draft.plan, steps: draft.steps }, null, 1));
 async function openSlot(i) {
   const s = await rj("/slot?i=" + i);
-  const ex = lib.find(p => p.slot === i && p.name === s.name && JSON.stringify(p.steps) === JSON.stringify(decodeSteps(unhex(s.d))));
+  const [start, steps] = splitPose(decodeSteps(unhex(s.d)));   // start: where it was drawn (newer sites)
+  const ex = lib.find(p => p.slot === i && p.name === s.name && JSON.stringify(p.steps) === JSON.stringify(steps));
   if (ex) return openPath(ex);
-  const p = asPath(s.name, decodeSteps(unhex(s.d)), null, draft.plan.start); p.slot = i;
+  const p = asPath(s.name, steps, null, start || draft.plan.start); p.slot = i;
   openPath(p);
 }
 // The robot's program menu: Manual drive, the used slots in slot order, Match no auto.
@@ -289,7 +290,9 @@ async function sendTo(i) {
   const u = S.slots?.slots.find(s => s.i === i);
   if (u && u.name !== draft.name && !confirm(t("paths.replace.ask", { n: u.name, s: i + 1 }))) return;
   try {
-    await sendSlot(i, encodeSteps(draft.steps), draft.name || "Path");
+    // the start pose goes first when the robot knows the op and there is room for it
+    const withPose = S.desc?.slots?.ops?.includes("pose") && draft.steps.length < (S.desc.slots.steps || 40);
+    await sendSlot(i, encodeSteps(withPose ? [poseStep(draft.plan.start), ...draft.steps] : draft.steps), draft.name || "Path");
     draft.slot = i; keepLib();
     S.slots = await rj("/slots"); S.params = await rj("/params");
     renderToolbar(); renderPanel();
