@@ -84,6 +84,7 @@ export class BleLink extends Base {
     this.dev = dev;
     this.name = dev.name;
     this.closing = false;
+    this.retrying = false;
     dev.addEventListener("gattserverdisconnected", () => this.dropped());
   }
   async open() {
@@ -92,20 +93,39 @@ export class BleLink extends Base {
     this.rx = await s.getCharacteristic(RX);
     const tx = await s.getCharacteristic(TX);
     await tx.startNotifications();
+    // one listener only: a reconnect must not feed each reply in twice
+    if (this.tx && this.onTx) this.tx.removeEventListener("characteristicvaluechanged", this.onTx);
     const dec = new TextDecoder();
-    tx.addEventListener("characteristicvaluechanged", e => this.replies.push(dec.decode(e.target.value)));
+    this.onTx = e => this.replies.push(dec.decode(e.target.value));
+    this.tx = tx;
+    tx.addEventListener("characteristicvaluechanged", this.onTx);
+    this.replies.acc = "";
   }
   async send(line) {
     const b = new TextEncoder().encode(line);
     for (let i = 0; i < b.length; i += 180) await this.rx.writeValueWithoutResponse(b.slice(i, i + 180));
   }
+  // Lost the robot (it restarted, or went out of range): keep trying without the
+  // picker. A retry counts only when the robot answers again (onBack logs in);
+  // a link that connects while the robot is still booting is dropped and tried again.
   async dropped() {
-    if (this.closing) return;
+    if (this.closing || this.retrying) return;
+    this.retrying = true;
     this.onDrop?.();
-    for (let i = 0; i < 40 && !this.closing; i++) {       // ~80 s of retries, no picker
-      await new Promise(r => setTimeout(r, 2000));
-      try { await this.open(); this.onBack?.(); return; } catch (e) { /* robot still off */ }
-    }
+    try {
+      for (let i = 0; i < 60 && !this.closing; i++) {     // ~2 min of retries
+        await new Promise(r => setTimeout(r, 2000));
+        try { await this.open(); await this.onBack?.(); return; }
+        catch (e) { try { this.dev.gatt.disconnect(); } catch (e2) {} }   // still booting: start over
+      }
+    } finally { this.retrying = false; }
+  }
+  // The link is up but the robot doesn't answer (it restarted under a link the
+  // radio kept): drop it and reconnect.
+  reconnect() {
+    if (this.closing || this.retrying) return;
+    try { this.dev.gatt.disconnect(); } catch (e) {}
+    this.dropped();      // in case no disconnect event comes
   }
   close() { this.closing = true; try { this.dev.gatt.disconnect(); } catch (e) {} }
 }
