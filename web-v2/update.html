@@ -52,6 +52,9 @@ async function hello() {
 $("connect").onclick = async () => {
   try {
     link = await BleLink.pick();
+    // one reconnect loop at a time (a restart can fire "disconnected" twice,
+    // and a second loop reopening the link invalidates the first one's handles)
+    { const orig = link.dropped.bind(link); let busy = null; link.dropped = () => busy ??= orig().finally(() => { busy = null; }); }
     log("connected to " + link.name);
     if (await login(link) === "pair") {
       const r = await startPairing(link);
@@ -64,7 +67,17 @@ $("connect").onclick = async () => {
     }
     const h = await hello();
     log(`running ${h.ver} build ${h.fw}`);
-    link.onBack = async () => { log("reconnected"); try { await login(link); const h = await hello(); log(`now running ${h.ver} build ${h.fw}`); } catch (e) { log(e.message); } };
+    // After a restart the link reopens by itself; the first try can still hit
+    // characteristics from before, so retry a few times.
+    let back = false;
+    link.onBack = async () => {
+      if (back) return; back = true;
+      for (let i = 0; i < 5; i++) {
+        try { await login(link); const h = await hello(); log(`reconnected: now running ${h.ver} build ${h.fw}`); break; }
+        catch (e) { await new Promise(r => setTimeout(r, 1000)); }
+      }
+      back = false;
+    };
     $("go").disabled = !image;
   } catch (e) { log("error: " + e.message); }
 };

@@ -50,7 +50,7 @@ static void logLine(const char* text) {
 enum Sec : uint8_t { PR_POLL, PR_FAST, PR_SLOW, PR_APPLY, PR_SERVO, PR_OLED, PR_SEND, PR_N };
 static const char* const SEC_NAME[PR_N] = {"poll", "fast", "slow", "apply", "servo", "oled", "send"};
 static uint32_t prMax[PR_N], prSum[PR_N], prCycles = 0, prMs = 0;
-static inline void prAdd(Sec s, uint32_t us) { if (us > prMax[s]) prMax[s] = us; prSum[s] += us; }
+static inline void prAdd(uint8_t s, uint32_t us) { if (us > prMax[s]) prMax[s] = us; prSum[s] += us; }
 static void logLine(const char* text);
 static void prReport(uint32_t nowMs) {
   if (nowMs - prMs < 5000 || !prCycles) return;
