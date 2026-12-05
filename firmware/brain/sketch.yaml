@@ -1,0 +1,12 @@
+# ESP32-S3 brain firmware (Robodock v2). Build: tools/robodock2 build brain
+# USB is the chip's built-in USB serial/JTAG (USBMode=hwcdc): esptool can always
+# reset it into download mode in hardware, so a crashing app never needs the
+# ESP_DOWNLOAD jumper. FlashSize stays 4M (what Arduino's bridge uses) until the
+# bench run confirms the module's 8 MB.
+profiles:
+  brain:
+    fqbn: esp32:esp32:esp32s3:USBMode=hwcdc,CDCOnBoot=cdc,FlashSize=4M,PartitionScheme=default,CPUFreq=240,FlashMode=qio
+    platforms:
+      - platform: esp32:esp32 (3.3.13)
+        platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+default_profile: brain

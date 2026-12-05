@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""robodock2: bench tool for Robodock v2 (ESP32-S3 brain + RA4M1 I/O middleman).
+
+  robodock2 build io|brain|all      compile with arduino-cli (pinned profiles)
+  robodock2 test                    host tests (tests/run.sh)
+  robodock2 listen [--secs N]       decode link frames from a serial port
+  robodock2 io-bench [--secs N]     bench check of the RA4M1 firmware over USB
+
+Serial uses termios on macOS / Linux (no packages needed).
+"""
+import argparse
+import glob
+import os
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import rdlink as L  # noqa: E402
+
+SKETCHES = {"io": "firmware/io", "brain": "firmware/brain"}
+SHARED_LIB = "firmware/shared/RobodockLink"
+
+
+def run(cmd, **kw):
+    print("+", " ".join(cmd), flush=True)
+    return subprocess.run(cmd, cwd=ROOT, **kw)
+
+
+def build(target):
+    out = os.path.join(ROOT, "build", target)
+    os.makedirs(out, exist_ok=True)
+    extra = []
+    if target == "io":
+        # the RA4M1 image is embedded into the brain (M3); export a plain .bin
+        pass
+    r = run(["arduino-cli", "compile", "--profile", target, "--library", os.path.join(ROOT, SHARED_LIB),
+             "--output-dir", out, "--warnings", "default", *extra, os.path.join(ROOT, SKETCHES[target])])
+    if r.returncode:
+        sys.exit(f"build {target} failed")
+    return out
+
+
+def cmd_build(a):
+    for t in (["io", "brain"] if a.target == "all" else [a.target]):
+        build(t)
+
+
+def cmd_test(a):
+    sys.exit(subprocess.run([os.path.join(ROOT, "tests", "run.sh")]).returncode)
+
+
+# ----------------------------------------------------------------------- serial
+class Port:
+    """Raw serial at any baud (USB CDC ignores the baud)."""
+
+    def __init__(self, path, baud=115200):
+        import termios
+        self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        a = termios.tcgetattr(self.fd)
+        a[0] = a[1] = a[3] = 0
+        a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+        speed = getattr(termios, f"B{baud}", termios.B115200)
+        a[4] = a[5] = speed
+        a[6][termios.VMIN] = 0
+        a[6][termios.VTIME] = 0
+        termios.tcsetattr(self.fd, termios.TCSANOW, a)
+        termios.tcflush(self.fd, termios.TCIOFLUSH)
+
+    def read(self, timeout=0.05):
+        import select
+        r, _, _ = select.select([self.fd], [], [], timeout)
+        if not r:
+            return b""
+        try:
+            return os.read(self.fd, 4096)
+        except BlockingIOError:
+            return b""
+
+    def write(self, data):
+        os.write(self.fd, data)
+
+    def close(self):
+        os.close(self.fd)
+
+
+def find_port(a):
+    if a.port:
+        return a.port
+    c = sorted(glob.glob("/dev/cu.usbmodem*") + glob.glob("/dev/ttyACM*"))
+    if not c:
+        sys.exit("no board found: plug it in, or pass --port")
+    return c[0]
+
+
+def cmd_listen(a):
+    p = Port(find_port(a))
+    d = L.Decoder()
+    end = time.time() + a.secs
+    counts = {}
+    while time.time() < end:
+        for f in d.feed(p.read()):
+            name = L.TYPE_NAMES.get(f.type, str(f.type))
+            counts[name] = counts.get(name, 0) + 1
+            if f.type == L.T_HELLO:
+                print("HELLO", L.unpack_hello(f.payload))
+            elif f.type == L.T_STATE and a.verbose:
+                print("STATE", L.unpack_state(f.payload))
+            elif f.type == L.T_LOG:
+                print("LOG", f.payload.decode("utf-8", "replace"))
+            elif f.type == L.T_EVT:
+                print("EVT", L.EVT.unpack(f.payload))
+    print("frames", counts, "errors", d.errors)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--port")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build")
+    b.add_argument("target", choices=["io", "brain", "all"])
+    b.set_defaults(fn=cmd_build)
+    sub.add_parser("test").set_defaults(fn=cmd_test)
+    li = sub.add_parser("listen")
+    li.add_argument("--secs", type=float, default=5)
+    li.add_argument("-v", "--verbose", action="store_true")
+    li.set_defaults(fn=cmd_listen)
+    a = ap.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
