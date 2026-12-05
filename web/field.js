@@ -449,13 +449,14 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   const onServos = () => { if (!root.isConnected) return; P.ck = check(plan); renderSide(); draw(); onChange(plan); };
   SV.onCat(onServos);
   motionSubs.add(() => { if (root.isConnected) onServos(); });
-  const P = { wp: 0, drag: null, hover: null, undo: [], redo: [], ck: null, foot: true, dist: true, play: null, speed: 1 };
+  const P = { wp: 0, drag: null, hover: null, undo: [], redo: [], ck: null, foot: true, dist: true, labels: true, handles: true, focus: true, focused: false,
+              play: null, speed: 1, ins: null, actMenu: null };
   try { Object.assign(P, JSON.parse(localStorage.getItem("robodock.mapview") || "{}")); } catch (e) {}
   if (opts.sensors) sensorsFn = opts.sensors;
   if (opts.ops) opsFn = opts.ops;
   const toolsEl = opts.tools || document.createElement("div"), sideEl = opts.side || document.createElement("div");
   root.classList.add("map"); sideEl.classList.add("map");
-  root.innerHTML = `<div class="map-stage"><canvas></canvas><div class="map-tip"></div></div>`;
+  root.innerHTML = `<div class="map-stage"><canvas></canvas><div class="map-tip"></div><button class="map-focus" hidden></button></div>`;
   toolsEl.innerHTML = `
       <button data-el="play" class="play">${ic("play")}<span>${t("map.play")}</span></button>
       <span class="seg" data-el="speed"><button data-s="1" class="on">1×</button><button data-s="2">2×</button><button data-s="4">4×</button></span>
@@ -474,7 +475,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   const $ = s => { for (const h of hosts) { const e = h.querySelector(`[data-el="${s}"]`); if (e) return e; } return null; };
   const qa = s => hosts.flatMap(h => [...h.querySelectorAll(s)]);
   const canvas = root.querySelector("canvas"), ctx = canvas.getContext("2d"), stage = root.querySelector(".map-stage");
-  const tip = root.querySelector(".map-tip");
+  const tip = root.querySelector(".map-tip"), focusChip = root.querySelector(".map-focus");
 
   // ---------------------------------------------------------------- view
   const VIEW = { min: -0.12, max: F + 0.12 };
@@ -565,13 +566,25 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   const arcMid = g => { const a0 = Math.atan2(g.tIn[1] - g.c[1], g.tIn[0] - g.c[0]) + g.phi / 2; return [g.c[0] + g.r * Math.cos(a0), g.c[1] + g.r * Math.sin(a0)]; };
   const actText = a => a.a === "wait" ? `${actLabel("wait")} ${((+a.ms || 0) / 1000).toFixed(1)}s` : a.a === "face" ? `${actLabel("face")} ${+a.deg || 0}°` : a.a === "servo" ? servoText(a) : isSense(a) ? senseText(a) : actLabel(a.a);
 
+  // What the map shows of point i (and of the leg that drives into it, its arc and its
+  // labels): 1 full, 0 not at all. Focus (a point picked in the side panel) fades the
+  // others; a point hidden with its eye button is left out unless it is the picked one.
+  const focusOn = () => P.focus && P.focused && P.wp > 0 && !P.play;
+  const fade = i => {
+    if (i === P.wp) return 1;
+    if (plan.pts[i]?.hide) return 0;
+    if (!focusOn()) return 1;
+    return i === P.wp - 1 ? 0.5 : 0.15;
+  };
   function draw() {
     if (!staticLayer) return;
     const p = plan, ck = P.ck, px = 1 / scale;
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(staticLayer, 0, 0);
     worldT(ctx);
     const pl = P.play && ck ? ck.samples[P.play.i] : null;
-    ctx.save(); ctx.translate(p.start[0], p.start[1]); ctx.rotate(p.start[2] / DEG); ctx.globalAlpha = pl ? 0.25 : 0.6;
+    focusChip.hidden = !focusOn();
+    if (focusOn()) focusChip.innerHTML = `${esc(t("map.focus.on", { n: P.wp }))} <b>${esc(t("map.focus.all"))}</b>`;
+    ctx.save(); ctx.translate(p.start[0], p.start[1]); ctx.rotate(p.start[2] / DEG); ctx.globalAlpha = pl ? 0.25 : 0.6 * (focusOn() ? 0.4 : 1);
     RG.draw(ctx, D, { px, flag: isRed(p) ? "#e5484d" : "#3b82f6" }); ctx.restore();
     {                                         // start: an arrow out of the robot's front
       const th = p.start[2] / DEG, ux = Math.cos(th), uy = Math.sin(th), x = p.start[0], y = p.start[1];
@@ -581,20 +594,25 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     if (ck) {
       ck.samples.forEach((s, k) => {          // footprint every ~4 cm, always red where something is wrong
         if (!s.bad && (k % 4 || !P.foot)) return;
+        const f = fade(s.leg); if (!s.bad && !f) return;
+        ctx.globalAlpha = s.bad ? Math.max(f, 0.3) : f;
         for (const b of robotBoxes(s.x, s.y, s.th, s.closed, s.arm)) {
           const c = corners(b);
           ctx.strokeStyle = s.bad ? "rgba(239,68,68,0.55)" : "rgba(250,204,21,0.09)"; ctx.lineWidth = px;
           ctx.beginPath(); c.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke();
         }
       });
-      if (P.foot) ck.legs.forEach(leg => {     // in-place turn sweeps
-        if (Math.abs(leg.turn) < 3) return;
+      ctx.globalAlpha = 1;
+      if (P.foot) ck.legs.forEach((leg, i) => {     // in-place turn sweeps
+        if (Math.abs(leg.turn) < 3 || !fade(i)) return;
+        ctx.globalAlpha = fade(i);
         ctx.strokeStyle = "rgba(250,204,21,0.22)"; ctx.lineWidth = px; ctx.setLineDash([3 * px, 3 * px]);
         ctx.beginPath(); ctx.arc(leg.from[0], leg.from[1], RG.sweep(D, leg.arm), 0, 7); ctx.stroke(); ctx.setLineDash([]);
       });
-      p.pts.forEach((q, i) => { const g = ck.geo[i]; if (g) stroke([g.tIn, [q.x, q.y], g.tOut], "rgba(250,204,21,0.25)", 1, [3, 3]); });
+      p.pts.forEach((q, i) => { const g = ck.geo[i]; ctx.globalAlpha = fade(i); if (g && fade(i)) stroke([g.tIn, [q.x, q.y], g.tOut], "rgba(250,204,21,0.25)", 1, [3, 3]); });
       for (let i = 1; i < p.pts.length; i++) {
         const leg = ck.legs[i], b = p.pts[i], hot = P.hover?.leg === i;
+        ctx.globalAlpha = fade(i); if (!ctx.globalAlpha) continue;
         const col = ck.badLegs.has(i) ? "rgba(248,113,113,0.95)" : hot ? "#fff" : b.rev ? BACK_COL : FWD_COL;
         stroke([leg.from, leg.to], col, hot ? 3 : 2, b.rev ? [6, 4] : null);
         if (leg.arcPts) stroke(leg.arcPts, col, hot ? 3 : 2, b.rev ? [6, 4] : null);
@@ -603,17 +621,20 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
           for (const f of [0.3, 0.8]) arrowHead(leg.from[0] + ux * leg.dist * f, leg.from[1] + uy * leg.dist * f, ux, uy, col);
         }
       }
-      ck.legs.forEach(leg => leg.sense.forEach(q => {   // sensor drive: planned limit, dashed magenta
+      ck.legs.forEach((leg, i) => leg.sense.forEach(q => {   // sensor drive: planned limit, dashed magenta
+        ctx.globalAlpha = fade(i); if (!ctx.globalAlpha) return;
         stroke([q.from, q.to], "#e879f9", 2.5, [2, 4]);
         const d = 4 / scale; ctx.fillStyle = "#e879f9";
         ctx.beginPath(); ctx.moveTo(q.to[0] + d, q.to[1]); ctx.lineTo(q.to[0], q.to[1] + d); ctx.lineTo(q.to[0] - d, q.to[1]); ctx.lineTo(q.to[0], q.to[1] - d); ctx.fill();
       }));
       p.pts.forEach((q, i) => {               // radius handle at the middle of each arc
-        const g = ck.geo[i]; if (!g) return;
+        const g = ck.geo[i]; if (!g || !P.handles || !fade(i)) return;
+        ctx.globalAlpha = fade(i);
         const [hx, hy] = arcMid(g), d = 5 / scale;
         ctx.fillStyle = P.hover?.arc === i ? "#fff" : "#67e8f9";
         ctx.beginPath(); ctx.moveTo(hx + d, hy); ctx.lineTo(hx, hy + d); ctx.lineTo(hx - d, hy); ctx.lineTo(hx, hy - d); ctx.fill();
       });
+      ctx.globalAlpha = 1;
     }
     if (pl) {                                 // Play: the trail so far and the robot, arm and gripper as they are
       stroke(ck.samples.slice(0, P.play.i + 1).map(s => [s.x, s.y]), "rgba(244,244,245,0.9)", 2.5);
@@ -629,6 +650,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     ctx.font = "600 10px ui-monospace, Menlo, monospace"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     if (P.dist && ck) p.pts.forEach((q, i) => {
       const leg = ck.legs[i];
+      ctx.globalAlpha = fade(i); if (!ctx.globalAlpha) return;
       if (i > 0 && leg && leg.dist > 0.03) {
         const [mx, my] = W2S((leg.from[0] + leg.to[0]) / 2, (leg.from[1] + leg.to[1]) / 2);
         const tx = `${leg.flow || Math.abs(leg.turn) < 1 ? "" : `${leg.turn > 0 ? "+" : ""}${leg.turn.toFixed(0)}° `}${t(q.rev ? "map.back" : "map.fwd")} ${(leg.dist * 1000).toFixed(0)}`;
@@ -644,14 +666,15 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
       }
     });
     p.pts.forEach((q, i) => {
-      const [sx, sy] = W2S(q.x, q.y), sel = i === P.wp, sm = ck?.geo[i];
+      const [sx, sy] = W2S(q.x, q.y), sel = i === P.wp, sm = ck?.geo[i], f = fade(i);
+      ctx.globalAlpha = f || 0.3;               // a hidden point keeps a faint marker, so it can still be picked
       ctx.fillStyle = i === 0 ? "#facc15" : "#1f2937";
       ctx.strokeStyle = sel ? "#fff" : sm ? "#67e8f9" : "#facc15"; ctx.lineWidth = sel ? 2.5 : 1.5;
       if (sm) ctx.setLineDash([3, 2]);
       ctx.beginPath(); ctx.arc(sx, sy, sel ? 9 : 8, 0, 7); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
       ctx.fillStyle = i === 0 ? "#111" : "#facc15"; ctx.fillText(i === 0 ? "S" : String(i), sx, sy + 0.5);
       let ox = sx + 12; ctx.textAlign = "left";
-      for (const a of q.acts) {               // green: the robot waits for it; cyan: happens while it drives on
+      if (P.labels && f) for (const a of q.acts) {               // green: the robot waits for it; cyan: happens while it drives on
         const go = isServo(a) && a.wait === false, sn = isSense(a);
         const tx = actText(a) + (go ? " ⇢" : ""), w = ctx.measureText(tx).width + 8;
         ctx.fillStyle = "rgba(15,17,21,0.85)"; ctx.fillRect(ox, sy - 17, w, 13);
@@ -660,6 +683,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
       }
       ctx.textAlign = "center";
     });
+    ctx.globalAlpha = 1;
   }
 
   // ---------------------------------------------------------------- play
@@ -708,6 +732,8 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   const redo = () => { if (P.redo.length) { P.undo.push(snapshot()); restore(P.redo.pop()); changed(); } };
   function changed() {
     stopPlay();
+    if (P.actMenu && !plan.pts[P.actMenu.i]?.acts[P.actMenu.k]) P.actMenu = null;
+    if (P.ins && !plan.pts[P.ins.i]) P.ins = null;
     if (P.wp >= plan.pts.length) P.wp = plan.pts.length - 1;
     resolveRadii(plan);
     P.ck = check(plan);
@@ -716,11 +742,11 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   }
   function deletePoint(i) {
     if (i <= 0) return;
-    edit(); plan.pts.splice(i, 1); P.wp = Math.min(i, plan.pts.length - 1); changed();
+    edit(); plan.pts.splice(i, 1); P.wp = Math.min(i, plan.pts.length - 1); P.actMenu = P.ins = null; changed();
   }
   function movePoint(i, d) {
     const j = i + d; if (i <= 0 || j <= 0 || j >= plan.pts.length) return;
-    edit(); [plan.pts[i], plan.pts[j]] = [plan.pts[j], plan.pts[i]]; P.wp = j; changed();
+    edit(); [plan.pts[i], plan.pts[j]] = [plan.pts[j], plan.pts[i]]; P.wp = j; P.actMenu = P.ins = null; changed();
   }
   function toggleSmooth(i) {
     if (i <= 0 || i >= plan.pts.length - 1) return;
@@ -771,6 +797,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   canvas.addEventListener("pointerdown", e => {
     if (e.button !== 0) return;
     stopPlay();
+    P.focused = false;                       // picking on the map: edit in place, everything shown
     const sp = screenPos(e), w = S2W(...sp), k = near(e);
     const i = nearestWp(sp, k), arc = i < 0 ? nearestArc(sp, k) : -1;
     if (arc >= 0) {
@@ -852,6 +879,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === "z" && !typing()) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if (typing() || mod) return;
+    if (e.key === "Escape" && (P.focused || P.ins || P.actMenu)) { P.focused = false; P.ins = null; P.actMenu = null; renderSide(); draw(); return; }
     if (e.key === " " && document.activeElement === document.body) { e.preventDefault(); P.play?.raf ? stopPlay() : startPlay(); return; }
     if (e.key === "Delete" || e.key === "Backspace") { if (P.wp > 0) { e.preventDefault(); deletePoint(P.wp); } }
     else if (e.key === "s" || e.key === "S") toggleSmooth(P.wp);
@@ -869,6 +897,9 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     }
   }
   document.addEventListener("keydown", onKey);
+  const showAll = () => { P.focused = false; draw(); };
+  focusChip.title = t("map.focus.tip");
+  focusChip.onclick = showAll;
 
   // ---------------------------------------------------------- side panel
   function renderSide() {
@@ -888,12 +919,14 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
         : `${!l.flow && Math.abs(l.turn) >= 1 ? t("map.turn", { d: `${l.turn > 0 ? "+" : ""}${l.turn.toFixed(0)}` }) + ", " : ""}${t(q.rev ? "map.back" : "map.drive")} ${(l.dist * 1000).toFixed(0)} mm${l.flow ? " " + t("map.rolling") : ""}`;
       const arcRow = g ? `<div class="act arc"><span class="ar">↷</span><span>${t("map.curve")} ${g.phi > 0 ? "+" : ""}${(g.phi * DEG).toFixed(0)}°</span><span class="mut">r ${Math.round(g.r * 1000)} mm</span></div>` : "";
       const acts = q.acts.map((a, k) => {
-        let ctl = "";
+        let ctl = "", line2 = "";
         let label = `<span title="${actTip(a.a)}">${actLabel(a.a)}</span>`;
         if (a.a === "macro") label = macroPick(a);
         if (isServo(a)) {
           label = servoPick(a);
-          ctl = `<button class="wt ${a.wait === false ? "go" : ""}" data-op="wait" title="${esc(t("map.wait.tip"))}">${a.wait === false ? t(i + 1 < n ? "map.whilemoving" : "map.nowait") : t("map.waits")}</button>`;
+          const ms = SV.moveMs(a.sv), w = a.wait !== false;
+          line2 = `<label class="chk wtk" title="${esc(t("map.wait.tip", { ms }))}"><input type="checkbox" data-op="waitchk" ${w ? "checked" : ""}>` +
+            `${w ? t("map.wait.ms", { ms }) : `${t("map.wait.label")} <span class="mut">· ${t(i + 1 < n ? "map.whilemoving" : "map.nowait")}</span>`}</label>`;
         }
         else if (isSense(a)) {
           label = a.a === "follow" ? `<span title="${actTip("follow")}">${actLabel("follow")}</span>` : untilPick(a);
@@ -904,9 +937,17 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
         }
         else if (a.a === "wait") ctl = `<input type="number" data-op="ms" value="${+a.ms || 0}" min="0" max="30000" step="100" title="${esc(t("map.wait.ms.tip"))}"> ms`;
         else if (a.a === "face") ctl = `<input type="number" data-op="deg" value="${+a.deg || 0}" step="5" title="${esc(t("map.face.tip"))}"> °`;
-        const lost = (isServo(a) && !SV.resolve(a)) || (a.a === "macro" && SV.macroIndex(a) < 0);
-        return `<div class="act ${isServo(a) && a.wait === false ? "go" : ""} ${isSense(a) ? "sense" : ""} ${lost || (isSense(a) && !senseOk(a)) ? "lost" : ""}" data-k="${k}"><span class="ar">${ic("sub")}</span>${label}${ctl}<button class="x" data-op="delact" aria-label="✕">${ic("x")}</button></div>`;
-      }).join("");
+        const lost = (isServo(a) && !SV.resolve(a)) || (a.a === "macro" && SV.macroIndex(a) < 0), na = q.acts.length;
+        const order = !sel ? "" : `<button class="ab" data-op="actup" ${k === 0 ? "disabled" : ""} title="${esc(t("map.act.up"))}" aria-label="${esc(t("map.act.up"))}">${ic("up")}</button>` +
+          `<button class="ab" data-op="actdown" ${k === na - 1 ? "disabled" : ""} title="${esc(t("map.act.down"))}" aria-label="${esc(t("map.act.down"))}">${ic("down")}</button>` +
+          `<button class="ab ${P.actMenu?.i === i && P.actMenu.k === k ? "on" : ""}" data-op="actmore" title="${esc(t("map.act.more"))}" aria-label="${esc(t("map.act.more"))}">${ic("more")}</button>`;
+        const menu = !(sel && P.actMenu?.i === i && P.actMenu.k === k) ? "" : `<div class="actmenu" data-k="${k}">
+            <button data-op="acttop" ${k === 0 ? "disabled" : ""}>${t("map.act.top")}</button><button data-op="actbottom" ${k === na - 1 ? "disabled" : ""}>${t("map.act.bottom")}</button>
+            <button data-op="insabove">${t("map.act.insabove")}</button><button data-op="insbelow">${t("map.act.insbelow")}</button>
+            ${n > 1 ? `<label class="small">${t("map.act.moveto")} <select data-op="actto"><option value="">…</option>${p.pts.map((_, j) => j === i ? "" : `<option value="${j}">${j === 0 ? t("map.start") : t("map.point") + " " + j}</option>`).join("")}</select></label>` : ""}</div>`;
+        const insHere = sel && P.ins?.i === i && P.ins.k === k ? `<div class="insmark">${t("map.act.inshere")}</div>` : "";
+        return `${insHere}<div class="act ${isServo(a) && a.wait === false ? "go" : ""} ${isSense(a) ? "sense" : ""} ${lost || (isSense(a) && !senseOk(a)) ? "lost" : ""}" data-k="${k}"><span class="ar">${ic("sub")}</span>${label}${ctl}<span class="grow"></span><span class="ord">${order}<button class="x" data-op="delact" aria-label="✕">${ic("x")}</button></span>${line2}</div>${menu}`;
+      }).join("") + (sel && P.ins?.i === i && P.ins.k >= q.acts.length ? `<div class="insmark">${t("map.act.inshere")}</div>` : "");
       const blk = i > 0 && i < n - 1 ? smoothBlock(p.pts, i) : null;
       const tools = !sel ? "" : `<div class="tools">
           ${i > 0 && i < n - 1 ? `<label class="chk small" title="${esc(t("map.smooth.tip"))}"><input type="checkbox" data-op="smooth" ${q.smooth ? "checked" : ""} ${blk && !q.smooth ? "disabled" : ""}>${t("map.smooth")}</label>` : ""}
@@ -916,9 +957,9 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
           ${i > 0 ? `<button data-op="up" ${i <= 1 ? "disabled" : ""}>${ic("up")}</button><button data-op="down" ${i === n - 1 ? "disabled" : ""}>${ic("down")}</button><button data-op="del" class="danger">${ic("x")}</button>` : ""}
         </div>
         ${blk && !q.smooth ? `<div class="mut small">${t("map.sm.cant")} ${t(blk)}</div>` : ""}
-        <div class="add"><span class="mut small">${t("map.then")}</span>${Object.keys(ACTIONS).filter(a => !ACTIONS[a].old).map(a => { const why = (a === "until" && !Object.keys(UNTIL).some(untilOk)) || (a === "follow" && !hasSensor("line")) ? "map.nosensor" : a === "macro" && !hasMacros() ? "map.macro.none" : a === "macro" && opsFn() && !opsFn().includes("macro") ? "map.macro.old" : ""; return `<button data-add="${a}" title="${why ? esc(t(why)) : actTip(a)}" ${why ? "disabled" : ""}>${actLabel(a)}</button>`; }).join("")}</div>`;
-      return `<div class="pt ${sel ? "sel" : ""} ${bad ? "bad" : ""}" data-i="${i}">
-        <div class="main"><b class="badge">${i === 0 ? "S" : i}</b>${i > 0 ? `<button class="dir ${q.rev ? "back" : "fwd"}" data-op="dir" title="${esc(t("map.dir.tip"))}">${q.rev ? ic("back") + t("map.back") : t("map.fwd") + ic("fwd")}</button>` : ""}<span class="what">${what}</span></div>
+        <div class="add ${P.ins?.i === i ? "ins" : ""}">${P.ins?.i === i ? `<span class="small">${t("map.act.insmode")}</span><button data-op="inscancel" class="icob" title="${esc(t("common.cancel"))}" aria-label="${esc(t("common.cancel"))}">${ic("x")}</button>` : `<span class="mut small">${t("map.then")}</span>`}${Object.keys(ACTIONS).filter(a => !ACTIONS[a].old).map(a => { const why = (a === "until" && !Object.keys(UNTIL).some(untilOk)) || (a === "follow" && !hasSensor("line")) ? "map.nosensor" : a === "macro" && !hasMacros() ? "map.macro.none" : a === "macro" && opsFn() && !opsFn().includes("macro") ? "map.macro.old" : ""; return `<button data-add="${a}" title="${why ? esc(t(why)) : actTip(a)}" ${why ? "disabled" : ""}>${actLabel(a)}</button>`; }).join("")}</div>`;
+      return `<div class="pt ${sel ? "sel" : ""} ${bad ? "bad" : ""} ${q.hide && !sel ? "hid" : ""}" data-i="${i}">
+        <div class="main"><b class="badge">${i === 0 ? "S" : i}</b>${i > 0 ? `<button class="eye ${q.hide ? "off" : ""}" data-op="hide" title="${esc(t(q.hide ? "map.show.tip" : "map.hide.tip"))}" aria-label="${esc(t(q.hide ? "map.show.tip" : "map.hide.tip"))}" aria-pressed="${!q.hide}">${ic(q.hide ? "eyeoff" : "eye")}</button>` : ""}${i > 0 ? `<button class="dir ${q.rev ? "back" : "fwd"}" data-op="dir" title="${esc(t("map.dir.tip"))}">${q.rev ? ic("back") + t("map.back") : t("map.fwd") + ic("fwd")}</button>` : ""}<span class="what">${what}</span></div>
         ${acts}${arcRow}${tools}</div>`;
     }).join("") + (n < 2 ? `<p class="mut small">${t("map.empty")}</p>` : "");
 
@@ -939,33 +980,56 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   $("steps").addEventListener("click", e => {
     const row = e.target.closest(".pt[data-i]"); if (!row) return;
     const i = +row.dataset.i, q = plan.pts[i];
-    const actEl = e.target.closest(".act"), k = actEl ? +actEl.dataset.k : -1;
+    const actEl = e.target.closest("[data-k]"), k = actEl ? +actEl.dataset.k : -1;
     const op = e.target.dataset.op, add = e.target.dataset.add;
     if (add) {
       edit();
-      const a = { a: add };
+      const a = { a: add }, at = P.ins?.i === i ? Math.min(P.ins.k, q.acts.length) : q.acts.length;
+      P.ins = null; P.actMenu = null;
       if (ACTIONS[add].servo) Object.assign(a, newServoAct());
       if (add === "macro") Object.assign(a, newMacroAct());
       if (add === "wait") a.ms = 500;
       if (add === "until") Object.assign(a, newUntilAct());
       if (add === "follow") Object.assign(a, newFollowAct());
       if (add === "face") a.deg = Math.round(wrap180((P.ck ? P.ck.legs[i].heading : plan.start[2] / DEG) * DEG));
-      q.acts.push(a); changed(); return;
+      q.acts.splice(at, 0, a); changed(); return;
     }
+    const moveAct = to => {                  // within this point
+      if (k < 0 || to < 0 || to >= q.acts.length || to === k) return;
+      edit(); const [a] = q.acts.splice(k, 1); q.acts.splice(to, 0, a);
+      P.actMenu = null;
+      changed();
+    };
     if (op === "dir") { edit(); q.rev = !q.rev; changed(); return; }
     if (op === "del") return deletePoint(i);
     if (op === "up") return movePoint(i, -1);
     if (op === "down") return movePoint(i, 1);
-    if (op === "delact") { edit(); q.acts.splice(k, 1); changed(); return; }
+    if (op === "delact") { edit(); q.acts.splice(k, 1); P.actMenu = null; P.ins = null; changed(); return; }
+    if (op === "hide") { edit(); q.hide = !q.hide; if (!q.hide) delete q.hide; changed(); return; }
+    if (op === "actup") return moveAct(k - 1);
+    if (op === "actdown") return moveAct(k + 1);
+    if (op === "acttop") return moveAct(0);
+    if (op === "actbottom") return moveAct(q.acts.length - 1);
+    if (op === "actmore") { P.actMenu = P.actMenu?.i === i && P.actMenu.k === k ? null : { i, k }; P.ins = null; renderSide(); return; }
+    if (op === "insabove" || op === "insbelow") { P.ins = { i, k: k + (op === "insbelow" ? 1 : 0) }; P.actMenu = null; renderSide(); return; }
+    if (op === "inscancel") { P.ins = null; renderSide(); return; }
     if (op === "arev") { edit(); q.acts[k].rev = !q.acts[k].rev; changed(); return; }
-    if (op === "wait") { edit(); q.acts[k].wait = q.acts[k].wait === false; changed(); return; }
-    if (P.wp !== i && !["INPUT", "SELECT", "BUTTON", "LABEL"].includes(e.target.tagName)) { P.wp = i; renderSide(); draw(); }
+    if (!["INPUT", "SELECT", "BUTTON", "LABEL", "OPTION"].includes(e.target.tagName) && (P.wp !== i || !P.focused)) {
+      if (P.wp !== i) { P.ins = null; P.actMenu = null; }
+      P.wp = i; P.focused = true; renderSide(); draw();
+    }
   });
   $("steps").addEventListener("change", e => {
     const row = e.target.closest(".pt[data-i]"); if (!row) return;
-    const q = plan.pts[+row.dataset.i], op = e.target.dataset.op, actEl = e.target.closest(".act");
+    const q = plan.pts[+row.dataset.i], op = e.target.dataset.op, actEl = e.target.closest("[data-k]");
+    if (actEl && op === "actto") {          // move the action to the end of another point
+      const j = +e.target.value; if (e.target.value === "" || !plan.pts[j]) return;
+      edit(); const [a] = q.acts.splice(+actEl.dataset.k, 1); plan.pts[j].acts.push(a);
+      P.actMenu = null; P.ins = null; P.wp = j; P.focused = true; changed(); return;
+    }
     edit();
-    if (op === "smooth") { q.smooth = e.target.checked; if (!q.smooth) delete q.r; }
+    if (op === "waitchk") { const a = q.acts[+actEl.dataset.k]; if (e.target.checked) delete a.wait; else a.wait = false; }
+    else if (op === "smooth") { q.smooth = e.target.checked; if (!q.smooth) delete q.r; }
     else if (op === "speed") q.speed = Math.max(0, Math.min(100, +e.target.value || 0));
     else if (op === "tp") { q.tp = Math.max(0, Math.min(100, +e.target.value || 0)); if (!q.tp) delete q.tp; }
     else if (actEl && op === "mac") { const a = q.acts[+actEl.dataset.k], m = +e.target.value; if (m >= 0) { a.m = m; a.name = SV.getMacros()[m]?.name || ""; } }
@@ -989,7 +1053,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     changed();
   });
   $("check").addEventListener("click", e => {
-    const el = e.target.closest("[data-leg]"); if (el) { P.wp = +el.dataset.leg; renderSide(); draw(); }
+    const el = e.target.closest("[data-leg]"); if (el) { P.wp = +el.dataset.leg; P.focused = true; renderSide(); draw(); }
   });
   qa("[data-pose]").forEach(b => b.onclick = () => {
     edit();
@@ -1022,9 +1086,11 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     view(k, v) {
       if (v === undefined) return !!P[k];
       P[k] = v;
-      try { localStorage.setItem("robodock.mapview", JSON.stringify({ foot: P.foot, dist: P.dist })); } catch (e) {}
+      try { localStorage.setItem("robodock.mapview", JSON.stringify({ foot: P.foot, dist: P.dist, labels: P.labels, handles: P.handles, focus: P.focus })); } catch (e) {}
       draw();
     },
+    hiddenCount: () => plan.pts.filter(q => q.hide).length,
+    showAllPoints() { if (!plan.pts.some(q => q.hide)) return; edit(); plan.pts.forEach(q => delete q.hide); changed(); },
     resize: () => { size = 0; resize(); },
     refresh: () => { renderSide(); draw(); },     // the robot's sensors changed
   };

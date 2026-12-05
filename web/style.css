@@ -359,6 +359,30 @@ svg text { font-family: system-ui, sans-serif; }
 .map .act input { width: 5.5em; padding: 2px 4px; }
 .map .act .x { margin-left: auto; padding: 2px 4px; border: 0; background: none; color: var(--mut); } .map .act .x:hover { color: var(--bad); } .map .act .x .ic { width: 12px; height: 12px; }
 .map .act button.wt { padding: 0 6px; font-size: .78rem; }
+.map .act label.wtk { flex-basis: 100%; padding-left: 20px; gap: 5px; font-size: .8rem; cursor: pointer; white-space: nowrap; color: inherit; }
+.map .act label.wtk input { width: auto; margin: 0; }
+.map .act { flex-wrap: wrap; row-gap: 2px; }
+.map .act .grow { flex: 1; }
+.map .act .ord { display: inline-flex; gap: 0; white-space: nowrap; }
+.map .act .ord .ab, .map .act .x { padding: 2px 2px; border: 0; background: none; color: var(--mut); }
+.map .act .ord .ab:hover:not(:disabled), .map .act .ord .ab.on { color: var(--fg); background: var(--acc-soft); }
+.map .act .ord .ab:disabled { opacity: .3; }
+.map .act .ord .ic { width: 13px; height: 13px; }
+.map .act .x { margin-left: 0; }
+.map .actmenu { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 2px 0 4px 40px; padding: 6px; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); }
+.map .actmenu button { padding: 2px 8px; font-size: .8rem; }
+.map .actmenu select { font-size: .8rem; padding: 1px 3px; }
+.map .insmark { margin: 2px 0 2px 40px; border-top: 2px dashed var(--acc); font-size: .72rem; color: var(--acc); padding-top: 1px; }
+.map .add.ins { border-left: 2px solid var(--acc); padding-left: 8px; margin-left: 18px; }
+.map .add.ins .icob { padding: 1px 3px; }
+.map .pt button.eye { padding: 2px 3px; border: 0; background: none; color: var(--mut); }
+.map .pt button.eye:hover { color: inherit; }
+.map .pt button.eye.off { color: var(--bad); opacity: .8; }
+.map .pt.hid { opacity: .55; }
+.map-focus { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; gap: 8px; align-items: center;
+  font: 12px var(--mono); padding: 4px 10px; border-radius: 2px; border: 1px solid var(--acc); background: rgba(15,17,21,.88); color: #fff; cursor: pointer; }
+.map-focus b { color: var(--acc); font-weight: 600; }
+.map-focus[hidden] { display: none; }
 .map .tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; padding-left: 26px; }
 .map .tools input { padding: 2px 4px; }
 .map .add { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-top: 6px; padding-left: 26px; }
@@ -429,6 +453,7 @@ svg text { font-family: system-ui, sans-serif; }
 .bctl select.svsel { flex: 0 1 auto; font-family: var(--mono); }
 .mrow select.svsel { flex: 0 1 auto; font-family: var(--mono); }
 .map .act .svsel { font: .8rem var(--mono); padding: 1px 3px; max-width: 7.5em; }
+.map .pt.sel .act .svsel { max-width: 6.6em; }
 .map .act.sense { color: #c026d3; flex-wrap: wrap; }
 .map .act.lost, .map .act.lost .svsel { color: var(--bad); }
 .map .act.lost .svsel { border-color: var(--bad); }
