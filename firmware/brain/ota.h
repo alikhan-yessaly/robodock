@@ -8,21 +8,26 @@
  * leaves the running firmware untouched. USB flashing always works besides.
  *
  * Flow (all requests need a paired link, refused while a program runs):
- *   /ota?begin=<size>&md5=<32 hex>   start; erases as it goes
+ *   /ota?begin=<size>&md5=<32 hex>[&target=io]   start; erases as it goes
+ *     target=io: an io (RA4M1) image instead. It is kept in LittleFS until
+ *     complete and its MD5 matches, then written through the RA4M1 bootloader
+ *     at /ota?end=1 (~10 s; the reply comes after). The brain keeps running.
  *   write DATA_UUID: [u32 offset LE][data]   in order (with or without response)
  *   /ota                              {"active","got","size","err"}
- *   /ota?end=1                        check MD5, set boot slot, then reboot
+ *   /ota?end=1                        check MD5, set boot slot, then reboot (brain)
  *   /ota?abort=1
  */
 #include <Arduino.h>
 
 namespace Ota {
   extern const char* DATA_UUID;
-  bool begin(uint32_t size, const char* md5hex);   ///< false: err() says why
+  enum Target : uint8_t { BRAIN, IO };
+  bool begin(uint32_t size, const char* md5hex, Target t = BRAIN);   ///< false: err() says why
   void chunk(const uint8_t* p, size_t n);          ///< from the BLE task
   bool end();
   void abort();
   bool active();
+  Target target();
   uint32_t got();
   uint32_t size();
   const char* err();                               ///< "" when fine

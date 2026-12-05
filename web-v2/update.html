@@ -21,6 +21,7 @@
   <span id="who">not connected</span>
 </div>
 <div class="row">
+  Chip: <select id="target"><option value="brain">brain (ESP32-S3)</option><option value="io">io (RA4M1)</option></select>
   Firmware: <input type="file" id="file" accept=".bin">
   <span id="fileinfo"></span>
 </div>
@@ -70,14 +71,20 @@ $("connect").onclick = async () => {
 
 async function loadImage(buf, name) {
   image = new Uint8Array(buf);
-  if (image[0] !== 0xE9) { log("warning: this does not look like an ESP32 app image"); }
+  if ($("target").value === "brain" && image[0] !== 0xE9) { log("warning: this does not look like an ESP32 app image"); }
   image.md5 = md5(image);
   $("fileinfo").textContent = `${name}: ${image.length} bytes, md5 ${image.md5.slice(0, 8)}…`;
   $("go").disabled = !link;
 }
 $("file").onchange = async e => { const f = e.target.files[0]; if (f) await loadImage(await f.arrayBuffer(), f.name); };
 // served next to a build: pick it up without the file dialog
-fetch("brain.ino.bin").then(r => r.ok ? r.arrayBuffer() : null).then(b => b && loadImage(b, "brain.ino.bin")).catch(() => {});
+const preload = () => {
+  const name = $("target").value + ".ino.bin";
+  image = null; $("fileinfo").textContent = ""; $("go").disabled = true;
+  fetch(name).then(r => r.ok ? r.arrayBuffer() : null).then(b => b && loadImage(b, name)).catch(() => {});
+};
+$("target").onchange = preload;
+preload();
 
 async function status() { return JSON.parse((await link.req("/ota")).body); }
 
@@ -86,7 +93,8 @@ $("go").onclick = async () => {
   try {
     const svc = await link.dev.gatt.getPrimaryService(SVC);
     const ch = await svc.getCharacteristic(OTA);
-    let r = await link.req(`/ota?begin=${image.length}&md5=${image.md5}`);
+    const io = $("target").value === "io";
+    let r = await link.req(`/ota?begin=${image.length}&md5=${image.md5}` + (io ? "&target=io" : ""));
     if (r.code !== 200) throw new Error("robot refused: " + r.body);
     log(`sending ${image.length} bytes`);
     const t0 = performance.now();
@@ -108,10 +116,11 @@ $("go").onclick = async () => {
     let s = await status();
     for (let i = 0; i < 20 && s.got < image.length && !s.err; i++) { await new Promise(r => setTimeout(r, 100)); s = await status(); }
     if (s.got !== image.length) throw new Error(`robot got ${s.got} of ${image.length} bytes ${s.err}`);
-    log(`sent in ${((performance.now() - t0) / 1000).toFixed(1)} s; checking and switching`);
-    r = await link.req("/ota?end=1");
+    log(`sent in ${((performance.now() - t0) / 1000).toFixed(1)} s; ` + (io ? "writing it to the RA4M1 (~10 s)" : "checking and switching"));
+    r = await link.req("/ota?end=1", 60000);
     if (r.code !== 200) throw new Error("robot rejected the image: " + r.body);
-    log(r.body.trim() + " (reconnects by itself)");
+    log(r.body.trim() + (io ? "" : " (reconnects by itself)"));
+    if (io) { await new Promise(r => setTimeout(r, 2500)); const st = JSON.parse((await link.req("/status")).body); log("io now: " + JSON.stringify(st.io)); }
     $("bar").value = 1;
   } catch (e) {
     log("update failed: " + e.message + " (the old firmware keeps running)");

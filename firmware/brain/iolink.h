@@ -13,6 +13,7 @@
  */
 #pragma once
 #include <Arduino.h>
+#include <FS.h>
 #include <RobodockLink.h>
 
 namespace Io {
@@ -54,4 +55,8 @@ namespace Io {
   void resetIo(bool toBootloader);
   // USB <-> RA4M1 bootloader pass-through for flashing the io firmware. Never returns (restarts).
   [[noreturn]] void bridge();
+  // Write an io firmware image (.bin, from the start of the sketch area) to the
+  // RA4M1 through its bootloader, page by page with CRC checks; ~10 s for 100 KB.
+  // The link is parked meanwhile. false: err says why.
+  bool flashIo(File& f, char* err, size_t errCap);
 }

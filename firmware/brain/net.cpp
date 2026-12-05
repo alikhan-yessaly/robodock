@@ -351,10 +351,19 @@ namespace {
     } else if (path == "/ota") {           // Bluetooth firmware update, see ota.h
       String b = arg(query, "begin");
       int code = 200;
-      if (b.length()) { if (!Ota::begin((uint32_t)b.toInt(), arg(query, "md5").c_str())) code = 400; }
+      if (b.length()) {
+        Ota::Target t = arg(query, "target") == "io" ? Ota::IO : Ota::BRAIN;
+        if (!Ota::begin((uint32_t)b.toInt(), arg(query, "md5").c_str(), t)) code = 400;
+      }
       else if (arg(query, "abort").length()) Ota::abort();
       else if (arg(query, "end").length()) {
-        if (Ota::end()) { replyText(c, "OK rebooting into the new firmware"); push(Net::CMD_STOP); Robot::stopAll(); rebootPending = true; return; }
+        bool io = Ota::target() == Ota::IO;
+        push(Net::CMD_STOP);
+        Robot::stopAll();
+        if (Ota::end()) {
+          if (io) { replyText(c, "OK io firmware written"); return; }
+          replyText(c, "OK rebooting into the new firmware"); rebootPending = true; return;
+        }
         code = 400;
       }
       head(c, code, "application/json");

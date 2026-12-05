@@ -276,3 +276,73 @@ void Io::bridge() {
   ESP.restart();
   for (;;) {}                                 // not reached
 }
+
+// ---------------------------------------------------------------- io firmware update
+// Same SAM-BA steps as tools/samba.py (see there for the bootloader's commands).
+namespace {
+  uint16_t crc16x(const uint8_t* p, size_t n) {
+    uint16_t c = 0;
+    while (n--) { c ^= (uint16_t)(*p++) << 8; for (int i = 0; i < 8; i++) c = (c & 0x8000) ? (c << 1) ^ 0x1021 : c << 1; }
+    return c;
+  }
+  bool waitFor(const char* end, uint32_t ms, char* got = nullptr, size_t cap = 0) {
+    char b[64]; size_t n = 0; size_t el = strlen(end);
+    uint32_t t = millis();
+    while (millis() - t < ms) {
+      while (Serial0.available()) {
+        char c = (char)Serial0.read();
+        if (n < sizeof b - 1) b[n++] = c; else { memmove(b, b + 1, sizeof b - 2); b[sizeof b - 2] = c; }
+        b[n] = 0;
+        if (n >= el && memcmp(b + n - el, end, el) == 0) { if (got) strlcpy(got, b, cap); return true; }
+      }
+      esp_task_wdt_reset();
+      vTaskDelay(1);
+    }
+    return false;
+  }
+  bool cmd(const char* s, const char* end, uint32_t ms = 2000, char* got = nullptr, size_t cap = 0) {
+    Serial0.write((const uint8_t*)s, strlen(s));
+    return waitFor(end, ms, got, cap);
+  }
+}
+
+bool Io::flashIo(File& f, char* err, size_t errCap) {
+  auto fail = [&](const char* s) { strlcpy(err, s, errCap); return false; };
+  bridging = true;                            // park the link (the io brakes on its watchdog)
+  delay(150);
+  Serial0.setRxBufferSize(1024);
+  Serial0.begin(230400, SERIAL_8N1, 44, 43);
+  resetIo(true);
+  delay(600);
+  while (Serial0.available()) Serial0.read();
+  Serial0.write('#'); delay(10);
+  while (Serial0.available()) Serial0.read();
+  bool ok = cmd("N#", "\n\r") && cmd("V#", "\n\r");
+  if (!ok) { fail("io bootloader did not answer"); }
+  static uint8_t page[4096];
+  char line[40], got[64];
+  for (uint32_t addr = 0; ok && f.available(); addr += sizeof page) {
+    size_t n = f.read(page, sizeof page);
+    if (n < sizeof page) memset(page + n, 0xFF, sizeof page - n);
+    snprintf(line, sizeof line, "S%08X,%08X#", 0u, (unsigned)sizeof page);
+    Serial0.write((const uint8_t*)line, strlen(line));
+    Serial0.flush(); delay(10);               // let its loop take the command before the data
+    Serial0.write(page, sizeof page);
+    Serial0.flush();
+    snprintf(line, sizeof line, "Y%08X,0#", 0u);
+    if (!cmd(line, "Y\n\r")) { ok = fail("io: no answer to Y"); break; }
+    snprintf(line, sizeof line, "Y%08X,%08X#", (unsigned)addr, (unsigned)sizeof page);
+    if (!cmd(line, "Y\n\r", 3000)) { ok = fail("io: write failed"); break; }
+    snprintf(line, sizeof line, "Z%08X,%08X#", (unsigned)addr, (unsigned)sizeof page);
+    if (!cmd(line, "#\n\r", 2000, got, sizeof got)) { ok = fail("io: no CRC"); break; }
+    char* z = strrchr(got, 'Z');
+    if (!z || (uint16_t)strtoul(z + 1, nullptr, 16) != crc16x(page, sizeof page)) { ok = fail("io: verify failed"); break; }
+  }
+  if (ok) { Serial0.write((const uint8_t*)"K#", 2); Serial0.flush(); }
+  delay(100);
+  if (!ok) resetIo(false);                    // a half-written io stays in its bootloader on the next double tap
+  Serial0.end();
+  pinMode(44, INPUT); pinMode(43, INPUT);
+  bridging = false;                            // HELLO again; the new io answers in ~1 s
+  return ok;
+}

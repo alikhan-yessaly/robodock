@@ -1,5 +1,8 @@
 #include "ota.h"
+#include "iolink.h"
 #include <Update.h>
+#include <LittleFS.h>
+#include <MD5Builder.h>
 #include <esp_ota_ops.h>
 
 const char* Ota::DATA_UUID = "6e400010-b5a3-f393-e0a9-e50e24dcca9e";
@@ -7,16 +10,36 @@ const char* Ota::DATA_UUID = "6e400010-b5a3-f393-e0a9-e50e24dcca9e";
 namespace {
   volatile bool on = false;
   volatile uint32_t total = 0, have = 0;
+  Ota::Target tgt = Ota::BRAIN;
+  File io;                            // TARGET io: the image goes to LittleFS first
+  MD5Builder md5;
+  char want[33] = "";
   char why[48] = "";
-  void fail(const char* s) { strncpy(why, s, sizeof why - 1); why[sizeof why - 1] = 0; }
+  const char* IO_TMP = "/io.bin.tmp";
+  const uint32_t IO_MAX = 240 * 1024; // RA4M1: 256 KB code flash minus the 16 KB bootloader
+  void fail(const char* s) { strlcpy(why, s, sizeof why); }
+  void drop() {
+    if (!on) return;
+    if (tgt == Ota::BRAIN) Update.abort();
+    else { io.close(); LittleFS.remove(IO_TMP); }
+    on = false;
+  }
 }
 
-bool Ota::begin(uint32_t size, const char* md5hex) {
-  if (on) Update.abort();
-  on = false; have = 0; total = size; why[0] = 0;
+bool Ota::begin(uint32_t size, const char* md5hex, Target t) {
+  drop();
+  have = 0; total = size; why[0] = 0; tgt = t;
   if (size == 0 || strlen(md5hex) != 32) { fail("bad size or md5"); return false; }
-  if (!Update.begin(size, U_FLASH)) { fail(Update.errorString()); return false; }
-  if (!Update.setMD5(md5hex)) { Update.abort(); fail("bad md5"); return false; }
+  if (t == BRAIN) {
+    if (!Update.begin(size, U_FLASH)) { fail(Update.errorString()); return false; }
+    if (!Update.setMD5(md5hex)) { Update.abort(); fail("bad md5"); return false; }
+  } else {
+    if (size > IO_MAX) { fail("io image too big"); return false; }
+    io = LittleFS.open(IO_TMP, "w");
+    if (!io) { fail("no room for the io image"); return false; }
+    md5.begin();
+    strlcpy(want, md5hex, sizeof want);
+  }
   on = true;
   return true;
 }
@@ -29,22 +52,39 @@ void Ota::chunk(const uint8_t* p, size_t n) {
     return;
   }
   n -= 4;
+  if (why[0]) return;
   if (have + n > total) { fail("too long"); return; }
-  if (Update.write((uint8_t*)p + 4, n) != n) { fail(Update.errorString()); return; }
+  if (tgt == BRAIN) {
+    if (Update.write((uint8_t*)p + 4, n) != n) { fail(Update.errorString()); return; }
+  } else {
+    if (io.write(p + 4, n) != n) { fail("io image: write failed"); return; }
+    md5.add((uint8_t*)p + 4, n);
+  }
   have += n;
 }
 
 bool Ota::end() {
   if (!on) { if (!why[0]) fail("not started"); return false; }
-  if (why[0]) { Update.abort(); on = false; return false; }
+  if (why[0]) { drop(); return false; }
   if (have != total) { fail("incomplete"); return false; }
   on = false;
-  if (!Update.end()) { fail(Update.errorString()); return false; }   // checks MD5, sets boot slot
-  return true;
+  if (tgt == BRAIN) {
+    if (!Update.end()) { fail(Update.errorString()); return false; }   // checks MD5, sets boot slot
+    return true;
+  }
+  io.close();
+  md5.calculate();
+  if (!md5.toString().equalsIgnoreCase(want)) { LittleFS.remove(IO_TMP); fail("io image: md5 mismatch"); return false; }
+  File f = LittleFS.open(IO_TMP, "r");
+  bool ok = f && Io::flashIo(f, why, sizeof why);
+  f.close();
+  LittleFS.remove(IO_TMP);
+  return ok;
 }
 
-void Ota::abort() { if (on) Update.abort(); on = false; }
+void Ota::abort() { drop(); }
 bool Ota::active() { return on; }
+Ota::Target Ota::target() { return tgt; }
 uint32_t Ota::got() { return have; }
 uint32_t Ota::size() { return total; }
 const char* Ota::err() { return why; }
