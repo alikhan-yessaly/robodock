@@ -31,6 +31,13 @@ namespace {
     ext.magic = EXTRA_MAGIC;
     for (int s = 0; s < COUNT; s++) { ext.speed[s] = HOLD_DEFAULT; ext.mask[s] = (1 << POSITIONS) - 1; }
   }
+  // Grab: its own record after the extras.
+  const int GRAB_ADDR = 548;
+  const uint32_t GRAB_MAGIC = 0x42415247;    // "GRAB"
+  struct GrabRec { uint32_t magic; GrabCfg g; uint8_t _pad; };
+  static_assert(GRAB_ADDR + sizeof(GrabRec) <= 1024, "grab overlaps block 1 (store.h)");
+  GrabRec grab;
+  uint32_t storedGrabSum = 0;
   uint32_t storedSum = 0;                // checksum of what flash holds (RAM is tight: no copy)
   uint32_t fnv(const void* p, size_t n) {   // FNV-1a
     uint32_t h = 2166136261u;
@@ -101,7 +108,27 @@ void Servos::defaults() {
   setDefaultServo(grip, "GRIPPER", R_GRIPPER, GRIPPER_MOVE_MS);
   setDefaultPos(grip, 0, "OPEN", GRIPPER_OPEN_ANGLE);
   setDefaultPos(grip, 1, "CLOSED", GRIPPER_CLOSE_ANGLE);
+  memset(&grab, 0, sizeof grab);
+  grab.magic = GRAB_MAGIC;
+  grab.g = { (uint8_t)(GRIPPER_SERVO_PORT - 1), 1, 0, (uint8_t)(ARM_SERVO_PORT - 1), 2, 1, 1 };
   ver++;
+}
+
+namespace {
+  bool grabOk(const GrabCfg& g) {
+    auto sv = [](uint8_t s) { return s == NONE || s < COUNT; };
+    auto ps = [](uint8_t p) { return p == NONE || p < POSITIONS; };
+    return sv(g.gs) && sv(g.as) && ps(g.close) && ps(g.open) && ps(g.dip) && ps(g.down) && g.only <= 1;
+  }
+  // Saved before Grab had its own setting: take it from the roles and names.
+  void grabFromRoles() {
+    memset(&grab, 0, sizeof grab);
+    grab.magic = GRAB_MAGIC;
+    auto pos = [](int s, const char* n) -> uint8_t { int p = s >= 0 ? findPos(s, n) : -1; return p < 0 ? NONE : p; };
+    int gs = findRole(R_GRIPPER), as = findRole(R_ARM);
+    grab.g = { (uint8_t)(gs < 0 ? NONE : gs), pos(gs, "CLOSED"), pos(gs, "OPEN"),
+               (uint8_t)(as < 0 ? NONE : as), pos(as, "DIP"), pos(as, "DOWN"), 1 };
+  }
 }
 
 void Servos::load() {
@@ -112,6 +139,9 @@ void Servos::load() {
   } else {
     storedSum = sum(cur);
   }
+  Store::get(GRAB_ADDR, grab);
+  if (grab.magic != GRAB_MAGIC || !grabOk(grab.g)) grabFromRoles();   // same behaviour as before: counts as saved
+  storedGrabSum = fnv(&grab, sizeof grab);
   Store::get(EXTRA_ADDR, ext);
   bool extOk = ext.magic == EXTRA_MAGIC;
   for (int s = 0; s < COUNT && extOk; s++) if (!ext.speed[s] || ext.mask[s] >= (1 << POSITIONS)) extOk = false;
@@ -124,12 +154,24 @@ void Servos::load() {
 }
 
 bool Servos::save() {
-  if (!Store::put(ADDR, cur) || !Store::put(EXTRA_ADDR, ext)) return false;
+  if (!Store::put(ADDR, cur) || !Store::put(EXTRA_ADDR, ext) || !Store::put(GRAB_ADDR, grab)) return false;
   storedSum = sum(cur);
+  storedGrabSum = fnv(&grab, sizeof grab);
   storedExtraSum = fnv(&ext, sizeof ext);
   return true;
 }
-bool Servos::saved() { return sum(cur) == storedSum && fnv(&ext, sizeof ext) == storedExtraSum; }
+bool Servos::saved() { return sum(cur) == storedSum && fnv(&ext, sizeof ext) == storedExtraSum && fnv(&grab, sizeof grab) == storedGrabSum; }
+
+const Servos::GrabCfg& Servos::grabCfg() { return grab.g; }
+bool Servos::setGrab(int gs, int close, int open, int as, int dip, int down, int only) {
+  GrabCfg g = grab.g;
+  auto put = [](uint8_t& f, int v) { if (v >= 0) f = v > 255 ? 254 : v; };   // 254: out of range below
+  put(g.gs, gs); put(g.close, close); put(g.open, open); put(g.as, as); put(g.dip, dip); put(g.down, down); put(g.only, only);
+  if (!grabOk(g)) return false;
+  grab.g = g;
+  ver++;
+  return true;
+}
 
 int Servos::holdSpeed(int s) { return ok(s) ? ext.speed[s] : HOLD_DEFAULT; }
 uint8_t Servos::stepMask(int s) { return ok(s) ? ext.mask[s] : 0; }

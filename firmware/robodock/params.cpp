@@ -66,6 +66,7 @@ namespace {
 
   int values[Params::COUNT];
   uint32_t storedSum = 0;      // checksum of what flash holds (= what the next boot loads)
+  uint32_t bootSetup = 0;      // checksum of the setup rows this boot runs with
   uint32_t sum() {             // FNV-1a over values (RAM is tight: no second copy)
     uint32_t h = 2166136261u;
     const uint8_t* b = (const uint8_t*)values;
@@ -87,7 +88,19 @@ void Params::resetDefaults() {
   ver++;
 }
 
+static uint32_t setupSum() {   // FNV-1a over the rows read only at boot
+  uint32_t h = 2166136261u;
+  for (int i = 0; i < Params::COUNT; i++)
+    if (Params::isSetup(i)) { int v = Params::get((Params::Id)i); const uint8_t* b = (const uint8_t*)&v; for (int k = 0; k < 4; k++) h = (h ^ b[k]) * 16777619u; }
+  return h;
+}
+bool Params::restartNeeded() { return setupSum() != bootSetup; }
+
 void Params::load() {
+  loadRows();
+  bootSetup = setupSum();
+}
+void Params::loadRows() {
   resetDefaults();
   uint32_t magic = 0;
   int count = 0;

@@ -77,6 +77,8 @@ namespace Params {
   unsigned version();
   // True when the live values equal what EEPROM holds (nothing to Save).
   bool saved();
+  bool restartNeeded();         // a setup row (read at boot) differs from what this boot runs with
+  void loadRows();              // load() without taking the boot snapshot
 }
 
 // Ports as wired, read from the params once at boot (Ports::load in

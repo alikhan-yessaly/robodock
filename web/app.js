@@ -64,7 +64,7 @@ const S = {
   desc: null, params: null, status: null, binds: null, slots: null, servos: null,
   pairMsg: "", pollT: 0,
 };
-const UI = { panel: store.get("panel", "paths"), insp: false };
+const UI = { panel: store.get("panel", "paths"), insp: false, setupStep: store.get("setupStep", "parts"), svOpen: null };
 if (!PANELS.includes(UI.panel) && UI.panel !== null) UI.panel = "paths";
 const on = () => S.state === "on" && !!S.desc;
 // 401: the robot forgot this connection's login (it restarted while the link
@@ -140,12 +140,13 @@ async function loadAll() {
   S.slots = await rj("/slots");
   if (S.desc.servos) await loadServos();
 }
-const svShape = c => JSON.stringify((c || []).map(({ at, angle, ...r }) => r));
+const svShape = v => JSON.stringify([(v?.servos || []).map(({ at, angle, ...r }) => r), v?.grab]);
 async function loadServos() {
-  const old = svShape(S.servos?.servos);
+  const old = svShape(S.servos);
   S.servos = await rj("/servos");
   SV.setCat(S.servos.servos);
-  return old !== svShape(S.servos.servos);
+  SV.setGrab(S.servos.grab || SV.grabFromRoles(S.servos.servos));   // older firmware: Grab follows the roles
+  return old !== svShape(S.servos);
 }
 function disconnect() {
   clearTimeout(S.pollT);
@@ -174,6 +175,7 @@ async function poll() {
   S.pollT = setTimeout(poll, 1000);
 }
 async function saveToRobot() {
+  await flushEdits();
   const r = await rx("/save");
   if (r.code === 200) { if (S.status) S.status.psaved = true; updateToolbar(); renderStatus(); toast(t("settings.saved")); }
   else toast(r.body, true);
@@ -678,15 +680,29 @@ function renderStepsList() {
 }
 
 // ---- settings rows (Tuning and Setup)
-const timers = {};
+// Edits are sent a moment after the last change; Save sends any still waiting
+// first, so the value typed just before pressing Save is never lost.
+const pend = new Map();   // key -> { f, t }
+function later(key, f, ms = 150) {
+  clearTimeout(pend.get(key)?.t);
+  const e = { f };
+  e.t = setTimeout(() => { pend.delete(key); f(); }, ms);
+  pend.set(key, e);
+}
+async function flushEdits() {
+  const a = document.activeElement;
+  if (a && $("panel").contains(a) && a.blur) a.blur();   // fires a typed number's change now
+  const all = [...pend.values()];
+  pend.clear();
+  for (const e of all) { clearTimeout(e.t); await e.f(); }
+}
 function setParam(k, raw) {
   const p = pv(k); if (!p) return;
   p[1] = raw;
   if (k === "arc_k" || k === "drive_speed") syncMotion();
   if (S.status) S.status.psaved = false;
   updateToolbar();
-  clearTimeout(timers[k]);
-  timers[k] = setTimeout(() => rx(`/set?k=${k}&v=${raw}`), 120);
+  later("p:" + k, () => rx(`/set?k=${k}&v=${raw}`), 120);
 }
 const portPre = k => /mot/.test(k) ? "M" : "I2C";
 const pname = k => t("prm." + k) !== "prm." + k ? t("prm." + k) : k;
@@ -808,11 +824,11 @@ function useValue(k, raw) {
   const setup = S.desc.params.find(d => d.k === k)?.kind === "setup";
   const txt = fmt(raw, dec) + unit;
   if (raw === v) return h("p", { class: "mut" }, t("cal.same", { v: txt }));
-  return h("div", { class: "row" },
+  return h("div", { class: "calnew" }, h("p", { class: "ba" }, pname(k) + ": ", h("s", {}, fmt(v, dec) + unit), " → ", h("b", {}, txt)),
     h("button", { class: "primary", onclick: async () => {
       if (setup) { p[1] = raw; await rx(`/set?k=${k}&v=${raw}`); await rx("/save"); await rx("/reboot"); toast(t("setup.restarting")); }
       else { setParam(k, raw); toast(t("cal.used", { k: pname(k), v: txt })); }
-    } }, t("cal.use", { k: pname(k), v: txt })),
+    } }, t(setup ? "cal.accept.r" : "cal.accept")),
     h("small", { class: "mut" }, t(setup ? "cal.restart" : "arc.save")));
 }
 // Which robots this browser has calibrated (by name), and which steps: the
@@ -828,6 +844,7 @@ function calDone(step) {
   renderStatus();
 }
 function openCalibration() {
+  UI.setupStep = "measure"; store.set("setupStep", "measure");
   showPanel("setup", true);
   requestAnimationFrame(() => document.getElementById("cal")?.scrollIntoView({ behavior: "smooth", block: "start" }));
 }
@@ -877,7 +894,8 @@ function pTuning(m) {
     const keys = g.keys.filter(k => have.has(k)); keys.forEach(k => used.add(k));
     if (!keys.length) continue;
     const rows = keys.map(k => paramRow(k));
-    if (g.id === "sense" && S.servos) servoTuning(m);   // servo positions after Driving
+    if (g.id === "sense" && S.servos) m.append(section(t("sv.title"), h("p", { class: "mut small" }, t("sv.insetup")),   // positions live in Setup > Servos
+      h("button", { onclick: () => { UI.setupStep = "servos"; store.set("setupStep", "servos"); showPanel("setup", true); } }, t("sv.opensetup"))));
     if (g.id === "motion" && have.has("arc_k")) m.append(arcTest());
     if (g.advanced) m.append(h("details", { class: "sec adv" }, h("summary", {}, t("grp." + g.id)), h("p", { class: "mut small" }, t("grp." + g.id + ".h")), rows));
     else m.append(section(t("grp." + g.id), rows));
@@ -887,49 +905,228 @@ function pTuning(m) {
   if (extra.length) m.append(h("details", { class: "sec adv" }, h("summary", {}, t("grp.other")), extra.map(d => paramRow(d.k))));
 }
 
-// ---- Setup: ports, sensors, directions (apply after a restart)
+// ---- Setup: five guided steps (Parts, Directions, Servos, Measure, Review).
+// Each step has a badge (done / needs a look), the user can jump between them,
+// and one save bar at the bottom says what isn't saved and what needs a restart.
+// The parts list is data (SETUP_PARTS), so a firmware device list can feed it later.
+const SETUP_STEPS = ["parts", "dirs", "servos", "measure", "review"];
+const SETUP_PARTS = [
+  { id: "lmotor", port: "port_mot_l", bus: "M", name: "part.lmotor" },
+  { id: "rmotor", port: "port_mot_r", bus: "M", name: "part.rmotor" },
+  { id: "pad", port: "port_mj5", bus: "I2C", name: "part.pad" },
+  { id: "line", port: "port_line", has: "has_line", bus: "I2C", name: "part.line", ok: "line" },
+  { id: "color", port: "port_color", has: "has_color", bus: "I2C", name: "part.color", ok: "color" },
+  { id: "dist", port: "port_dist", has: "has_dist", bus: "I2C", name: "part.dist", ok: "laser" },
+];
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const partPort = d => d.has && !pget(d.has) ? 0 : pget(d.port);   // 0: not fitted
+const partsHere = () => SETUP_PARTS.filter(d => pv(d.port));
+// parts sharing one port: [[bus+port, [parts]]]
+function clashes() {
+  const by = {};
+  for (const d of partsHere()) { const p = partPort(d); if (p) (by[d.bus + p] ||= []).push(d); }
+  return Object.entries(by).filter(([, ds]) => ds.length > 1);
+}
+// What a part reads right now: [text, "ok" | "bad" | "wait" | ""]
+function partReading(d) {
+  const s = S.status;
+  if (!s || s.busy) return ["", ""];
+  if (!partPort(d)) return [t("part.notfitted"), ""];
+  if (d.id === "lmotor") return [t("part.enc", { d: s.encL ?? 0 }), "ok"];
+  if (d.id === "rmotor") return [t("part.enc", { d: s.encR ?? 0 }), "ok"];
+  if (d.id === "pad") return s.pad ? [t("part.pad.ok"), "ok"] : [t("part.pad.none"), "bad"];
+  if (!s.ok || !(d.ok in s.ok)) return [t("part.afterrestart"), "wait"];
+  if (!s.ok[d.ok]) return [t("part.notfound"), "bad"];
+  if (d.id === "line") return [t("part.line.ok"), "ok"];
+  if (d.id === "color") return [s.color || "—", "ok"];
+  if (d.id === "dist") return [s.dist >= 9000 ? t("part.dist.far") : s.dist + " mm", "ok"];
+  return ["OK", "ok"];
+}
+const robotFlags = k => store.get(k, {})?.[robotName()];
+function setRobotFlag(k, v) { const all = store.get(k, {}) || {}; all[robotName()] = v; store.set(k, all); }
+function stepState(id) {
+  if (id === "parts") return clashes().length || partsHere().some(d => partReading(d)[1] === "bad") ? "warn" : "done";
+  if (id === "dirs") return robotFlags("dirsOk") ? "done" : "";
+  if (id === "servos") return S.servos && brokenRefs().length ? "warn" : SV.used().length ? "done" : "";
+  if (id === "measure") return calibrated() ? "done" : "";
+  return unsaved() || S.status?.restart ? "warn" : "done";
+}
+function goStep(id) { UI.setupStep = id; store.set("setupStep", id); lastPanel = null; renderPanel(); }
+
 function pSetup(m) {
   if (needRobot(m)) return;
+  if (!SETUP_STEPS.includes(UI.setupStep)) UI.setupStep = "parts";
+  const nav = h("nav", { class: "steps", "aria-label": t("setup.steps") });
+  const body = h("div", { class: "stepbody" });
+  const bar = h("div", { class: "savebar" });
+  m.append(nav, body, bar);
+  let navSig = "";
+  const drawNav = () => {
+    const sig = SETUP_STEPS.map(stepState).join() + UI.setupStep;
+    if (sig === navSig) return;
+    navSig = sig;
+    nav.replaceChildren(...SETUP_STEPS.map((id, k) => {
+      const st = stepState(id), on = UI.setupStep === id;
+      return h("button", { class: "st" + (on ? " on" : "") + (st ? " " + st : ""), "aria-current": on ? "step" : null, title: st ? t("setup.state." + st) : null, onclick: () => goStep(id) },
+        h("b", {}, st === "done" ? "✓" : st === "warn" ? "!" : String(k + 1)), h("span", {}, t("setup.step." + id)));
+    }));
+  };
+  ({ parts: stepParts, dirs: stepDirs, servos: stepServos, measure: stepMeasure, review: stepReview })[UI.setupStep](body);
+  const k = SETUP_STEPS.indexOf(UI.setupStep);
+  if (k < SETUP_STEPS.length - 1) body.append(h("div", { class: "row stepnext" },
+    h("button", { class: "primary", onclick: () => goStep(SETUP_STEPS[k + 1]) }, t("setup.next", { s: t("setup.step." + SETUP_STEPS[k + 1]) }), icEl("fwd"))));
+  const review = UI.setupStep === "review";   // Review has its own save buttons
+  bar.hidden = review;
+  drawNav(); if (!review) saveBar(bar);
+  const prevU = panelUpdate;
+  panelUpdate = () => { prevU?.(); drawNav(); if (!review) saveBar(bar); };
+}
+
+// The one save bar: what isn't saved, what needs a restart.
+let barSig = "";
+function saveBar(bar) {
+  const un = !!unsaved(), rs = !!S.status?.restart, sig = `${un}${rs}`;
+  if (sig === barSig && bar.isConnected && bar.dataset.drawn) return;
+  bar.dataset.drawn = 1;
+  barSig = sig;
+  bar.hidden = !un && !rs;
+  if (bar.hidden) { bar.replaceChildren(); return; }
+  bar.replaceChildren(h("div", { class: "sbtxt" }, h("b", {}, t(un ? "save.unsaved" : "save.saved.restart")), rs ? h("small", {}, t("save.restart.h")) : ""),
+    h("div", { class: "row" },
+      un ? h("button", { class: rs ? "" : "primary", onclick: saveToRobot }, t("save.save")) : "",
+      rs ? h("button", { class: "primary", onclick: saveAndRestart }, t(un ? "save.restart" : "save.restartonly")) : ""));
+}
+async function saveAndRestart() {
+  await flushEdits();
+  const r = await rx("/save");
+  if (r.code !== 200) { toast(r.body, true); return; }
+  if (S.status) S.status.psaved = true;
+  await rx("/reboot");
+  toast(t("setup.restarting"));
+}
+
+// 1. Parts: the board, then each part with its port and what it reads now.
+function stepParts(m) {
+  m.append(h("p", { class: "lead small" }, t("parts.lead")));
   const board = h("div");
-  const drawBoard = () => board.replaceChildren(boardSvg(portsFromParams(pget)));
-  const have = new Set(S.desc.params.map(d => d.k));
-  m.append(h("p", { class: "msg" }, t("setup.lead")),
-    h("button", { class: "primary wide", onclick: async () => { await rx("/save"); await rx("/reboot"); toast(t("setup.restarting")); } }, t("settings.restart")));
-  m.append(section(t("settings.ports"), board, GROUPS.ports.filter(k => have.has(k)).map(k => paramRow(k, { onChange: drawBoard }))));
-  if (S.servos) m.append(servoSetup(drawBoard));
-  m.append(section(t("settings.sensors"), GROUPS.sensors.filter(k => have.has(k)).map(k => paramRow(k, { onChange: drawBoard }))));
-  // direction check: each wheel alone, read the encoders
-  const res = h("div", { class: "small" });
-  let seq = S.status?.test?.[0];
-  const pulse = h("button", { onclick: async () => { guide?.done("spin"); seq = S.status?.test?.[0]; res.textContent = t("setup.pulse.run"); const r = await rx("/test?id=pulse&a=25"); if (r.code !== 200) res.textContent = r.body; } }, t("setup.pulse"));
-  m.append(section(t("setup.dirs"), h("p", { class: "mut small" }, t("setup.pulse.h")), h("div", { class: "row" }, pulse), res,
-    GROUPS.dirs.filter(k => have.has(k)).map(k => paramRow(k))));
-  m.append(section(t("setup.size"), GROUPS.size.filter(k => have.has(k)).map(k => paramRow(k))));
-  if (["cal_wheel", "cal_track", "stop_mm"].every(k => have.has(k))) m.append(calibration());
+  const rows = h("div", { class: "parts" });
+  const warn = h("div");
+  const live = [];
+  const draw = () => {
+    board.replaceChildren(boardSvg(portsFromParams(pget)));
+    board.querySelectorAll(".bport").forEach(g => g.addEventListener("click", () => {   // a port on the board: its part's row
+      const row = rows.querySelector(`[data-port="${g.dataset.port}"]`);
+      if (row) { row.scrollIntoView({ block: "nearest", behavior: "smooth" }); row.classList.add("flash"); setTimeout(() => row.classList.remove("flash"), 900); row.querySelector("select")?.focus(); }
+    }));
+    const cl = clashes(), bad = new Set(cl.flatMap(([, ds]) => ds.map(d => d.id)));
+    warn.replaceChildren(...cl.map(([port, ds]) => {
+      const busy = new Set(partsHere().filter(d => d.bus === ds[0].bus).map(partPort));
+      const free = [1, 2, 3, 4].filter(n => !busy.has(n)).map(n => ds[0].bus + n);
+      return h("p", { class: "msg bad small" }, cap(t("parts.clash", { a: ds.map(d => t(d.name)).join(" + "), p: port })) + (free.length ? " " + t("parts.free", { p: free.join(", ") }) : ""));
+    }));
+    live.length = 0;
+    rows.replaceChildren(...partsHere().map(d => {
+      const p = partPort(d);
+      const sel = h("select", { "aria-label": t(d.name), onchange: () => {
+        const v = +sel.value;
+        if (d.has) setParam(d.has, v ? 1 : 0);
+        if (v) setParam(d.port, v);
+        draw();
+      } }, d.has ? h("option", { value: 0, selected: !p }, t("part.notfitted")) : "",
+        [1, 2, 3, 4].map(n => h("option", { value: n, selected: p === n }, d.bus + n)));
+      const rd = h("span", { class: "rd" });
+      live.push([d, rd]);
+      return h("label", { class: "part" + (bad.has(d.id) ? " clash" : ""), "data-port": p ? d.bus + p : null },
+        h("span", { class: "pn" }, cap(t(d.name))), rd, sel);
+    }));
+    paint();
+  };
+  const paint = () => live.forEach(([d, el]) => { const [txt, cls] = partReading(d); el.textContent = txt; el.className = "rd " + cls; });
+  m.append(section(t("parts.board"), board, h("p", { class: "mut small" }, t("parts.board.h"))), section(t("parts.list"), warn, rows,
+    h("p", { class: "mut small" }, t("parts.restart"))));
   const known = new Set([...GROUPS.ports, ...GROUPS.sensors, ...GROUPS.dirs, ...GROUPS.size]);
   const extra = S.desc.params.filter(d => d.kind === "setup" && !known.has(d.k));
   if (extra.length) m.append(h("details", { class: "sec adv" }, h("summary", {}, t("grp.other")), extra.map(d => paramRow(d.k))));
-  drawBoard();
-  const prevU = panelUpdate;   // servo cards mark their current position
+  draw();
+  const prevU = panelUpdate;
+  panelUpdate = () => { prevU?.(); paint(); };
+}
+
+// 2. Directions: one wheel test with a one-click fix for each wheel, then the gyro.
+function stepDirs(m) {
+  const have = new Set(S.desc.params.map(d => d.k));
+  const res = h("div", { class: "small dirres" });
+  let seq = S.status?.test?.[0];
+  const flip = k => { const p = pv(k); if (!p) return; const [, v, , , , def] = p; setParam(k, PARAM_INFO[k]?.kind === "sign" ? -v : 1 - v); renderPanel(); toast(t("dirs.flipped", { k: pname(k) })); };
+  const pulse = h("button", { class: "primary", onclick: async () => {
+    guide?.done("spin"); seq = S.status?.test?.[0]; res.replaceChildren(h("p", {}, t("setup.pulse.run")));
+    const r = await rx("/test?id=pulse&a=25"); if (r.code !== 200) res.textContent = r.body;
+  } }, t("setup.pulse"));
+  const wheel = (own, other, side) => {
+    const w = t(side === "l" ? "setup.left" : "setup.right"), L = side.toUpperCase();
+    if (Math.abs(other) > Math.abs(own)) return h("div", { class: "dirw bad" }, h("p", {}, t("setup.pulse.swap", { w })),
+      h("button", { onclick: () => { const a = pget("port_mot_l"), b = pget("port_mot_r"); setParam("port_mot_l", b); setParam("port_mot_r", a); renderPanel(); toast(t("dirs.swapped")); } }, t("dirs.swap")));
+    if (Math.abs(own) < 20) return h("div", { class: "dirw bad" }, h("p", {}, t("setup.pulse.none", { w })),
+      h("button", { onclick: () => goStep("parts") }, t("dirs.toparts")));
+    if (own > 0) return h("div", { class: "dirw ok" }, h("p", {}, "✓ " + t("setup.pulse.ok", { w, d: own })));
+    return h("div", { class: "dirw bad" }, h("p", {}, t("dirs.neg", { w })),
+      h("div", { class: "row" }, h("button", { onclick: () => flip("cal_enc_" + side) }, t("dirs.wasfwd")), h("button", { onclick: () => flip("cal_mot_" + side) }, t("dirs.wasback"))));
+  };
+  m.append(section(t("dirs.wheels"),
+    h("ol", { class: "small howto" }, h("li", {}, t("dirs.h1")), h("li", {}, t("dirs.h2")), h("li", {}, t("dirs.h3"))),
+    h("div", { class: "row" }, pulse), res));
+  // gyro: turn it by hand, the heading should go up turning left
+  const yaw = h("b", { class: "yaw" }, "—");
+  m.append(section(t("dirs.gyro"), h("p", { class: "small" }, t("dirs.gyro.h")),
+    h("div", { class: "row" }, h("span", { class: "small" }, t("dirs.heading")), yaw, have.has("cal_imu") ? h("button", { onclick: () => flip("cal_imu") }, t("dirs.gyro.flip")) : "")));
+  m.append(h("details", { class: "sec adv" }, h("summary", {}, t("dirs.all")), GROUPS.dirs.filter(k => have.has(k)).map(k => paramRow(k))));
+  const prevU = panelUpdate;
   panelUpdate = () => {
     prevU?.();
+    if (S.status && !S.status.busy) yaw.textContent = Math.round(S.status.yaw ?? 0) + "°";
     const tt = S.status?.test;
     if (!tt || tt[1] !== "pulse" || tt[0] === seq || !tt[2]) return;
     seq = tt[0];
-    const v = Object.fromEntries(tt[2].split(/\s+/).map(x => x.split("=")).filter(x => x.length === 2).map(([a, b]) => [a, +b]));
-    const side = (own, other, name) => Math.abs(other) > Math.abs(own) ? t("setup.pulse.swap", { w: name })
-      : Math.abs(own) < 20 ? t("setup.pulse.none", { w: name })
-      : own > 0 ? t("setup.pulse.ok", { w: name, d: own }) : t("setup.pulse.neg", { w: name, d: own });
-    res.replaceChildren(h("p", {}, side(v.L_l, v.L_r, t("setup.left"))), h("p", {}, side(v.R_r, v.R_l, t("setup.right"))), h("p", { class: "mut" }, t("setup.pulse.read")));
+    const v = kvs(tt[2]);
+    const good = v.L_l > 20 && v.R_r > 20 && Math.abs(v.L_r) < Math.abs(v.L_l) && Math.abs(v.R_l) < Math.abs(v.R_r);
+    if (good) setRobotFlag("dirsOk", Date.now());
+    res.replaceChildren(wheel(v.L_l, v.L_r, "l"), wheel(v.R_r, v.R_l, "r"), h("p", { class: "mut" }, t(good ? "dirs.good" : "dirs.after")));
   };
 }
 
+// 4. Measure: the calibration stepper, and the sizes by hand.
+function stepMeasure(m) {
+  const have = new Set(S.desc.params.map(d => d.k));
+  if (["cal_wheel", "cal_track", "stop_mm"].every(k => have.has(k))) m.append(calibration());
+  m.append(h("details", { class: "sec adv" }, h("summary", {}, t("measure.byhand")), GROUPS.size.filter(k => have.has(k)).map(k => paramRow(k))));
+}
 
-// ---- servos (firmware servos.h): table in Setup, positions in Tuning.
-// Edits go to the robot at once (/servocfg, /pos) and into S.servos, so the
-// next /status sver bump finds nothing new and the panel isn't redrawn.
+// 5. Review: every step's state, and save.
+function stepReview(m) {
+  const line = (id, txt) => { const st = stepState(id);
+    return h("div", { class: "rv " + (st || "todo") }, h("b", {}, st === "done" ? "✓" : st === "warn" ? "!" : "○"),
+      h("span", {}, h("span", {}, t("setup.step." + id)), h("small", { class: "mut" }, txt)), h("button", { class: "link small", onclick: () => goStep(id) }, t("review.open"))); };
+  const cl = clashes();
+  const partsTxt = cl.length ? t("review.parts.clash") : partsHere().some(d => partReading(d)[1] === "bad") ? t("review.parts.missing") : t("review.parts.ok");
+  const br = S.servos ? brokenRefs() : [];
+  m.append(section(t("review.title"),
+    line("parts", partsTxt),
+    line("dirs", robotFlags("dirsOk") ? t("review.dirs.ok") : t("review.dirs.todo")),
+    line("servos", br.length ? t("review.servos.broken", { n: br.length }) : t("review.servos.ok", { n: SV.used().length })),
+    line("measure", calibrated() ? t("review.measure.ok") : t("review.measure.todo"))));
+  m.append(section(t("review.save"),
+    h("p", { class: "small" }, unsaved() ? t("save.unsaved") : t("review.allsaved")),
+    S.status?.restart ? h("p", { class: "small" }, t("save.restart.h")) : "",
+    h("p", { class: "mut small" }, t("review.live")),
+    h("div", { class: "row" }, h("button", { onclick: saveToRobot, disabled: !unsaved() }, t("save.save")),
+      h("button", { class: "primary", onclick: saveAndRestart }, t("save.restart")))));
+}
+
+// ---- servos (firmware servos.h): Setup > Servos is the one place to edit them.
+// Edits go to the robot at once (/servocfg, /pos, /grabcfg) and into S.servos,
+// so the next /status sver bump finds nothing new and the panel isn't redrawn.
 const svName = s => S.servos.servos[s].name || "RC" + (s + 1);
-const svDirty = () => { SV.setCat(S.servos.servos); if (S.status) S.status.psaved = false; updateToolbar(); };
+const svDirty = () => { SV.setCat(S.servos.servos); if (S.servos.grab) SV.setGrab(S.servos.grab); if (S.status) S.status.psaved = false; updateToolbar(); };
 async function svReq(url, after) {
   const r = await rx(url);
   if (r.code === 200) { svDirty(); after?.(); return true; }
@@ -937,8 +1134,6 @@ async function svReq(url, after) {
   await loadServos(); renderPanel();
   return false;
 }
-const svTimers = {};
-const later = (key, f, ms = 150) => { clearTimeout(svTimers[key]); svTimers[key] = setTimeout(f, ms); };
 const cleanName = v => v.toUpperCase().replace(/[^A-Z0-9_]/g, "").slice(0, 8);
 // angle slider + number
 function angleCtl(v, lo, hi, onSet) {
@@ -950,128 +1145,282 @@ function angleCtl(v, lo, hi, onSet) {
   return { num, rng, set };
 }
 
-// A servo's positions: try any angle, then each named position with its
-// angle, Go (moves the real servo now), rename and delete, plus "+ position".
-// Setting an angle also moves the servo there, so the result shows on the robot.
-// Used on Setup (each servo card) and Tuning. rows collects [s, p, el] so the
-// panel can mark the position the servo is at.
-function servoPosEditor(c, s, rows) {
-  const out = [];
-  const tryA = angleCtl(S.status?.servos?.[s]?.[1] ?? 90, c.lo, c.hi, a => later("try" + s, () => rx(`/servo?s=${s}&a=${a}`)));
-  out.push(h("div", { class: "param" }, h("div", { class: "ptop" }, h("label", { class: "pl" }, t("sv.try")), h("div", { class: "pctl" }, tryA.num, h("span", { class: "unit" }, "°"))),
-    h("div", { class: "prow" }, tryA.rng)));
-  const list = h("div", { class: "svpos" });
-  c.pos.forEach(([name, ang], p) => {
-    if (!name) return;
-    const go = async () => { const r = await rx(`/servo?s=${s}&p=${p}`); if (r.code !== 200) toast(r.body, true); };
-    const A = angleCtl(ang, c.lo, c.hi, a => {
-      c.pos[p][1] = a; svDirty();
-      later(`pos${s}.${p}`, async () => {
-        await rx(`/pos?s=${s}&p=${p}&a=${a}`);
-        go();   // show it: move there while tuning (re-sent so a new angle applies)
-      });
-    });
-    const nm = h("input", { type: "text", class: "svname", value: name, maxlength: 8, spellcheck: false, autocapitalize: "characters", "aria-label": t("sv.posname") });
-    nm.oninput = () => { const v = cleanName(nm.value); if (v !== nm.value) nm.value = v; };
-    nm.onchange = () => {
-      const v = cleanName(nm.value);
-      if (!v || v === c.pos[p][0]) { nm.value = c.pos[p][0]; return; }
-      svReq(`/pos?s=${s}&p=${p}&name=${v}`, () => { c.pos[p][0] = v; });
-    };
-    const del = h("button", { class: "ico-btn", title: t("paths.delete"), "aria-label": t("paths.delete"), onclick: () => {
-      if (!confirm(t("sv.pos.del", { n: c.pos[p][0] }))) return;
-      svReq(`/pos?s=${s}&p=${p}&name=`, () => { c.pos[p] = ["", 0]; renderPanel(); });
-    } }, icEl("x"));
-    const row = h("div", { class: "param svp" }, h("div", { class: "ptop" }, nm, h("div", { class: "pctl" }, A.num, h("span", { class: "unit" }, "°"),
-      h("button", { class: "small", title: t("sv.go.tip"), onclick: go }, t("sv.go")), del)), h("div", { class: "prow" }, A.rng));
-    rows.push([s, p, row]);
-    list.append(row);
-  });
-  out.push(list);
-  const add = async names => {   // new positions at the servo's current angle (or the kit's, for role names)
-    const kit = SV.factory().find(f => f.role === c.role)?.pos || [];
-    for (const n of names) {
-      const free = c.pos.findIndex(q => !q[0]);
-      if (free < 0) break;
-      const a = Math.max(c.lo, Math.min(c.hi, kit.find(q => q[0] === n)?.[1] ?? S.status?.servos?.[s]?.[1] ?? 90));
-      if (!await svReq(`/pos?s=${s}&p=${free}&name=${n}&a=${a}`, () => { c.pos[free] = [n, a]; })) return;
+// Robot path slots, decoded, for "used by" (fetched when Servos opens).
+const slotSteps = new Map();   // "i|name|n" -> steps
+let slotStepsBusy = false;
+async function loadSlotSteps() {
+  if (slotStepsBusy || !on() || !S.slots) return;
+  slotStepsBusy = true;
+  let got = false;
+  try {
+    for (const u of S.slots.slots) {
+      const k = `${u.i}|${u.name}|${u.n}`;
+      if (slotSteps.has(k)) continue;
+      slotSteps.set(k, decodeSteps(unhex((await rj("/slot?i=" + u.i)).d)));
+      got = true;
     }
-    renderPanel();
-  };
-  const need = SV.ROLE_POS[SV.ROLES[c.role]]?.filter(n => !c.pos.some(q => q[0] === n)) || [];
-  const freeN = c.pos.filter(q => !q[0]).length;
-  const btns = h("div", { class: "row" });
-  if (need.length && freeN) btns.append(h("button", { class: "small", onclick: () => add(need) }, "+ " + need.join(", ")));
-  if (freeN) btns.append(h("button", { class: "link small", onclick: () => {
-    let n = 1; while (c.pos.some(q => q[0] === "POS" + n)) n++;
-    add(["POS" + n]);
-  } }, "+ " + t("sv.pos.add")));
-  out.push(btns);
+  } catch (e) {} finally { slotStepsBusy = false; }
+  if (got && UI.panel === "setup" && UI.setupStep === "servos" && !panelBusy()) renderPanel();
+}
+const SERVO_OP = 1, MACRO_SERVO = 1;
+const btnName = b => (S.desc.binds?.buttons?.[b] || "#" + b).toUpperCase();
+// Everything that uses position p of servo s: [{ label, apply(np) }], np = the
+// position to use instead (-1: clear / leave it).
+function posUses(s, p) {
+  const out = [], g = S.servos?.grab;
+  if (g) {
+    const gf = (f, lab) => out.push({ label: lab, kind: "grab", apply: np => rx(`/grabcfg?${f}=${np}`) });
+    if (g.gs === s && g.close === p) gf("close", t("use.grab.close"));
+    if (g.gs === s && g.open === p) gf("open", t("use.grab.open"));
+    if (g.as === s && g.dip === p) { gf("dip", t("use.grab.dip")); out[out.length - 1].clear = true; }   // dip is optional: no dip by default
+    if (g.as === s && g.down === p) gf("down", t("use.grab.down"));
+  }
+  const c = S.servos.servos[s];
+  if (c.boot === p) out.push({ label: t("use.boot"), kind: "boot", apply: np => rx(`/servocfg?s=${s}&boot=${np >= 0 ? np : Math.max(0, c.pos.findIndex((q, k) => q[0] && k !== p))}`) });
+  const acts = S.desc.binds?.actions || [];
+  (S.binds?.map || []).forEach(([a, bs, bp, bq], b) => {
+    const n = acts[a], bind = (pp, qq, aa = a) => rx(`/bind?b=${b}&a=${aa}&s=${bs}&p=${pp}&q=${qq}`);
+    if (bs !== s) return;
+    if (n === "servo_go" && bp === p) out.push({ label: t("use.btn", { b: btnName(b) }), kind: "bind", apply: np => np >= 0 ? bind(np, bq) : bind(0, 0, 0) });
+    if (n === "servo_toggle" && (bp === p || bq === p)) out.push({ label: t("use.btn", { b: btnName(b) }), kind: "bind",
+      apply: np => np >= 0 ? bind(bp === p ? np : bp, bq === p ? np : bq) : bind(0, 0, 0) });
+    if (n === "servo_btn" && (bq >> 2 & 3) === 2 && bp === p) out.push({ label: t("use.btn", { b: btnName(b) }), kind: "bind",
+      apply: np => np >= 0 ? bind(np, bq) : bind(0, bq & ~12) });
+  });
+  (S.binds?.macros || []).forEach((hex, i) => {
+    const st = SV.macroSteps(hex || "");
+    if (!st.some(x => x.op === MACRO_SERVO && x.lo === s && x.hi === p)) return;
+    out.push({ label: t("use.macro", { m: S.binds.names?.[i] || t("act.macro" + (i + 1)) }), kind: "macro", apply: np => {
+      const d = st.filter(x => np >= 0 || !(x.op === MACRO_SERVO && x.lo === s && x.hi === p))
+        .map(x => x.op === MACRO_SERVO && x.lo === s && x.hi === p ? { ...x, hi: np } : x)
+        .map(x => [x.op, x.lo, x.hi].map(v => v.toString(16).padStart(2, "0")).join("")).join("");
+      return rx(`/macro?i=${i}&d=${d}`);
+    } });
+  });
+  for (const u of S.slots?.slots || []) {
+    const steps = slotSteps.get(`${u.i}|${u.name}|${u.n}`);
+    if (!steps?.some(x => x.op === SERVO_OP && !(x.flags & 8) && x.a === s && x.b === p)) continue;
+    out.push({ label: t("use.slot", { n: u.i + 1, p: u.name }), kind: "slot", apply: np => np < 0 ? null
+      : sendSlot(u.i, encodeSteps(steps.map(x => x.op === SERVO_OP && !(x.flags & 8) && x.a === s && x.b === p ? { ...x, b: np } : x)), u.name) });
+  }
   return out;
 }
-// mark the position each servo is at (after the panel's own update)
-function markServoRows(rows) {
-  const prev = panelUpdate;
+// Things pointing at a position or servo that isn't there any more.
+function brokenRefs() {
+  const out = [], cat = S.servos?.servos || [], g = S.servos?.grab;
+  const okP = (s, p) => s >= 0 && cat[s]?.name && cat[s].pos[p]?.[0];
+  if (g) {
+    if (g.gs >= 0 && !cat[g.gs]?.name) out.push(t("use.grab.close"));
+    for (const [f, sv, lab] of [["close", g.gs, "use.grab.close"], ["open", g.gs, "use.grab.open"], ["dip", g.as, "use.grab.dip"], ["down", g.as, "use.grab.down"]])
+      if (g[f] >= 0 && !okP(sv, g[f])) out.push(t(lab));
+  }
+  const acts = S.desc.binds?.actions || [];
+  (S.binds?.map || []).forEach(([a, s, p, q], b) => {
+    const n = acts[a];
+    if ((n === "servo_go" && !okP(s, p)) || (n === "servo_toggle" && (!okP(s, p) || !okP(s, q))) || (n === "servo_btn" && (!cat[s]?.name || ((q >> 2 & 3) === 2 && !okP(s, p)))))
+      out.push(t("use.btn", { b: btnName(b) }));
+  });
+  return out;
+}
+// Paths in this browser keep servo and position names: follow a rename.
+function renameInLib(sv, from, to, isServo) {
+  let hit = false;
+  const visit = o => {
+    if (Array.isArray(o)) o.forEach(visit);
+    else if (o && typeof o === "object") {
+      if (typeof o.sv === "string") {
+        if (isServo && o.sv === from) { o.sv = to; hit = true; }
+        else if (!isServo && o.sv === sv && o.pos === from) { o.pos = to; hit = true; }
+      }
+      Object.values(o).forEach(visit);
+    }
+  };
+  lib.forEach(p => visit(p.plan));
+  if (!hit) return;
+  lib.forEach(p => { try { p.steps = stepsOf(p.plan); } catch (e) {} });
+  keepLib(); buildMap();
+}
+
+// The dial: the servo's range, its positions, where it is now.
+function servoDial(c, s) {
+  const R = 64, cx = 80, cy = 76, P = a => { const r = (180 - a) * Math.PI / 180; return [cx + R * Math.cos(r), cy - R * Math.sin(r)]; };
+  const arc = (a0, a1) => { const [x0, y0] = P(a0), [x1, y1] = P(a1); return `M${x0.toFixed(1)} ${y0.toFixed(1)}A${R} ${R} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`; };
+  const o = [`<svg viewBox="0 0 160 92" class="dial" role="img" aria-label="${t("sv.dial")}">`, `<path class="dtrack" d="${arc(0, 180)}"/>`];
+  if (c.hi > c.lo) o.push(`<path class="drange" d="${arc(c.lo, c.hi)}"/>`);
+  c.pos.forEach(([n, a]) => { if (!n) return; const [x, y] = P(a), [lx, ly] = [cx + (R + 12) * Math.cos((180 - a) * Math.PI / 180), cy - (R + 12) * Math.sin((180 - a) * Math.PI / 180)];
+    o.push(`<circle class="dpos" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3"/><text class="dlab" x="${lx.toFixed(1)}" y="${(ly + 3).toFixed(1)}" text-anchor="${a < 70 ? "start" : a > 110 ? "end" : "middle"}">${n}</text>`); });
+  o.push(`<line class="dneedle" x1="${cx}" y1="${cy}" x2="${cx}" y2="${cy - R + 8}"/><circle class="dhub" cx="${cx}" cy="${cy}" r="5"/></svg>`);
+  const el = h("div", { class: "dialbox", html: o.join("") });
+  const needle = el.querySelector(".dneedle");
+  el.update = a => needle.setAttribute("transform", `rotate(${a - 90} ${cx} ${cy})`);
+  el.update(S.status?.servos?.[s]?.[1] ?? 90);
+  return el;
+}
+
+// 3. Servos: one card per port; the open one shows its settings and positions.
+function stepServos(m) {
+  if (!S.servos) { m.append(h("p", { class: "msg" }, t("sv.old"))); return; }
+  loadSlotSteps();
+  m.append(h("p", { class: "lead small" }, t("sv.lead2")));
+  const cat = S.servos.servos;
+  const dials = [], rows = [];
+  if (UI.svOpen != null && !cat[UI.svOpen]?.name) UI.svOpen = null;
+  cat.forEach((c, s) => {
+    const open = UI.svOpen === s;
+    if (!c.name) {
+      m.append(h("div", { class: "svcard none" }, h("b", { class: "rc" }, "RC" + (s + 1)), h("span", { class: "grow mut small" }, t("sv.unused")),
+        h("button", { onclick: () => { let n = s + 1, nm; do nm = "SERVO" + n++; while (cat.some(x => x.name === nm));
+          svReq(`/servocfg?s=${s}&name=${nm}`, async () => { await loadServos(); UI.svOpen = s; renderPanel(); }); } }, "+ " + t("sv.add"))));
+      return;
+    }
+    const at = S.status?.servos?.[s], atName = at && at[0] >= 0 ? c.pos[at[0]]?.[0] : null;
+    const n = c.pos.filter(q => q[0]).length;
+    const head = h("div", { class: "svhead2" }, h("b", { class: "rc" }, "RC" + (s + 1)),
+      h("span", { class: "grow" }, h("span", { class: "svn" }, c.name), h("small", { class: "mut" }, t("sv.summary", { n, at: atName ? `${atName} ${at[1]}°` : (at?.[1] ?? "?") + "°" }))),
+      h("button", { "aria-expanded": open, onclick: () => { UI.svOpen = open ? null : s; renderPanel(); } }, t(open ? "sv.close" : "sv.edit")));
+    const card = h("div", { class: "svcard" + (open ? " open" : "") }, head);
+    if (open) card.append(...servoEditor(c, s, dials, rows));
+    m.append(card);
+  });
+  m.append(grabEditor());
+  const prevU = panelUpdate;
   panelUpdate = () => {
-    prev?.();
+    prevU?.();
+    dials.forEach(([s, d]) => { const a = S.status?.servos?.[s]?.[1]; if (a != null) d.update(a); });
     rows.forEach(([s, p, el]) => el.classList.toggle("at", S.status?.servos?.[s]?.[0] === p));
   };
 }
-
-function servoTuning(m) {
-  const cat = S.servos.servos;
-  const rows = [];   // [s, p, row el]
-  cat.forEach((c, s) => {
-    if (!c.name) return;
-    const sec = section("");
-    sec.append(h("h3", {}, c.name, h("small", { class: "mut" }, " · RC" + (s + 1) + (c.role ? " · " + SV.ROLES[c.role] : ""))));
-    sec.append(...servoPosEditor(c, s, rows));
-    m.append(sec);
+function servoEditor(c, s, dials, rows) {
+  const cfg = (q, after) => svReq(`/servocfg?s=${s}&${q}`, after);
+  const out = [];
+  // name (rename follows into this browser's paths)
+  const nm = h("input", { type: "text", class: "svname", value: c.name, maxlength: 8, spellcheck: false, autocapitalize: "characters", "aria-label": t("sv.name") });
+  nm.oninput = () => { const v = cleanName(nm.value); if (v !== nm.value) nm.value = v; };
+  nm.onchange = () => { const v = cleanName(nm.value), old = c.name; if (!v || v === old) { nm.value = old; return; }
+    cfg("name=" + v, () => { c.name = v; renameInLib(null, old, v, true); renderPanel(); }); };
+  const num = (v, lo, hi, key, after) => {
+    const e = h("input", { type: "text", inputmode: "numeric", class: "num", value: v, "aria-label": t("sv." + key) });
+    e.onchange = () => { const x = Math.max(lo, Math.min(hi, parseInt(e.value) || 0)); e.value = x; cfg(key + "=" + x, () => { c[key] = x; after?.(); }); };
+    return e;
+  };
+  const boot = h("select", { "aria-label": t("sv.boot"), onchange: () => cfg("boot=" + boot.value, () => { c.boot = +boot.value; }) },
+    c.pos.map(([n], k) => n ? h("option", { value: k, selected: c.boot === k }, n) : null));
+  const field = (lab, ...el) => h("label", { class: "svf" }, h("span", { class: "mut small" }, lab), h("span", { class: "row" }, ...el));
+  // limits change the sliders' range: redraw (the limits bug)
+  const relimit = () => renderPanel();
+  out.push(h("div", { class: "svgrid" },
+    field(t("sv.name"), nm),
+    field(t("sv.boot"), boot),
+    field(t("sv.range"), num(c.lo, 0, 180, "lo", relimit), "–", num(c.hi, 0, 180, "hi", relimit), "°"),
+    field(t("sv.ms2"), num(c.ms, 0, 3000, "ms"), "ms"),
+    c.hs != null ? field(t("sv.hs"), num(c.hs, 1, 255, "hs"), "°/s") : ""));
+  // dial + try an angle
+  const dial = servoDial(c, s);
+  dials.push([s, dial]);
+  const tryA = angleCtl(S.status?.servos?.[s]?.[1] ?? 90, c.lo, c.hi, a => later("try" + s, () => rx(`/servo?s=${s}&a=${a}`)));
+  const free = c.pos.findIndex(q => !q[0]);
+  out.push(h("div", { class: "svtry" }, dial, h("div", { class: "grow" },
+    h("p", { class: "mut small" }, t("sv.dial.h", { lo: c.lo, hi: c.hi })),
+    h("div", { class: "row" }, h("span", { class: "small" }, t("sv.try")), tryA.num, "°"), h("div", { class: "prow" }, tryA.rng),
+    free >= 0 ? h("button", { class: "small", onclick: () => addPos(c, s, [nextPosName(c)], +tryA.rng.value) }, t("sv.saveas")) : "")));
+  // positions, by angle
+  const list = h("div", { class: "svpos" });
+  c.pos.map((q, p) => [q, p]).filter(([q]) => q[0]).sort((x, y) => x[0][1] - y[0][1]).forEach(([[name, ang], p]) => {
+    const go = async () => { const r = await rx(`/servo?s=${s}&p=${p}`); if (r.code !== 200) toast(r.body, true); };
+    const A = angleCtl(ang, c.lo, c.hi, a => { c.pos[p][1] = a; svDirty(); later(`pos${s}.${p}`, async () => { await rx(`/pos?s=${s}&p=${p}&a=${a}`); go(); }); });
+    const pn = h("input", { type: "text", class: "svname", value: name, maxlength: 8, spellcheck: false, autocapitalize: "characters", "aria-label": t("sv.posname") });
+    pn.oninput = () => { const v = cleanName(pn.value); if (v !== pn.value) pn.value = v; };
+    pn.onchange = () => { const v = cleanName(pn.value), old = c.pos[p][0];
+      if (!v || v === old) { pn.value = old; return; }
+      svReq(`/pos?s=${s}&p=${p}&name=${v}`, () => { c.pos[p][0] = v; renameInLib(c.name, old, v, false); renderPanel(); }); };
+    const uses = posUses(s, p);
+    const step = c.sm != null ? h("label", { class: "chk small", title: t("sv.sm.tip") }, h("input", { type: "checkbox", checked: !!(c.sm & (1 << p)), onchange: e => {
+      const v = e.target.checked ? c.sm | (1 << p) : c.sm & ~(1 << p); cfg("sm=" + v, () => { c.sm = v; }); } }), t("sv.instep")) : "";
+    const row = h("div", { class: "param svp" },
+      h("div", { class: "ptop" }, pn, h("div", { class: "pctl" }, A.num, h("span", { class: "unit" }, "°"),
+        h("button", { class: "small", title: t("sv.go.tip"), onclick: go }, t("sv.go")),
+        h("button", { class: "ico-btn", title: t("sv.pos.delete"), "aria-label": t("sv.pos.delete") + " " + name, onclick: () => deletePos(c, s, p) }, icEl("x")))),
+      h("div", { class: "prow" }, A.rng),
+      h("div", { class: "uses" }, h("span", { class: "mut small" }, t("sv.usedby")), uses.length ? uses.map(u => h("span", { class: "chip" }, u.label)) : h("span", { class: "mut small" }, t("sv.unusedpos")), step));
+    rows.push([s, p, row]);
+    list.append(row);
   });
-  if (SV.byRole("arm") >= 0 && SV.byRole("gripper") >= 0)
-    m.append(section("", h("div", { class: "row" }, h("button", { onclick: () => rx("/servo?grab=1") }, t("op2.grab")), h("span", { class: "mut small" }, t("sv.grab.h")))));
-  markServoRows(rows);
+  out.push(h("div", { class: "svposh row" }, h("b", { class: "small" }, t("sv.positions2", { n: c.pos.filter(q => q[0]).length, m: c.pos.length })),
+    SV.factory()[s]?.name ? h("button", { class: "link small", onclick: () => resetKit(c, s) }, t("sv.kit")) : ""), list);
+  if (free >= 0) out.push(h("button", { class: "wide dashed", onclick: () => addPos(c, s, [nextPosName(c)]) }, "+ " + t("sv.pos.add2")));
+  out.push(h("div", { class: "row" }, h("button", { class: "link small danger", onclick: () => stopServo(c, s) }, t("sv.stop"))));
+  return out;
 }
-
-function servoSetup(onChange) {
-  const sec = section(t("sv.title"), h("p", { class: "mut small" }, t("sv.lead")), h("p", { class: "mut small" }, t("sv.move.h")));
+const nextPosName = c => { let n = 1; while (c.pos.some(q => q[0] === "POS" + n)) n++; return "POS" + n; };
+async function addPos(c, s, names, angle) {
+  for (const n of names) {
+    const free = c.pos.findIndex(q => !q[0]);
+    if (free < 0) break;
+    const a = Math.max(c.lo, Math.min(c.hi, angle ?? S.status?.servos?.[s]?.[1] ?? 90));
+    if (!await svReq(`/pos?s=${s}&p=${free}&name=${n}&a=${a}`, () => { c.pos[free] = [n, a]; })) return;
+  }
+  renderPanel();
+}
+// The kit's positions for this port, back in their slots (others cleared).
+async function resetKit(c, s) {
+  const kit = SV.factory()[s];
+  if (!confirm(t("sv.kit.ask", { n: c.name, p: kit.pos.filter(q => q[0]).map(q => q[0]).join(", ") }))) return;
+  for (let p = 0; p < kit.pos.length; p++) {
+    const [n, a] = kit.pos[p];
+    if (n) { if (c.pos.some((q, k) => k !== p && q[0] === n)) await rx(`/pos?s=${s}&p=${c.pos.findIndex(q => q[0] === n)}&name=`); await rx(`/pos?s=${s}&p=${p}&name=${n}&a=${a}`); }
+    else if (c.pos[p][0]) await rx(`/pos?s=${s}&p=${p}&name=`);
+  }
+  await loadServos(); svDirty(); renderPanel();
+}
+// Delete a position: first say what uses it and let each use move elsewhere.
+function deletePos(c, s, p) {
+  const name = c.pos[p][0], uses = posUses(s, p);
+  const others = c.pos.map((q, k) => [q[0], k]).filter(([n, k]) => n && k !== p);
+  const finish = async picks => {
+    for (const [u, np] of picks) await u.apply(np);
+    if (!await svReq(`/pos?s=${s}&p=${p}&name=`)) return;
+    c.pos[p] = ["", 0];
+    if (picks.length) { S.binds = await rj("/binds"); SV.setMacros(S.binds); S.slots = await rj("/slots"); slotSteps.clear(); await loadServos(); }
+    $("dlg").close?.(); renderPanel();
+  };
+  if (!uses.length) { if (confirm(t("sv.pos.del0", { n: name }))) finish([]); return; }
+  const sels = uses.map(u => h("select", {}, others.map(([n, k]) => h("option", { value: k }, t("sv.del.use", { p: n }))),
+    h("option", { value: -1, selected: !others.length || u.clear }, t(u.kind === "slot" ? "sv.del.leave" : u.kind === "boot" ? "sv.del.first" : "sv.del.clear"))));
+  dialog(t("sv.del.title", { n: name, s: c.name }), h("p", {}, t("sv.del.lead")),
+    h("div", { class: "deluses" }, uses.map((u, k) => h("label", { class: "row" }, h("span", { class: "grow" }, u.label), sels[k]))),
+    h("div", { class: "row" }, h("button", { onclick: () => $("dlg").close() }, t("common.cancel")),
+      h("button", { class: "primary danger", onclick: () => finish(uses.map((u, k) => [u, +sels[k].value])) }, t("sv.del.go", { n: uses.length }))));
+}
+// Stop using a servo (clear its name): Grab and buttons that use it are listed first.
+function stopServo(c, s) {
+  const uses = c.pos.flatMap((q, p) => q[0] ? posUses(s, p).map(u => u.label) : []);
+  if (!confirm(t("sv.stop.ask", { n: c.name }) + (uses.length ? "\n\n" + t("sv.stop.uses", { u: [...new Set(uses)].join(", ") }) : ""))) return;
+  svReq(`/servocfg?s=${s}&name=`, async () => { UI.svOpen = null; await loadServos(); renderPanel(); });
+}
+// Grab: which servo and positions it uses. Any names; dip is optional.
+function grabEditor() {
+  const g = S.servos.grab;
+  if (!g) return section(t("grab.title"), h("p", { class: "msg small" }, t("grab.old")));
   const cat = S.servos.servos;
-  const rows = [];
-  const field = (lab, el) => h("label", { class: "svf" }, h("span", { class: "mut small" }, lab), el);
-  cat.forEach((c, s) => {
-    const cfg = (q, after) => svReq(`/servocfg?s=${s}&${q}`, () => { after(); onChange?.(); });
-    const nm = h("input", { type: "text", class: "svname", value: c.name, maxlength: 8, placeholder: "—", spellcheck: false, autocapitalize: "characters" });
-    nm.oninput = () => { const v = cleanName(nm.value); if (v !== nm.value) nm.value = v; };
-    nm.onchange = () => { const v = cleanName(nm.value); if (v === c.name) return; cfg("name=" + v, () => { c.name = v; if (!v) c.role = 0; renderPanel(); }); };
-    const box = h("div", { class: "svcard" + (c.name ? "" : " none") }, h("div", { class: "svhead" }, h("b", {}, "RC" + (s + 1)), nm));
-    if (c.name) {
-      const role = h("select", { onchange: () => cfg("role=" + role.value, async () => { await loadServos(); renderPanel(); }) },
-        SV.ROLES.map((r, k) => h("option", { value: k, selected: c.role === k }, r)));
-      const boot = h("select", { onchange: () => cfg("boot=" + boot.value, () => { c.boot = +boot.value; }) },
-        c.pos.map(([n], k) => n ? h("option", { value: k, selected: c.boot === k }, n) : null));
-      const num = (v, lo, hi, key) => {
-        const e = h("input", { type: "text", inputmode: "numeric", class: "num", value: v });
-        e.onchange = () => { const x = Math.max(lo, Math.min(hi, parseInt(e.value) || 0)); e.value = x; cfg(key + "=" + x, () => { c[key] = x; }); };
-        return e;
-      };
-      box.append(h("div", { class: "svgrid" }, field(t("sv.role"), role), field(t("sv.boot"), boot),
-        field(t("sv.lo"), num(c.lo, 0, 180, "lo")), field(t("sv.hi"), num(c.hi, 0, 180, "hi")), field(t("sv.ms"), num(c.ms, 0, 3000, "ms")),
-        c.hs != null ? h("label", { class: "svf", title: t("sv.hs.tip") }, h("span", { class: "mut small" }, t("sv.hs")), num(c.hs, 1, 255, "hs")) : ""));
-      if (c.sm != null && c.pos.some(q => q[0])) {   // firmware with servo buttons: which positions a tap steps through
-        const ticks = c.pos.map(([n, a], p) => n ? h("label", { class: "chk small" }, h("input", { type: "checkbox", checked: !!(c.sm & (1 << p)), onchange: e => {
-          const v = e.target.checked ? c.sm | (1 << p) : c.sm & ~(1 << p);
-          cfg("sm=" + v, () => { c.sm = v; });
-        } }), `${n} ${a}°`) : null).filter(Boolean);
-        box.append(h("div", { class: "svsteps", title: t("sv.sm.tip") }, h("span", { class: "mut small" }, t("sv.sm")), ...ticks));
-      }
-      const need = SV.ROLE_POS[SV.ROLES[c.role]]?.filter(n => !c.pos.some(q => q[0] === n));
-      if (need?.length) box.append(h("p", { class: "msg warn small" }, t("sv.needpos", { r: SV.ROLES[c.role], n: need.join(", ") })));
-      box.append(h("div", { class: "svposwrap" }, h("div", { class: "mut small svposh" }, t("sv.positions")), ...servoPosEditor(c, s, rows)));
-    }
-    sec.append(box);
-  });
-  markServoRows(rows);
-  return sec;
+  const set = async (q, after) => { const r = await rx("/grabcfg?" + q); if (r.code === 200) { after(); svDirty(); renderPanel(); } else toast(r.body, true); };
+  const svSel = (f, none) => h("select", { "aria-label": t("grab." + f), onchange: e => { const v = +e.target.value;
+    const pf = f === "gs" ? ["close", "open"] : ["dip", "down"];
+    set(`${f}=${v}&${pf[0]}=-1&${pf[1]}=-1`, () => { g[f] = v; g[pf[0]] = -1; g[pf[1]] = -1; }); } },
+    none ? h("option", { value: -1, selected: g[f] < 0 }, t("grab.none")) : "",
+    cat.map((c, s) => c.name ? h("option", { value: s, selected: g[f] === s }, c.name) : null));
+  const posSel = (f, sv, optional) => h("select", { "aria-label": t("grab." + f), disabled: sv < 0 || !cat[sv]?.name, onchange: e => { const v = +e.target.value; set(`${f}=${v}`, () => { g[f] = v; }); } },
+    h("option", { value: -1, selected: g[f] < 0 }, t(optional ? "grab.skip" : "grab.pick")),
+    sv >= 0 && cat[sv]?.name ? cat[sv].pos.map(([n], p) => n ? h("option", { value: p, selected: g[f] === p }, n) : null) : []);
+  const fld = (f, el) => h("label", { class: "gf" }, h("span", { class: "mut small" }, t("grab." + f)), el);
+  const pn = (sv, p) => sv >= 0 && p >= 0 ? `${cat[sv]?.name} → ${cat[sv]?.pos[p]?.[0] || "?"}` : null;
+  const seq = [g.dip >= 0 && pn(g.as, g.dip), pn(g.gs, g.close), g.dip >= 0 && pn(g.as, g.down)].filter(Boolean);
+  return section(t("grab.title"), h("p", { class: "mut small" }, t("grab.lead")),
+    h("div", { class: "gbox" }, h("h4", {}, t("grab.gripper")), fld("gs", svSel("gs", true)), fld("close", posSel("close", g.gs)), fld("open", posSel("open", g.gs))),
+    h("div", { class: "gbox" }, h("h4", {}, t("grab.arm")), fld("as", svSel("as", true)), fld("dip", posSel("dip", g.as, true)), fld("down", posSel("down", g.as)),
+      h("label", { class: "chk small" }, h("input", { type: "checkbox", checked: !!g.only, onchange: e => set(`only=${e.target.checked ? 1 : 0}`, () => { g.only = e.target.checked ? 1 : 0; }) }), t("grab.only", { p: cat[g.as]?.pos[g.down]?.[0] || t("grab.down") }))),
+    h("p", { class: "gseq" }, seq.length ? t("grab.seq") + " " + seq.join(" · ") : t("grab.unset")),
+    h("div", { class: "row" }, h("button", { onclick: () => rx("/servo?grab=1") }, t("grab.try")),
+      g.gs >= 0 && g.open >= 0 ? h("button", { onclick: () => rx(`/servo?s=${g.gs}&p=${g.open}`) }, t("grab.tryopen")) : ""));
 }
 
 // ---- Controller
@@ -1373,7 +1722,7 @@ async function backup() {
   const out = {
     robodock_backup: 2, name: hello.name, fw: hello.fw, proto: hello.proto, saved: new Date().toISOString(),
     params: Object.fromEntries((await rj("/params")).params.map(p => [p[0], p[1]])),
-    servos: (await rj("/servos")).servos, binds: await rj("/binds"), slots, match: (await rj("/match")).next,
+    ...(sv => ({ servos: sv.servos, grab: sv.grab }))(await rj("/servos")), binds: await rj("/binds"), slots, match: (await rj("/match")).next,
   };
   download(`${hello.name}-backup.json`, JSON.stringify(out, null, 1));
 }
@@ -1401,6 +1750,9 @@ async function applyBackup(b, partial = false) {
     for (const [p, [n, a]] of c.pos.entries()) await rx(n ? `/pos?s=${s}&p=${p}&name=${n}&a=${a}` : `/pos?s=${s}&p=${p}&name=`);
     if (c.name) await rx(`/servocfg?s=${s}&name=${c.name}&role=${c.role}&boot=${c.boot}&lo=${c.lo}&hi=${c.hi}&ms=${c.ms}`);
   }
+  // Grab: the backup's own setting, else (older backups) from its roles and names
+  if (S.servos?.grab && b.servos) { const g = b.grab || SV.grabFromRoles(b.servos);
+    await rx(`/grabcfg?gs=${g.gs}&close=${g.close}&open=${g.open}&as=${g.as}&dip=${g.dip}&down=${g.down}&only=${g.only ?? 1}`); }
   for (let i = 0; i < 16; i++) if (i !== 12 && i !== 13) { const v = b.binds.map[i] || [0, 0, 0, 0]; await rx(`/bind?b=${i}&a=${v[0]}&s=${v[1]}&p=${v[2]}&q=${v[3]}`); }
   for (let i = 0; i < b.binds.macros.length; i++) await rx(`/macro?i=${i}&d=${b.binds.macros[i]}` + (b.binds.names && S.desc.binds.ops.includes("skip") ? `&name=${b.binds.names[i] || ""}` : ""));
   const have = new Set(S.slots.slots.map(s => s.i));
@@ -1733,7 +2085,7 @@ renderAll();
 guide = initGuide({ h, t, store, onChange: () => renderStatus(), actions: {
   install: installDialog,
   connect: () => showPanel("robot", true),
-  spin: () => showPanel("setup", true),
+  spin: () => { UI.setupStep = "dirs"; store.set("setupStep", "dirs"); showPanel("setup", true); },
   calibrate: openCalibration,
   example: loadExample,
   play: () => { if (!map) return; map.play(); guide.done("play"); },

@@ -65,6 +65,7 @@ namespace Binds {
 
   void load();                           ///< at boot (defaults if nothing saved)
   bool save();
+  bool saved();                          ///< nothing to save (buttons, macros, names)
   void defaults();
 
   bool fixed(int btn);

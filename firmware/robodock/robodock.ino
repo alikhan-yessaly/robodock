@@ -237,7 +237,8 @@ static void statusJson(Net::Out& o) {
   o.raw("],\"sver\":"); o.num(Servos::version());   // changed -> refetch /servos
   o.raw(",\"sel\":");    o.num(autoIndex);
   o.raw(",\"pver\":");   o.num(Params::version());   // changed -> refetch /params
-  o.raw(",\"psaved\":"); o.boolean(Params::saved() && Servos::saved());  // false: unsaved Tune / servo changes
+  o.raw(",\"psaved\":"); o.boolean(Params::saved() && Servos::saved() && Binds::saved());  // false: unsaved settings, servo or button changes
+  o.raw(",\"restart\":"); o.boolean(Params::restartNeeded());   // setup changed since boot
   o.oled();                                              // what the OLED shows
   o.ch('}');
 }
@@ -288,7 +289,7 @@ static void describeJson(Net::Out& o) {
   o.raw(",\"name\":"); o.num(Servos::NAME_LEN);
   o.raw(",\"roles\":[");
   for (int r = 0; r < Servos::ROLE_COUNT; r++) { if (r) o.ch(','); o.str(Servos::roleName(r)); }
-  o.raw("],\"role_pos\":{\"gripper\":[\"OPEN\",\"CLOSED\"],\"arm\":[\"UP\",\"DOWN\",\"DIP\",\"ASCEND\"]}}");
+  o.raw("],\"role_pos\":{\"gripper\":[\"OPEN\",\"CLOSED\"],\"arm\":[\"UP\",\"DOWN\",\"DIP\",\"ASCEND\"]},\"grab\":true}");   // role_pos: for older sites
   o.raw(",\"slots\":{\"n\":"); o.num(Slots::SLOTS);
   o.raw(",\"steps\":"); o.num(Slots::MAX_STEPS);
   o.raw(",\"name\":"); o.num(Slots::NAME_LEN);

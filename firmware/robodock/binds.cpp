@@ -138,12 +138,27 @@ void Binds::defaults() {
   cancelMacro();
 }
 
+namespace {
+  uint32_t storedSum = 0;                // checksum of what flash holds
+  uint32_t fnv(const void* p, size_t n) {
+    uint32_t h = 2166136261u;
+    const uint8_t* q = (const uint8_t*)p;
+    for (size_t i = 0; i < n; i++) h = (h ^ q[i]) * 16777619u;
+    return h;
+  }
+}
 void Binds::load() {
   Store::get(ADDR, cur);
-  if (cur.magic == MAGIC && validMap()) return;
+  if (cur.magic == MAGIC && validMap()) { storedSum = fnv(&cur, sizeof cur); return; }
   if (!loadOld() || !validMap()) defaults();
+  storedSum = ~fnv(&cur, sizeof cur);    // not saved in this layout yet
 }
-bool Binds::save() { return Store::put(ADDR, cur); }
+bool Binds::save() {
+  if (!Store::put(ADDR, cur)) return false;
+  storedSum = fnv(&cur, sizeof cur);
+  return true;
+}
+bool Binds::saved() { return fnv(&cur, sizeof cur) == storedSum; }
 
 bool Binds::fixed(int b) { return b == FIXED_ACTIVATE || b == FIXED_ESTOP; }
 uint8_t Binds::action(int b) { return b >= 0 && b < BUTTONS ? cur.map[b][0] : NONE; }

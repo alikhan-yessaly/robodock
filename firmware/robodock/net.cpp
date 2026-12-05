@@ -179,8 +179,17 @@ namespace {
         }
         c.raw("]}");
       }
-      c.raw("]}");
+      const Servos::GrabCfg& g = Servos::grabCfg();
+      auto gv = [&](const char* k, uint8_t v) { c.raw(k); c.num(v == Servos::NONE ? -1 : v); };
+      gv("],\"grab\":{\"gs\":", g.gs); gv(",\"close\":", g.close); gv(",\"open\":", g.open);
+      gv(",\"as\":", g.as); gv(",\"dip\":", g.dip); gv(",\"down\":", g.down);
+      c.raw(",\"only\":"); c.num(g.only);
+      c.raw("}}");
       tail(c);
+    } else if (path == "/grabcfg") {       // live: which servos / positions Grab uses, /save keeps it
+      auto v = [&](const char* k) { String a = arg(query, k); return !a.length() ? -1 : a.toInt() < 0 ? (int)Servos::NONE : (int)a.toInt(); };
+      if (Servos::setGrab(v("gs"), v("close"), v("open"), v("as"), v("dip"), v("down"), v("only"))) replyText(c, "OK");
+      else replyText(c, "gs/as = servo 0..3, close/open/dip/down = position 0..5, -1 = none; only 0/1", 400);
     } else if (path == "/servo") {         // move now (READY / free play): s & p, s & a, or grab=1
       int s = arg(query, "s").toInt();
       String p = arg(query, "p"), a = arg(query, "a");

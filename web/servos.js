@@ -7,8 +7,7 @@
 // cat = [{ name, role, boot, lo, hi, ms, at, angle, pos: [[name, angle] x6] } x4]
 // Servo s is the one on RC(s+1); an empty name = not used.
 
-export const ROLES = ["none", "gripper", "arm"];
-export const ROLE_POS = { gripper: ["OPEN", "CLOSED"], arm: ["UP", "DOWN", "DIP", "ASCEND"] };
+export const ROLES = ["none", "gripper", "arm"];   // old firmware only (Grab now picks its own)
 export const NAME_RE = /^[A-Z0-9_]{1,8}$/;
 
 const empty = () => ({ name: "", role: 0, boot: 0, lo: 0, hi: 180, ms: 400, at: -1, angle: 90, pos: Array.from({ length: 6 }, () => ["", 0]) });
@@ -33,7 +32,26 @@ export const onCat = f => listeners.add(f);
 
 export const used = () => cat.map((s, i) => ({ ...s, i })).filter(s => s.name);
 export const byName = n => cat.findIndex(s => s.name && s.name === n);
-export const byRole = r => cat.findIndex(s => s.name && s.role === ROLES.indexOf(r));
+// Grab's servos and positions (firmware servos.h grabCfg), by slot; -1 = none.
+// A robot saved before Grab had its own setting gets it from the old roles and names.
+export const factoryGrab = () => ({ gs: 3, close: 1, open: 0, as: 2, dip: 2, down: 1, only: 1 });
+export function grabFromRoles(c) {
+  const s = r => c.findIndex(x => x.name && x.role === ROLES.indexOf(r));
+  const p = (i, n) => i < 0 ? -1 : c[i].pos.findIndex(q => q[0] && q[0] === n);
+  const gs = s("gripper"), as = s("arm");
+  return { gs, close: p(gs, "CLOSED"), open: p(gs, "OPEN"), as, dip: p(as, "DIP"), down: p(as, "DOWN"), only: 1 };
+}
+let grab = (() => { try { const v = JSON.parse(localStorage.getItem("robodock.grab")); return v && "gs" in v ? v : factoryGrab(); } catch (e) { return factoryGrab(); } })();
+export const getGrab = () => grab;
+export function setGrab(g) {
+  grab = { ...g };
+  try { localStorage.setItem("robodock.grab", JSON.stringify(grab)); } catch (e) {}
+  listeners.forEach(f => f());
+}
+const usedS = s => s >= 0 && cat[s]?.name ? s : -1;
+const usedP = (s, p) => s >= 0 && p >= 0 && cat[s].pos[p]?.[0] ? p : -1;
+// "gripper" / "arm": the servos Grab uses (the map draws them).
+export const byRole = r => r === "gripper" ? usedS(grab.gs) : r === "arm" ? usedS(grab.as) : -1;
 export const posIndex = (s, n) => s < 0 ? -1 : cat[s].pos.findIndex(p => p[0] && p[0] === n);
 export const posNames = s => s < 0 ? [] : cat[s].pos.filter(p => p[0]).map(p => p[0]);
 
@@ -54,31 +72,25 @@ export function actAngle(a) {
   return Math.max(c.lo, Math.min(c.hi, r.angle != null ? r.angle : c.pos[r.p][1]));
 }
 // Map robot drawing: arm value f (robotgeo.js: -1 dip, 0 down, 1 up, 2 ascend)
-// for an arm servo angle, piecewise between the named positions it has.
+// for an arm servo angle, from Grab's return (down) and dip positions and the
+// servo's range, so it works whatever the positions are called.
 export function armF(angle) {
   const s = byRole("arm");
   if (s < 0) return 1;
-  const pts = [["DIP", -1], ["DOWN", 0], ["UP", 1], ["ASCEND", 2]]
-    .map(([n, f]) => { const p = posIndex(s, n); return p < 0 ? null : [cat[s].pos[p][1], f]; }).filter(Boolean);
-  if (!pts.length) return 1;
-  if (pts.length === 1) return pts[0][1];
-  // positions sorted by f; angles may run either way
-  let best = null;
-  for (let k = 0; k + 1 < pts.length; k++) {
-    const [a0, f0] = pts[k], [a1, f1] = pts[k + 1];
-    if (a1 === a0) continue;
-    const u = (angle - a0) / (a1 - a0);
-    if (u >= 0 && u <= 1) return f0 + u * (f1 - f0);
-    const d = Math.min(Math.abs(angle - a0), Math.abs(angle - a1));
-    if (!best || d < best.d) best = { d, f: Math.abs(angle - a0) < Math.abs(angle - a1) ? f0 : f1 };
-  }
-  return best ? best.f : 1;
+  const c = cat[s], dn = usedP(s, grab.down), dp = usedP(s, grab.dip);
+  if (dn < 0) return 1;
+  const d = c.pos[dn][1];
+  const dipA = dp >= 0 && c.pos[dp][1] !== d ? c.pos[dp][1] : null;
+  const dir = dipA != null ? Math.sign(dipA - d) : (d - c.lo <= c.hi - d ? -1 : 1);   // towards the floor
+  const far = dir < 0 ? c.hi : c.lo;
+  if ((angle - d) * dir >= 0) return dipA != null ? -Math.min(1, Math.abs(angle - d) / Math.abs(dipA - d)) : 0;
+  return far === d ? 0 : Math.min(2, 2 * Math.abs(angle - d) / Math.abs(far - d));
 }
-// Gripper closed for an angle: nearer CLOSED than OPEN.
+// Gripper closed for an angle: nearer Grab's close position than its open one.
 export function gripClosed(angle) {
   const s = byRole("gripper");
   if (s < 0) return false;
-  const o = posIndex(s, "OPEN"), c = posIndex(s, "CLOSED");
+  const c = usedP(s, grab.close), o = usedP(s, grab.open);
   if (c < 0) return false;
   if (o < 0) return angle === cat[s].pos[c][1];
   return Math.abs(angle - cat[s].pos[c][1]) < Math.abs(angle - cat[s].pos[o][1]);

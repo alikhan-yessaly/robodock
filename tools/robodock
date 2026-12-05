@@ -284,7 +284,7 @@ def cmd_backup(args):
         "name": h["name"], "fw": h["fw"], "proto": h["proto"],
         "saved": time.strftime("%Y-%m-%d %H:%M:%S"),
         "params": {p[0]: p[1] for p in get_json(args, "/params")["params"]},
-        "servos": get_json(args, "/servos")["servos"],
+        **{k: v for k, v in get_json(args, "/servos").items() if k in ("servos", "grab")},
         "binds": get_json(args, "/binds"),
         "slots": [get_json(args, f"/slot?i={s['i']}") for s in get_json(args, "/slots")["slots"]],
         "match": get_json(args, "/match")["next"],
@@ -316,6 +316,18 @@ def cmd_restore(args):
         if c["name"]:
             req(args, f"/servocfg?s={s}&name={c['name']}&role={c['role']}&boot={c['boot']}"
                       f"&lo={c['lo']}&hi={c['hi']}&ms={c['ms']}")
+    g = b.get("grab")
+    if g is None:                           # older backup: Grab from the roles and names
+        sv = b.get("servos", [])
+        def find(role, n=None):
+            s = next((i for i, c in enumerate(sv) if c["name"] and c["role"] == role), -1)
+            if n is None or s < 0:
+                return s
+            return next((p for p, (pn, _) in enumerate(sv[s]["pos"]) if pn == n), -1)
+        g = {"gs": find(1), "close": find(1, "CLOSED"), "open": find(1, "OPEN"),
+             "as": find(2), "dip": find(2, "DIP"), "down": find(2, "DOWN"), "only": 1}
+    if "grab" in get_json(args, "/servos"):
+        req(args, "/grabcfg?" + "&".join(f"{k}={g[k]}" for k in ("gs", "close", "open", "as", "dip", "down", "only")))
     for btn, v in enumerate(b["binds"]["map"]):
         if btn not in (12, 13):
             a, sv, p, q = v
