@@ -195,31 +195,31 @@ float Drive::heading() { return wrap180(MiniR4.Motion.getEuler(MiniR4Motion::Axi
 // Gripper and Arm: the servos and positions picked for Grab (servos.h grabCfg),
 // by slot, so a team can name and arrange its servos freely.
 // ===========================================================================
-static const Servos::GrabCfg& G() { return Servos::grabCfg(); }
-static bool set(uint8_t s, uint8_t p) { return s != Servos::NONE && p != Servos::NONE && Servos::used(s) && Servos::posUsed(s, p); }
-static void goTo(uint8_t s, uint8_t p, bool wait) { if (set(s, p)) Servos::go(s, p, wait); }
+static const Servos::GrabCfg& grabCfg_() { return Servos::grabCfg(); }
+static bool grabSet(uint8_t s, uint8_t p) { return s != Servos::NONE && p != Servos::NONE && Servos::used(s) && Servos::posUsed(s, p); }
+static void goTo(uint8_t s, uint8_t p, bool wait) { if (grabSet(s, p)) Servos::go(s, p, wait); }
 
-void Gripper::open(bool wait) { goTo(G().gs, G().open, wait); }
-void Gripper::close(bool wait) { goTo(G().gs, G().close, wait); }
-bool Gripper::isClosed() { return set(G().gs, G().close) && Servos::at(G().gs) == G().close; }
-int Gripper::moveMs() { return Servos::used(G().gs) ? Servos::moveMs(G().gs) : 0; }
+void Gripper::open(bool wait) { goTo(grabCfg_().gs, grabCfg_().open, wait); }
+void Gripper::close(bool wait) { goTo(grabCfg_().gs, grabCfg_().close, wait); }
+bool Gripper::isClosed() { return grabSet(grabCfg_().gs, grabCfg_().close) && Servos::at(grabCfg_().gs) == grabCfg_().close; }
+int Gripper::moveMs() { return Servos::used(grabCfg_().gs) ? Servos::moveMs(grabCfg_().gs) : 0; }
 
 static uint8_t grabStep = 0;          // dip-grab: 0 idle, 1 dipping, 2 closing
 static unsigned long grabT = 0;
 
-void Arm::down(bool wait) { grabStep = 0; goTo(G().as, G().down, wait); }
-void Arm::dip() { goTo(G().as, G().dip, false); }
+void Arm::down(bool wait) { grabStep = 0; goTo(grabCfg_().as, grabCfg_().down, wait); }
+void Arm::dip() { goTo(grabCfg_().as, grabCfg_().dip, false); }
 // "Down" for Grab: at the return position or the dip one. With only = 0 the
 // arm counts as down wherever it is, so Grab always dips.
 bool Arm::isDown() {
-  const auto& g = G();
+  const auto& g = grabCfg_();
   if (!Servos::used(g.as)) return false;
   if (!g.only) return true;
   uint8_t a = Servos::at(g.as);
   return a != Servos::NONE && (a == g.down || a == g.dip);
 }
-int Arm::moveMs() { return Servos::used(G().as) ? Servos::moveMs(G().as) : 0; }
-bool Arm::canDip() { return set(G().as, G().dip) && set(G().gs, G().close); }
+int Arm::moveMs() { return Servos::used(grabCfg_().as) ? Servos::moveMs(grabCfg_().as) : 0; }
+bool Arm::canDip() { return grabSet(grabCfg_().as, grabCfg_().dip) && grabSet(grabCfg_().gs, grabCfg_().close); }
 
 void Arm::gripClose() {
   if (!isDown() || Gripper::isClosed() || !canDip()) { Gripper::close(false); return; }
@@ -236,7 +236,7 @@ void Arm::update() {
     grabT = millis();
   } else if (grabStep == 2 && millis() - grabT >= GRAB_CLOSE_MS) {
     grabStep = 0;
-    goTo(G().as, G().down, false);    // rise back with the object
+    goTo(grabCfg_().as, grabCfg_().down, false);    // rise back with the object
   }
 }
 bool Arm::grabbing() { return grabStep != 0; }
