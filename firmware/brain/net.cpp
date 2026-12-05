@@ -15,6 +15,7 @@
 
 #ifndef SIMULATOR
 #include <NimBLEDevice.h>     // Bluetooth runs on this chip now: no HCI round trips
+#include <esp_mac.h>
 #endif
 
 namespace {
