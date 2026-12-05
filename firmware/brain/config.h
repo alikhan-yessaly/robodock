@@ -129,6 +129,12 @@
 #if __has_include("build_id.h")
   #include "build_id.h"
 #endif
+#if __has_include("fw_version.h")
+  #include "fw_version.h"     // tools/robodock2 build brain --version X
+#endif
+#ifndef FW_VERSION
+  #define FW_VERSION "2.0.0-alpha.1"   // brain firmware version (OLED at boot, /hello, /status)
+#endif
 #ifndef BUILD_ID
   #define BUILD_ID __DATE__ " " __TIME__
 #endif

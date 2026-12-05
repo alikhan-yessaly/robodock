@@ -11,6 +11,8 @@
 #include "slots.h"
 #include "binds.h"
 #include "store.h"
+#include "iolink.h"
+#include "ota.h"
 #include "servos.h"
 
 #ifndef SIMULATOR
@@ -79,6 +81,7 @@ namespace {
   }
 
   bool viaBle = false;                     // set while serving a Bluetooth request
+  bool bridgePending = false;              // /bridge: hand USB to the RA4M1 bootloader after the reply
   bool rebootPending = false;              // /reboot: reboot once the reply has left
 
   // One API for both links.
@@ -104,6 +107,7 @@ namespace {
       c.raw("{\"name\":"); c.str(Net::name());
       c.raw(",\"proto\":"); c.num(PROTO_VERSION);
       c.raw(",\"fw\":"); c.str(BUILD_ID);
+      c.raw(",\"ver\":"); c.str(FW_VERSION);
       c.raw(",\"link\":"); c.str(viaBle ? "ble" : "usb");
       c.raw(",\"auth\":"); c.boolean(!viaBle || Pair::authed());
       if (viaBle && !Pair::authed()) { c.raw(",\"nonce\":"); c.str(Pair::newNonce()); }
@@ -344,6 +348,26 @@ namespace {
       c.raw("{\"now\":"); c.boolean(MatchMode::on());
       c.raw(",\"next\":"); c.boolean(MatchMode::saved()); c.ch('}');
       tail(c);
+    } else if (path == "/ota") {           // Bluetooth firmware update, see ota.h
+      String b = arg(query, "begin");
+      int code = 200;
+      if (b.length()) { if (!Ota::begin((uint32_t)b.toInt(), arg(query, "md5").c_str())) code = 400; }
+      else if (arg(query, "abort").length()) Ota::abort();
+      else if (arg(query, "end").length()) {
+        if (Ota::end()) { replyText(c, "OK rebooting into the new firmware"); push(Net::CMD_STOP); Robot::stopAll(); rebootPending = true; return; }
+        code = 400;
+      }
+      head(c, code, "application/json");
+      c.raw("{\"active\":"); c.boolean(Ota::active());
+      c.raw(",\"got\":"); c.num(Ota::got());
+      c.raw(",\"size\":"); c.num(Ota::size());
+      c.raw(",\"err\":"); c.str(Ota::err()); c.ch('}');
+      tail(c);
+    } else if (path == "/bridge") {        // next: bossac to this USB port flashes the io firmware
+      replyText(c, "OK bridge 230400");
+      push(Net::CMD_STOP);
+      Robot::stopAll();
+      bridgePending = true;
     } else if (path == "/reboot") {
       replyText(c, "OK rebooting");
       push(Net::CMD_STOP);
@@ -445,6 +469,13 @@ namespace {
       taskEXIT_CRITICAL(&bleMux);
     }
   };
+  struct OtaCallbacks : NimBLECharacteristicCallbacks {
+    void onWrite(NimBLECharacteristic* ch, NimBLEConnInfo&) override {
+      if (!Pair::authed()) return;             // same rule as every other request
+      NimBLEAttValue v = ch->getValue();
+      Ota::chunk(v.data(), v.length());
+    }
+  };
   struct ServerCallbacks : NimBLEServerCallbacks {
     void onConnect(NimBLEServer*, NimBLEConnInfo& info) override { bleMtu = info.getMTU(); bleConnected = true; }
     void onDisconnect(NimBLEServer*, NimBLEConnInfo&, int) override {
@@ -499,6 +530,7 @@ namespace {
       bleLinked = now;
       total = sent = 0;                    // new link or link lost: drop any half reply
       Pair::onLink(now);
+      if (!now) Ota::abort();                  // a half-written image is never booted
       reqLine = "";
       Log.println(now ? "Bluetooth: linked" : "Bluetooth: unlinked");
     }
@@ -537,6 +569,8 @@ void Net::begin(StatusFn fn, StatusFn pfn, StatusFn dfn, bool radio) {
   NimBLECharacteristic* rx = svc->createCharacteristic(RX_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
   rx->setCallbacks(new RxCallbacks());
   tx = svc->createCharacteristic(TX_UUID, NIMBLE_PROPERTY::NOTIFY);
+  NimBLECharacteristic* ota = svc->createCharacteristic(Ota::DATA_UUID, NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR);
+  ota->setCallbacks(new OtaCallbacks());
   svc->start();
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   adv->addServiceUUID(SVC_UUID);
@@ -552,6 +586,11 @@ void Net::begin(StatusFn fn, StatusFn pfn, StatusFn dfn, bool radio) {
 void Net::poll() {
   pollSerial();                            // USB: every loop, every state
   if (bleOn && !runState) pollBle();       // Bluetooth: never while a program runs
+  if (bridgePending && sent >= total) {
+    Serial.flush();
+    delay(100);
+    Io::bridge();
+  }
   if (rebootPending && sent >= total) {    // reply left: now reboot
     Serial.flush();
     delay(100);

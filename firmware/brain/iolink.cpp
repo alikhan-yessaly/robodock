@@ -1,6 +1,7 @@
 #include "iolink.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include <esp_task_wdt.h>
 
 // ESP32-S3 pins wired to the RA4M1 (Arduino's uno-r4-wifi-usb-bridge)
 static const int PIN_LINK_RX = 6, PIN_LINK_TX = 5;   // RA4M1 Serial2 (P501/P502)
@@ -92,9 +93,12 @@ namespace {
     }
   }
 
+  volatile bool bridging = false;   // Io::bridge(): the link is parked for good
+
   void linkTask(void*) {
     uint32_t lastHello = 0;
     for (;;) {
+      if (bridging) { vTaskDelay(100); continue; }
       int n = Serial2.available();
       while (n-- > 0) if (dec.feed((uint8_t)Serial2.read())) onFrame();
       uint32_t now = millis();
@@ -231,4 +235,43 @@ void Io::resetIo(bool toBootloader) {
     digitalWrite(PIN_IO_RESET, LOW); delay(100);
     digitalWrite(PIN_IO_RESET, HIGH);
   }
+}
+
+// USB <-> RA4M1 bootloader pass-through, so the host can flash the io firmware
+// with bossac while the brain is on the ESP32 (what Arduino's bridge does on a
+// 1200-baud touch; the USB Serial/JTAG port can't see baud changes, so the host
+// asks for it with /bridge first). The RA4M1's bootloader talks on its Serial
+// (P109/P110 <-> GPIO44/43) at 230400. Never returns: once the host has been
+// quiet for 5 s after talking (or 60 s with no traffic), restart everything.
+void Io::bridge() {
+  bridging = true;                            // the io's watchdog brakes the motors within 100 ms
+  delay(150);
+  Serial0.setRxBufferSize(8192);
+  Serial0.begin(230400, SERIAL_8N1, 44, 43);
+  resetIo(true);
+  delay(100);
+  while (Serial0.available()) Serial0.read();
+  static uint8_t buf[1024];
+  uint32_t start = millis(), lastHost = 0;
+  for (;;) {
+    size_t n = Serial.available();
+    if (n) {
+      n = Serial.read(buf, n > sizeof buf ? sizeof buf : n);
+      Serial0.write(buf, n);
+      lastHost = millis();
+    }
+    n = Serial0.available();
+    if (n) {
+      n = Serial0.read(buf, n > sizeof buf ? sizeof buf : n);
+      Serial.write(buf, n);
+    }
+    uint32_t now = millis();
+    if ((lastHost && now - lastHost > 5000) || (!lastHost && now - start > 60000)) break;
+    esp_task_wdt_reset();
+    vTaskDelay(1);
+  }
+  Serial.flush();
+  resetIo(false);
+  delay(100);
+  ESP.restart();
 }

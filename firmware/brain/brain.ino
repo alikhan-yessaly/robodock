@@ -41,6 +41,7 @@
 #include "slots.h"
 #include "binds.h"
 #include "store.h"
+#include "ota.h"
 
 
 enum State { READY, AUTO, BUFFER, TELEOP, FREEPLAY, TEST };
@@ -274,6 +275,7 @@ static void describeJson(Net::Out& o) {
   o.raw("{\"name\":");  o.str(Net::name());
   o.raw(",\"proto\":"); o.num(PROTO_VERSION);
   o.raw(",\"fw\":");    o.str(BUILD_ID);
+  o.raw(",\"ver\":");   o.str(FW_VERSION);
   o.raw(",\"params\":[");
   bool first = true;
   for (int i = 0; i < Params::COUNT; i++) {
@@ -354,12 +356,14 @@ static void enterReady() {
   sensorView = false;
   UI::led(0, 40, 0);
   Log.println("READY");
+  Ota::markGood();                    // this firmware boots fine: keep it (rollback guard)
 }
 
 // ---------------------------------------------------------------------------
 void setup() {
   Serial.begin(115200);
   Io::begin();                 // start the RA4M1 link task before anything talks to hardware
+  UI::show("Robodock v2", FW_VERSION, "starting...");
   bool sensorsOk = Robot::init();
 
   if (sensorsOk) {
@@ -387,7 +391,9 @@ void setup() {
     delay(800);
   }
   Net::begin(statusJson, paramsJson, describeJson, !MatchMode::on());
-  Log.print("BUILD ");
+  Log.print("Robodock ");
+  Log.print(FW_VERSION);
+  Log.print(" BUILD ");
   Log.println(BUILD_ID);
   Watchdog::begin();
   if (Watchdog::causedReset()) Log.println("WATCHDOG RESET: the code hung and the board rebooted");

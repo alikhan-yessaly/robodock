@@ -52,4 +52,6 @@ namespace Io {
 
   // ---- RA4M1 control pins (GPIO4 = reset, GPIO9 = boot mode)
   void resetIo(bool toBootloader);
+  // USB <-> RA4M1 bootloader pass-through for flashing the io firmware. Never returns (restarts).
+  [[noreturn]] void bridge();
 }

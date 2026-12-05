@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robodock v2 alpha: wireless update</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+  button { font: inherit; padding: .4rem 1rem; margin: .2rem .4rem .2rem 0; }
+  progress { width: 100%; height: 1.4rem; }
+  pre { background: #f4f4f4; padding: .6rem; white-space: pre-wrap; font-size: 13px; max-height: 20rem; overflow: auto; }
+  .row { margin: .8rem 0; }
+</style>
+</head>
+<body>
+<h1>Wireless firmware update</h1>
+<p>Robodock v2 alpha test page. Chrome or Edge, Bluetooth on.</p>
+
+<div class="row">
+  <button id="connect">Connect</button>
+  <span id="who">not connected</span>
+</div>
+<div class="row">
+  Firmware: <input type="file" id="file" accept=".bin">
+  <span id="fileinfo"></span>
+</div>
+<div class="row">
+  <button id="go" disabled>Update</button>
+  <progress id="bar" max="1" value="0"></progress>
+  <div id="speed"></div>
+</div>
+<pre id="log"></pre>
+
+<script type="module">
+import { BleLink, SVC, login, startPairing, finishPairing } from "../web/link.js";
+import { md5 } from "./md5.js";
+
+const OTA = "6e400010-b5a3-f393-e0a9-e50e24dcca9e";
+const DATA = 176;                 // bytes per write (+4 offset) fits a 185-byte MTU
+const SYNC = 64;                  // check the robot's count every 64 writes
+const $ = id => document.getElementById(id);
+const log = s => { $("log").textContent += s + "\n"; $("log").scrollTop = 1e9; };
+let link = null, image = null;
+
+async function hello() {
+  const h = JSON.parse((await link.req("/hello")).body);
+  $("who").textContent = `${h.name}: ${h.ver || "?"} (${h.fw})`;
+  return h;
+}
+
+$("connect").onclick = async () => {
+  try {
+    link = await BleLink.pick();
+    log("connected to " + link.name);
+    if (await login(link) === "pair") {
+      const r = await startPairing(link);
+      if (r.code !== 200) throw new Error("pairing refused: " + r.body + " (robot must be in READY)");
+      const code = prompt("Type the 6-digit code shown on the robot's OLED");
+      const f = await finishPairing(link, (code || "").trim());
+      if (f.code !== 200) throw new Error("pairing failed: " + f.body);
+      if (await login(link) !== "ok") throw new Error("login failed after pairing");
+      log("paired");
+    }
+    const h = await hello();
+    log(`running ${h.ver} build ${h.fw}`);
+    link.onBack = async () => { log("reconnected"); try { await login(link); const h = await hello(); log(`now running ${h.ver} build ${h.fw}`); } catch (e) { log(e.message); } };
+    $("go").disabled = !image;
+  } catch (e) { log("error: " + e.message); }
+};
+
+async function loadImage(buf, name) {
+  image = new Uint8Array(buf);
+  if (image[0] !== 0xE9) { log("warning: this does not look like an ESP32 app image"); }
+  image.md5 = md5(image);
+  $("fileinfo").textContent = `${name}: ${image.length} bytes, md5 ${image.md5.slice(0, 8)}…`;
+  $("go").disabled = !link;
+}
+$("file").onchange = async e => { const f = e.target.files[0]; if (f) await loadImage(await f.arrayBuffer(), f.name); };
+// served next to a build: pick it up without the file dialog
+fetch("brain.ino.bin").then(r => r.ok ? r.arrayBuffer() : null).then(b => b && loadImage(b, "brain.ino.bin")).catch(() => {});
+
+async function status() { return JSON.parse((await link.req("/ota")).body); }
+
+$("go").onclick = async () => {
+  $("go").disabled = true;
+  try {
+    const svc = await link.dev.gatt.getPrimaryService(SVC);
+    const ch = await svc.getCharacteristic(OTA);
+    let r = await link.req(`/ota?begin=${image.length}&md5=${image.md5}`);
+    if (r.code !== 200) throw new Error("robot refused: " + r.body);
+    log(`sending ${image.length} bytes`);
+    const t0 = performance.now();
+    let n = 0;
+    for (let off = 0; off < image.length; off += DATA) {
+      const part = image.subarray(off, Math.min(off + DATA, image.length));
+      const pkt = new Uint8Array(4 + part.length);
+      new DataView(pkt.buffer).setUint32(0, off, true);
+      pkt.set(part, 4);
+      await ch.writeValueWithoutResponse(pkt);
+      if (++n % SYNC === 0 || off + DATA >= image.length) {
+        const s = await status();
+        if (s.err) throw new Error("robot: " + s.err + " at " + s.got);
+        $("bar").value = s.got / image.length;
+        const kbs = s.got / 1024 / ((performance.now() - t0) / 1000);
+        $("speed").textContent = `${(s.got / 1024).toFixed(0)} / ${(image.length / 1024).toFixed(0)} KB, ${kbs.toFixed(1)} KB/s`;
+      }
+    }
+    let s = await status();
+    for (let i = 0; i < 20 && s.got < image.length && !s.err; i++) { await new Promise(r => setTimeout(r, 100)); s = await status(); }
+    if (s.got !== image.length) throw new Error(`robot got ${s.got} of ${image.length} bytes ${s.err}`);
+    log(`sent in ${((performance.now() - t0) / 1000).toFixed(1)} s; checking and switching`);
+    r = await link.req("/ota?end=1");
+    if (r.code !== 200) throw new Error("robot rejected the image: " + r.body);
+    log(r.body.trim() + " (reconnects by itself)");
+    $("bar").value = 1;
+  } catch (e) {
+    log("update failed: " + e.message + " (the old firmware keeps running)");
+    try { await link.req("/ota?abort=1"); } catch (_) {}
+    $("go").disabled = false;
+  }
+};
+</script>
+</body>
+</html>
