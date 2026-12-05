@@ -351,10 +351,23 @@ namespace {
     } else if (path == "/ota") {           // Bluetooth firmware update, see ota.h
       String b = arg(query, "begin");
       int code = 200;
-      Ota::idleWait();
+      if (!arg(query, "put").length()) Ota::idleWait();
       if (b.length()) {
         Ota::Target t = arg(query, "target") == "io" ? Ota::IO : Ota::BRAIN;
         if (!Ota::begin((uint32_t)b.toInt(), arg(query, "md5").c_str(), t)) code = 400;
+      }
+      else if (arg(query, "put").length()) {   // USB path: put=<offset>&d=<hex>, same queue as Bluetooth
+        String d = arg(query, "d");
+        static uint8_t pk[4 + 200];
+        uint32_t off = (uint32_t)strtoul(arg(query, "put").c_str(), nullptr, 10);
+        size_t n = d.length() / 2;
+        if (n == 0 || n > 200) code = 400;
+        else {
+          pk[0] = off; pk[1] = off >> 8; pk[2] = off >> 16; pk[3] = off >> 24;
+          for (size_t i = 0; i < n; i++) { char h[3] = {d[2 * i], d[2 * i + 1], 0}; pk[4 + i] = (uint8_t)strtoul(h, nullptr, 16); }
+          Ota::chunk(pk, 4 + n);
+          Ota::idleWait();
+        }
       }
       else if (arg(query, "abort").length()) Ota::abort();
       else if (arg(query, "end").length()) {

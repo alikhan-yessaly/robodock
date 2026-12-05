@@ -155,6 +155,49 @@ def cmd_listen(a):
     print("frames", counts, "errors", d.errors)
 
 
+def usb_req(p, line, timeout=5.0):
+    """One request over USB; returns (code, body)."""
+    p.write(("@@G " + line + "\n").encode())
+    got, t = b"", time.time() + timeout
+    while time.time() < t:
+        got += p.read(0.02)
+        i = got.find(b"@@R ")
+        if i >= 0 and b"\n@@E\n" in got[i:]:
+            r = got[i:got.index(b"\n@@E\n", i)].decode(errors="replace")
+            head, _, body = r.partition("\n")
+            return int(head.split()[1]), body
+    raise TimeoutError("no reply to " + line[:60])
+
+
+def cmd_ota(a):
+    """Firmware update through /ota over USB: the same path as Bluetooth minus the radio."""
+    import hashlib
+    image = open(a.image, "rb").read()
+    md5 = hashlib.md5(image).hexdigest()
+    p = Port(find_port(a))
+    p.write(b"\n")
+    time.sleep(0.2)
+    p.read(0.2)
+    tgt = "&target=io" if a.target == "io" else ""
+    print("hello:", usb_req(p, "/hello")[1])
+    code, body = usb_req(p, f"/ota?begin={len(image)}&md5={md5}{tgt}", 15)
+    print("begin:", code, body)
+    if code != 200:
+        sys.exit(1)
+    t0, N = time.time(), 160
+    for off in range(0, len(image), N):
+        code, body = usb_req(p, f"/ota?put={off}&d={image[off:off + N].hex()}")
+        if code != 200 or '"err":""' not in body:
+            sys.exit(f"put at {off}: {code} {body}")
+        if (off // N) % 256 == 0:
+            print(f"\r  {off // 1024} / {len(image) // 1024} KB", end="", flush=True)
+    print(f"\n  sent in {time.time() - t0:.1f} s:", usb_req(p, "/ota")[1])
+    code, body = usb_req(p, "/ota?end=1", 60)
+    print("end:", code, body)
+    p.close()
+    sys.exit(0 if code == 200 else 1)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port")
@@ -166,6 +209,10 @@ def main():
     fi = sub.add_parser("flash-io", help="flash the RA4M1 through the brain's USB bridge")
     fi.add_argument("--image", help="io .bin (default build/io/io.ino.bin)")
     fi.set_defaults(fn=cmd_flash_io)
+    o = sub.add_parser("ota", help="update a chip through /ota over USB (tests the wireless path)")
+    o.add_argument("image")
+    o.add_argument("--target", choices=["brain", "io"], default="brain")
+    o.set_defaults(fn=cmd_ota)
     sub.add_parser("test").set_defaults(fn=cmd_test)
     li = sub.add_parser("listen")
     li.add_argument("--secs", type=float, default=5)
