@@ -17,7 +17,7 @@
 #include <RobodockLink.h>
 #include "core.h"
 
-static const char FW[] = "io 0.1.0-alpha";
+static const char FW[] = "io 0.1.1 " __TIME__;   // build time tells two builds apart (fits Hello.fw[24])
 static const uint32_t USB_BAUD = 230400;
 
 // ---------------------------------------------------------------- link ports

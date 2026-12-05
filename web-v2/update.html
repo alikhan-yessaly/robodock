@@ -38,7 +38,7 @@ import { md5 } from "./md5.js";
 
 const OTA = "6e400010-b5a3-f393-e0a9-e50e24dcca9e";
 const DATA = 176;                 // bytes per write (+4 offset) fits a 185-byte MTU
-const SYNC = 64;                  // check the robot's count every 64 writes
+const WINDOW = 24;                // writes between progress checks (~4 KB)
 const $ = id => document.getElementById(id);
 const log = s => { $("log").textContent += s + "\n"; $("log").scrollTop = 1e9; };
 let link = null, image = null;
@@ -86,7 +86,7 @@ const preload = () => {
 $("target").onchange = preload;
 preload();
 
-async function status() { return JSON.parse((await link.req("/ota")).body); }
+async function status() { return JSON.parse((await link.req("/ota", 4000)).body); }
 
 $("go").onclick = async () => {
   $("go").disabled = true;
@@ -98,20 +98,27 @@ $("go").onclick = async () => {
     if (r.code !== 200) throw new Error("robot refused: " + r.body);
     log(`sending ${image.length} bytes`);
     const t0 = performance.now();
-    let n = 0;
-    for (let off = 0; off < image.length; off += DATA) {
-      const part = image.subarray(off, Math.min(off + DATA, image.length));
-      const pkt = new Uint8Array(4 + part.length);
-      new DataView(pkt.buffer).setUint32(0, off, true);
-      pkt.set(part, 4);
-      await ch.writeValueWithoutResponse(pkt);
-      if (++n % SYNC === 0 || off + DATA >= image.length) {
-        const s = await status();
-        if (s.err) throw new Error("robot: " + s.err + " at " + s.got);
-        $("bar").value = s.got / image.length;
-        const kbs = s.got / 1024 / ((performance.now() - t0) / 1000);
-        $("speed").textContent = `${(s.got / 1024).toFixed(0)} / ${(image.length / 1024).toFixed(0)} KB, ${kbs.toFixed(1)} KB/s`;
+    // Windows of WINDOW writes, then ask the robot how much it has: a write
+    // lost on the way (or a status request lost) just means resending from there.
+    let got = 0, stuck = 0;
+    while (got < image.length) {
+      for (let k = 0, off = got; k < WINDOW && off < image.length; k++, off += DATA) {
+        const part = image.subarray(off, Math.min(off + DATA, image.length));
+        const pkt = new Uint8Array(4 + part.length);
+        new DataView(pkt.buffer).setUint32(0, off, true);
+        pkt.set(part, 4);
+        await ch.writeValueWithoutResponse(pkt);
       }
+      let s = null;
+      for (let t = 0; t < 4 && !s; t++) { try { s = await status(); } catch (e) { log("status retry: " + e.message); } }
+      if (!s) throw new Error("the robot stopped answering");
+      if (s.err) throw new Error("robot: " + s.err + " at " + s.got);
+      if (s.got === got) { if (++stuck >= 5) throw new Error("no progress at " + got); log("resending from " + got); }
+      else stuck = 0;
+      got = s.got;
+      $("bar").value = got / image.length;
+      const kbs = got / 1024 / ((performance.now() - t0) / 1000);
+      $("speed").textContent = `${(got / 1024).toFixed(0)} / ${(image.length / 1024).toFixed(0)} KB, ${kbs.toFixed(1)} KB/s`;
     }
     let s = await status();
     for (let i = 0; i < 20 && s.got < image.length && !s.err; i++) { await new Promise(r => setTimeout(r, 100)); s = await status(); }

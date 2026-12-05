@@ -361,6 +361,7 @@ static void enterReady() {
 
 // ---------------------------------------------------------------------------
 void setup() {
+  Serial.setRxBufferSize(4096);   // /bridge pipes 4 KB bootloader pages through USB
   Serial.begin(115200);
   Io::begin();                 // start the RA4M1 link task before anything talks to hardware
   UI::show("Robodock v2", FW_VERSION, "starting...");

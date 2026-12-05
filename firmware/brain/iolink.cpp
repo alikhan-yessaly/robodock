@@ -320,7 +320,7 @@ bool Io::flashIo(File& f, char* err, size_t errCap) {
   bool ok = cmd("N#", "\n\r") && cmd("V#", "\n\r");
   if (!ok) { fail("io bootloader did not answer"); }
   static uint8_t page[4096];
-  char line[40], got[64];
+  char line[40];
   for (uint32_t addr = 0; ok && f.available(); addr += sizeof page) {
     size_t n = f.read(page, sizeof page);
     if (n < sizeof page) memset(page + n, 0xFF, sizeof page - n);
@@ -333,16 +333,24 @@ bool Io::flashIo(File& f, char* err, size_t errCap) {
     if (!cmd(line, "Y\n\r")) { ok = fail("io: no answer to Y"); break; }
     snprintf(line, sizeof line, "Y%08X,%08X#", (unsigned)addr, (unsigned)sizeof page);
     if (!cmd(line, "Y\n\r", 3000)) { ok = fail("io: write failed"); break; }
-    snprintf(line, sizeof line, "Z%08X,%08X#", (unsigned)addr, (unsigned)sizeof page);
-    if (!cmd(line, "#\n\r", 2000, got, sizeof got)) { ok = fail("io: no CRC"); break; }
-    char* z = strrchr(got, 'Z');
-    if (!z || (uint16_t)strtoul(z + 1, nullptr, 16) != crc16x(page, sizeof page)) { ok = fail("io: verify failed"); break; }
+    // (no per-page CRC: the bootloader on these boards does not answer Z#;
+    //  the io saying HELLO with the new build below is the check)
   }
   if (ok) { Serial0.write((const uint8_t*)"K#", 2); Serial0.flush(); }
   delay(100);
-  if (!ok) resetIo(false);                    // a half-written io stays in its bootloader on the next double tap
+  if (!ok) resetIo(false);
   Serial0.end();
   pinMode(44, INPUT); pinMode(43, INPUT);
+  // The bootloader stays reachable (double tap), so a failed write can simply be retried.
+  taskENTER_CRITICAL(&mux); gotHello = false; taskEXIT_CRITICAL(&mux);
   bridging = false;                            // HELLO again; the new io answers in ~1 s
-  return ok;
+  if (!ok) return false;
+  for (int i = 0; i < 40; i++) {               // up to 4 s for the new io to say hello
+    bool h; taskENTER_CRITICAL(&mux); h = gotHello; taskEXIT_CRITICAL(&mux);
+    if (h) return true;
+    esp_task_wdt_reset();
+    delay(100);
+  }
+  strlcpy(err, "io written but does not start", errCap);
+  return false;
 }

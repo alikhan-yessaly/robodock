@@ -83,10 +83,7 @@ namespace {
 void store(const uint8_t* p, size_t n) {
   if (!on || n < 4) return;
   uint32_t off = p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24);
-  if (off != have) {                 // a chunk lost or repeated: stop, the page starts again
-    if (!why[0]) fail("out of order");
-    return;
-  }
+  if (off != have) return;           // after a lost chunk: skip until the sender resends from got()
   n -= 4;
   if (why[0]) return;
   if (have + n > total) { fail("too long"); return; }

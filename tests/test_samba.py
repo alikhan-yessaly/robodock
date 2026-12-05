@@ -59,7 +59,7 @@ class SamBaTest(unittest.TestCase):
         img = bytes((i * 7 + 3) & 255 for i in range(10000))
         s = samba.SamBa(f, gap=0, log=lambda *a: None)
         self.assertIn("SAM-BA extended", s.hello())
-        s.flash(img)
+        s.flash(img, verify=True)
         s.run()
         f.read()
         self.assertEqual(bytes(f.flash[:len(img)]), img)

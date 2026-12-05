@@ -60,8 +60,8 @@ def cmd_flash_io(a):
     port = find_port(a)
     p = Port(port)
     p.write(b"\n@@G /bridge\n")          # the bare newline clears a half line
-    deadline, got = time.time() + 3, b""
-    while time.time() < deadline and b"@@E" not in got:
+    deadline, got = time.time() + 10, b""   # the brain can be slow to answer while the io is down
+    while time.time() < deadline and b"OK bridge" not in got:
         got += p.read(0.1)
     if b"OK bridge" not in got:
         p.close()
@@ -77,7 +77,8 @@ def cmd_flash_io(a):
         s.run()
     finally:
         p.close()
-    print("io flashed; the brain restarts by itself ~5 s after the bridge goes quiet")
+    print("io flashed; the brain restarts by itself ~5 s after the bridge goes quiet,")
+    print("then /status io.fw shows the new build time")
 
 
 def cmd_test(a):

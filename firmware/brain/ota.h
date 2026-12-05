@@ -12,7 +12,8 @@
  *     target=io: an io (RA4M1) image instead. It is kept in LittleFS until
  *     complete and its MD5 matches, then written through the RA4M1 bootloader
  *     at /ota?end=1 (~10 s; the reply comes after). The brain keeps running.
- *   write DATA_UUID: [u32 offset LE][data]   in order (with or without response)
+ *   write DATA_UUID: [u32 offset LE][data]   in order (with or without response);
+ *     a chunk not at got() is ignored, so after a loss the sender resends from got()
  *   /ota                              {"active","got","size","err"}
  *   /ota?end=1                        check MD5, set boot slot, then reboot (brain)
  *   /ota?abort=1
