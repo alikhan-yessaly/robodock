@@ -4,6 +4,9 @@
 #include <LittleFS.h>
 #include <MD5Builder.h>
 #include <esp_ota_ops.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/queue.h>
+#include <esp_task_wdt.h>
 
 const char* Ota::DATA_UUID = "6e400010-b5a3-f393-e0a9-e50e24dcca9e";
 
@@ -27,6 +30,11 @@ namespace {
 }
 
 bool Ota::begin(uint32_t size, const char* md5hex, Target t) {
+  if (!q) {
+    q = xQueueCreate(24, sizeof(Piece));
+    xTaskCreatePinnedToCore(otaTask, "ota", 8192, nullptr, 2, nullptr, 1);
+  }
+  idleWait();
   drop();
   have = 0; total = size; why[0] = 0; tgt = t;
   if (size == 0 || strlen(md5hex) != 32) { fail("bad size or md5"); return false; }
@@ -44,7 +52,35 @@ bool Ota::begin(uint32_t size, const char* md5hex, Target t) {
   return true;
 }
 
+// Bluetooth writes arrive on NimBLE's host task, whose small stack can't take
+// flash erase/write calls (it crashed the first demo). They are queued and
+// written by an OTA task; a full queue makes the host task wait, which holds
+// back the sender instead of losing data.
+namespace {
+  struct Piece { uint16_t n; uint8_t d[250]; };
+  QueueHandle_t q = nullptr;
+  void store(const uint8_t* p, size_t n);
+  void otaTask(void*) {
+    static Piece pc;
+    for (;;) if (xQueueReceive(q, &pc, portMAX_DELAY) == pdTRUE) store(pc.d, pc.n);
+  }
+}
+
 void Ota::chunk(const uint8_t* p, size_t n) {
+  if (!on || n < 4 || n > sizeof(Piece::d)) return;
+  if (!q) return;
+  static Piece pc;                    // host task only
+  pc.n = n; memcpy(pc.d, p, n);
+  if (xQueueSend(q, &pc, pdMS_TO_TICKS(3000)) != pdTRUE && !why[0]) fail("busy, data lost");
+}
+
+void Ota::idleWait() {               // all queued data written (before end / status)
+  for (int i = 0; i < 300 && q && uxQueueMessagesWaiting(q); i++) { esp_task_wdt_reset(); delay(10); }
+  delay(5);
+}
+
+namespace {
+void store(const uint8_t* p, size_t n) {
   if (!on || n < 4) return;
   uint32_t off = p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24);
   if (off != have) {                 // a chunk lost or repeated: stop, the page starts again
@@ -62,8 +98,10 @@ void Ota::chunk(const uint8_t* p, size_t n) {
   }
   have += n;
 }
+}  // namespace
 
 bool Ota::end() {
+  idleWait();
   if (!on) { if (!why[0]) fail("not started"); return false; }
   if (why[0]) { drop(); return false; }
   if (have != total) { fail("incomplete"); return false; }

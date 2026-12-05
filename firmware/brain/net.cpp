@@ -351,6 +351,7 @@ namespace {
     } else if (path == "/ota") {           // Bluetooth firmware update, see ota.h
       String b = arg(query, "begin");
       int code = 200;
+      Ota::idleWait();
       if (b.length()) {
         Ota::Target t = arg(query, "target") == "io" ? Ota::IO : Ota::BRAIN;
         if (!Ota::begin((uint32_t)b.toInt(), arg(query, "md5").c_str(), t)) code = 400;

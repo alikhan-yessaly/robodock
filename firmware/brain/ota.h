@@ -25,6 +25,7 @@ namespace Ota {
   bool begin(uint32_t size, const char* md5hex, Target t = BRAIN);   ///< false: err() says why
   void chunk(const uint8_t* p, size_t n);          ///< from the BLE task
   bool end();
+  void idleWait();                                 ///< until queued data is written
   void abort();
   bool active();
   Target target();
