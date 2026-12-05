@@ -44,6 +44,23 @@ static void logLine(const char* text) {
   else { sendTo(&usb, rdl::T_LOG, outSeq, text, n); sendTo(&brain, rdl::T_LOG, outSeq++, text, n); }
 }
 
+// ---------------------------------------------------------------- profile
+// Where the 10 ms cycle goes: max and average us per section over 5 s, sent
+// as a LOG line (the brain prints it as "[io] prof ...").
+enum Sec : uint8_t { PR_POLL, PR_FAST, PR_SLOW, PR_APPLY, PR_SERVO, PR_OLED, PR_SEND, PR_N };
+static const char* const SEC_NAME[PR_N] = {"poll", "fast", "slow", "apply", "servo", "oled", "send"};
+static uint32_t prMax[PR_N], prSum[PR_N], prCycles = 0, prMs = 0;
+static inline void prAdd(Sec s, uint32_t us) { if (us > prMax[s]) prMax[s] = us; prSum[s] += us; }
+static void logLine(const char* text);
+static void prReport(uint32_t nowMs) {
+  if (nowMs - prMs < 5000 || !prCycles) return;
+  char b[rdl::MAX_PAYLOAD + 1]; int n = snprintf(b, sizeof b, "prof %lu cyc", (unsigned long)prCycles);
+  for (int i = 0; i < PR_N && n < (int)sizeof b; i++)
+    n += snprintf(b + n, sizeof b - n, " %s %lu/%lu", SEC_NAME[i], (unsigned long)(prSum[i] / prCycles), (unsigned long)prMax[i]);
+  logLine(b);
+  memset(prMax, 0, sizeof prMax); memset(prSum, 0, sizeof prSum); prCycles = 0; prMs = nowMs;
+}
+
 // ---------------------------------------------------------------- state
 static rdl::State st;
 static rdl::Cmd cmd;                      // last CMD applied
@@ -514,8 +531,10 @@ void loop() {
   static uint32_t nextUs = micros();
   static uint32_t lastHelloMs = 0, lastStepUs = micros();
 
+  uint32_t p0 = micros();
   pollPort(&usb);
   pollPort(&brain);
+  prAdd(PR_POLL, micros() - p0);
 
   uint32_t now = micros();
   if ((int32_t)(now - nextUs) < 0) return;
@@ -524,8 +543,9 @@ void loop() {
   uint32_t nowMs = millis();
 
   st.tUs = now;
-  readFast();
-  readSlow();
+  uint32_t t = micros();
+  readFast();               prAdd(PR_FAST, micros() - t); t = micros();
+  readSlow();               prAdd(PR_SLOW, micros() - t);
 
   // reflexes, before the brain's command is applied
   if (wd.trip(nowMs)) {
@@ -546,9 +566,12 @@ void loop() {
   }
   st.guardsFired = guards.fired;
 
-  applyCmd(nowMs);
+  t = micros();
+  applyCmd(nowMs);          prAdd(PR_APPLY, micros() - t); t = micros();
   stepServos((now - lastStepUs) / 1e6f);
+  prAdd(PR_SERVO, micros() - t);
   lastStepUs = now;
+  t = micros();
 
   bool slowOled = false;
   if (owner == &brain) {           // the brain owns the screen
@@ -563,10 +586,12 @@ void loop() {
     slowOled = oledRedraw();
   }
 
+  prAdd(PR_OLED, micros() - t);
   uint32_t used = micros() - now;
   st.loopUs = used > 65535 ? 65535 : (uint16_t)used;
   if (used > rdl::CYCLE_MS * 1000UL && !slowOled && cycle > 10) fault(rdl::F_OVERRUN);
 
+  t = micros();
   if (owner) send(rdl::T_STATE, &st, sizeof st);
   else if (nowMs - lastHelloMs >= 1000) {
     lastHelloMs = nowMs;
@@ -574,5 +599,8 @@ void loop() {
     sendTo(&usb, rdl::T_HELLO, outSeq, &h, sizeof h);
     sendTo(&brain, rdl::T_HELLO, outSeq++, &h, sizeof h);
   }
+  prAdd(PR_SEND, micros() - t);
+  prCycles++;
+  prReport(nowMs);
   cycle++;
 }
