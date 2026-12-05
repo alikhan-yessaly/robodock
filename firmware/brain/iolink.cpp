@@ -274,4 +274,5 @@ void Io::bridge() {
   resetIo(false);
   delay(100);
   ESP.restart();
+  for (;;) {}                                 // not reached
 }
