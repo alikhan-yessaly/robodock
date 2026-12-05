@@ -74,9 +74,38 @@ static void fault(uint8_t bits) {
   if (fresh) { rdl::Evt e{rdl::E_FAULT, fresh, 0, micros()}; send(rdl::T_EVT, &e, sizeof e); }
 }
 
+// A motor chip that stops answering (no battery, cable) costs a full timeout per
+// call, which would stretch the 10 ms cycle to 50+ ms. After 3 failures in a row
+// it is "down": calls are skipped and one cycle every 500 ms probes it again.
+static uint8_t stmFails = 0;
+static bool stmDown = false;
+static uint32_t stmProbeMs = 0;
+
 static bool stmCall(MMLower::RESULT r) {
-  if (r != MMLower::RESULT::OK) { fault(rdl::F_STM32_TIMEOUT); return false; }
+  if (r != MMLower::RESULT::OK) {
+    fault(rdl::F_STM32_TIMEOUT);
+    if (stmFails < 255) stmFails++;
+    if (stmFails >= 3 && !stmDown) { stmDown = true; stmProbeMs = millis(); }
+    return false;
+  }
+  stmFails = 0; stmDown = false;
   return true;
+}
+
+// true when the motor chip should be talked to this cycle
+static bool stmLive() {
+  if (!stmOk) return false;
+  if (!stmDown) return true;
+  uint32_t now = millis();
+  if (now - stmProbeMs < 500) return false;
+  stmProbeMs = now;
+  return true;
+}
+
+static io::EncAcc enc[4];   // raw motor-chip counters -> counters that never jump
+static void readEnc(uint8_t port) {
+  int32_t d = 0;
+  if (port >= 1 && port <= 4 && stmCall(mmL.GetEncoderDegrees(port, d))) st.encDeg[port - 1] = enc[port - 1].feed(d);
 }
 
 static void applyDriveSetup() {
@@ -172,10 +201,9 @@ static void hardwareBegin() {
 
 // ---------------------------------------------------------------- reads
 static void readFast() {
-  if (stmOk) {
-    int32_t d = 0;
-    if (stmCall(mmL.GetEncoderDegrees(drive.left, d))) st.encDeg[drive.left - 1] = d;
-    if (stmCall(mmL.GetEncoderDegrees(drive.right, d))) st.encDeg[drive.right - 1] = d;
+  if (stmLive()) {
+    readEnc(drive.left);
+    readEnc(drive.right);
     double r, p, y;
     if (stmCall(mmL.GetIMUEuler(r, p, y))) st.yawCdeg = (int16_t)lround(y * 100);
     // the motor chip needs a moment to register a new task before it reports it busy
@@ -206,11 +234,11 @@ static uint8_t otherPort(uint8_t which) {   // the non-drive motor ports, in ord
 static void readSlow() {
   switch (io::slowSlot(cycle)) {
     case io::S_BATTERY:
-      if (stmOk) { float v, pc; if (stmCall(mmL.GetPowerInfo(v, pc))) st.battMv = (uint16_t)lroundf(v * 1000); }
+      if (stmLive()) { float v, pc; if (stmCall(mmL.GetPowerInfo(v, pc))) st.battMv = (uint16_t)lroundf(v * 1000); }
       break;
     case io::S_BUTTONS:
     case io::S_BUTTONS2:
-      if (stmOk) {
+      if (stmLive()) {
         bool b[2] = {false, false};
         if (stmCall(mmL.GetButtonsState(b))) {
           // MiniR4 numbering: button 1 = DOWN, button 2 = UP
@@ -240,10 +268,9 @@ static void readSlow() {
       break;
     case io::S_ENC_A:
     case io::S_ENC_B:
-      if (stmOk) {
+      if (stmLive()) {
         uint8_t p = otherPort(io::slowSlot(cycle) == io::S_ENC_A ? 0 : 1);
-        int32_t d = 0;
-        if (p && stmCall(mmL.GetEncoderDegrees(p, d))) st.encDeg[p - 1] = d;
+        if (p) readEnc(p);
       }
       break;
     case io::S_COLOR:
@@ -259,7 +286,7 @@ static void readSlow() {
       }
       break;
     case io::S_GYRO:
-      if (stmOk) { double x, y, z; if (stmCall(mmL.GetIMUGyro(x, y, z))) st.gyroZCdps = (int16_t)lround(z * 100); }
+      if (stmLive()) { double x, y, z; if (stmCall(mmL.GetIMUGyro(x, y, z))) st.gyroZCdps = (int16_t)lround(z * 100); }
       break;
     case io::S_DIST:
       if (st.present & rdl::P_DIST) {
@@ -271,7 +298,7 @@ static void readSlow() {
 
 // ---------------------------------------------------------------- writes
 static void applyCmd(uint32_t nowMs) {
-  if (!haveCmd || !stmOk) return;
+  if (!haveCmd || !stmLive()) return;
   // drive pair: send on change, and refresh every 200 ms in case a reply was lost
   bool refresh = nowMs - lastDriveSentMs >= 200;
   if (cmd.driveMode != rdl::D_KEEP && driveReady &&
@@ -297,7 +324,7 @@ static void applyCmd(uint32_t nowMs) {
 
 static void stepServos(float dtS) {
   uint8_t changed = ramps.step(dtS);
-  if (!changed || !stmOk) return;
+  if (!changed || !stmLive()) return;
   // one call moves all four (a single ~2 ms exchange); unknown servos keep 90
   stmCall(mmL.SetAllServoAngle(ramps.angle(0), ramps.angle(1), ramps.angle(2), ramps.angle(3)));
   for (int i = 0; i < 4; i++) st.servoDeg[i] = ramps.angle(i);
@@ -343,7 +370,9 @@ static void handleReq(LinkPort* from, uint8_t seq, const uint8_t* p, size_t n) {
     case rdl::OP_ENC_RESET: {
       if (!need(1)) return;
       bool good = stmOk;
-      for (int i = 0; i < 4; i++) if (a[0] & (1 << i)) good &= mmL.SetEncoderResetCounter(i + 1) == MMLower::RESULT::OK;
+      for (int i = 0; i < 4; i++) if (a[0] & (1 << i)) {
+        good &= mmL.SetEncoderResetCounter(i + 1) == MMLower::RESULT::OK;   // STATE counters stay continuous (EncAcc)
+      }
       ok(good); break;
     }
     case rdl::OP_IMU_ZERO: ok(stmOk && mmL.SetIMUToZero() == MMLower::RESULT::OK); break;

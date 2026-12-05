@@ -74,8 +74,25 @@ static void testSchedule() {
   for (int i = 0; i < 10; i++) CHECK(counts[i] == 10);
 }
 
+static void testEncAcc() {
+  io::EncAcc e;
+  CHECK(e.feed(1000) == 0);                 // first read only primes
+  CHECK(e.feed(1010) == 10);
+  CHECK(e.feed(5) == 15);                   // reset to ~0: count the 5 moved since
+  CHECK(e.feed(20) == 30);
+  // a garbled read and back: nothing counted, either way (the old rule ratcheted up)
+  for (int i = 0; i < 50; i++) { CHECK(e.feed(103748192) == 30); CHECK(e.feed(20) == 30); }
+  CHECK(e.glitches == 50);
+  CHECK(e.feed(25) == 35);
+  // a real jump that persists (counter re-based by the chip): accepted after 3 reads, no step
+  e.feed(90000); e.feed(90005); CHECK(e.feed(90010) == 35);
+  CHECK(e.feed(90020) == 45);
+  // negative motion
+  CHECK(e.feed(90000) == 25);
+}
+
 int main() {
-  testRamps(); testGuards(); testWatchdog(); testSchedule();
+  testRamps(); testGuards(); testWatchdog(); testSchedule(); testEncAcc();
   if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
   std::printf("io_core_test: all passed\n");
   return 0;

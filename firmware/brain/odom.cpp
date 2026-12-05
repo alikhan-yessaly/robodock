@@ -49,11 +49,9 @@ void Odom::update(bool force) {
   lastMs = millis();
 
   long l = Drive::leftDegs(), r = Drive::rightDegs();
-  // A counter that jumped back to ~0 was reset behind our back (e.g. inside a
-  // library motion): count only what it moved since the reset.
+  // The io firmware hands over counters that never jump (resets and garbled
+  // reads are handled there, io/core.h EncAcc), so a plain difference is right.
   long jl = l - lastL, jr = r - lastR;
-  if (labs(jl) > 400 && labs(l) < 100) jl = l;
-  if (labs(jr) > 400 && labs(r) < 100) jr = r;
   const float MM_PER_DEG = 1.0f / Cal::degPerMm();
   float dL = jl * MM_PER_DEG;
   float dR = jr * MM_PER_DEG;

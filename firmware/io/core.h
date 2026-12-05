@@ -104,4 +104,36 @@ struct Watchdog {
 enum Slow : uint8_t { S_BATTERY, S_BUTTONS, S_PAD, S_ENC_A, S_COLOR, S_GYRO, S_BUTTONS2, S_PAD2, S_ENC_B, S_DIST };
 inline Slow slowSlot(uint32_t cycle) { return (Slow)(cycle % 10); }
 
+// ---- encoder accumulator ------------------------------------------------------------------
+// Turns the motor chip's raw degree counter into one that never jumps:
+//  - a counter reset (the library zeroes it when a drive task starts): raw drops to ~0
+//    from far away, so count only what it moved since the reset;
+//  - a garbled read (seen on the bench when the motor chip times out): one value far
+//    from the last is held back; if the next reads agree with it, it was real.
+// TT motors at full speed turn < 15 deg per 10 ms cycle, so 1500 deg is never real motion.
+struct EncAcc {
+  static constexpr int32_t RESET_FROM = 400, RESET_NEAR = 100, MAX_STEP = 1500;
+  int32_t total = 0, last = 0, held = 0;
+  uint8_t heldCount = 0;
+  bool primed = false;
+  uint16_t glitches = 0;
+  void clear() { total = 0; primed = false; heldCount = 0; }
+  int32_t feed(int32_t raw) {
+    if (!primed) { last = raw; primed = true; return total; }
+    int32_t d = raw - last;
+    int32_t ad = d < 0 ? -d : d, ar = raw < 0 ? -raw : raw;
+    if (ad > RESET_FROM && ar < RESET_NEAR) { total += raw; last = raw; heldCount = 0; return total; }
+    if (ad > MAX_STEP) {
+      int32_t dh = raw - held; if (dh < 0) dh = -dh;
+      if (heldCount && dh <= MAX_STEP) {
+        if (++heldCount >= 3) { last = raw; heldCount = 0; }   // three agreeing reads: accept, no step counted
+      } else { held = raw; heldCount = 1; glitches++; }
+      return total;
+    }
+    heldCount = 0;
+    total += d; last = raw;
+    return total;
+  }
+};
+
 }  // namespace io
