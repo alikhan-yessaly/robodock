@@ -86,6 +86,7 @@ struct State {
   uint16_t rxErrors;      // bad frames received, total (wraps)
   uint8_t  driveTask;     // TaskState of the last OP_DRIVE_TASK
   uint8_t  driveTaskSeq;  // REQ seq of that task, so the brain knows which one ended
+  uint8_t  lineJunction;  // line tracer's junction type (getJunctionType), 0 none
 };
 enum TaskState : uint8_t { TS_IDLE = 0, TS_RUNNING = 1, TS_DONE = 2, TS_CANCELLED = 3, TS_FAILED = 4 };
 
@@ -131,6 +132,7 @@ enum Op : uint8_t {
   OP_STM32_RAW   = 13,  // reserved
   OP_DRIVE_TASK  = 14,  // DriveTask: a closed-loop move run by the motor chip; STATE.driveTask follows it
   OP_DRIVE_RESET = 15,  // (none): zero the drive pair's counter (DriveDC.resetCounter)
+  OP_LINE_CAL    = 16,  // 1 = start the line tracer's calibration, 0 = end it
 };
 enum Status : uint8_t { S_OK = 0, S_BAD_ARGS = 1, S_FAILED = 2, S_UNKNOWN_OP = 3, S_BUSY = 4 };
 
@@ -199,7 +201,7 @@ struct Evt { uint8_t kind, a, b; uint32_t tUs; };
 static_assert(sizeof(Hello) <= MAX_PAYLOAD, "Hello too big");
 static_assert(sizeof(State) <= MAX_PAYLOAD, "State too big");
 static_assert(sizeof(Cmd)   <= MAX_PAYLOAD, "Cmd too big");
-static_assert(sizeof(State) == 68, "State layout changed: bump VERSION and the Python twin");
+static_assert(sizeof(State) == 69, "State layout changed: bump VERSION and the Python twin");
 static_assert(sizeof(Cmd)   == 19, "Cmd layout changed: bump VERSION and the Python twin");
 
 constexpr uint16_t WATCHDOG_MS = 100;   // RA4M1 stops the motors this long after the last CMD

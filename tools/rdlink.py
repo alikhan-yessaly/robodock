@@ -29,7 +29,7 @@ CMD_CLEAR_FAULTS, CMD_CLEAR_GUARDS = 1, 2
 
 # REQ ops and RSP status
 (OP_PING, OP_DRIVE_SETUP, OP_MOTOR_DIR, OP_ENC_RESET, OP_IMU_ZERO, OP_PID, OP_PORTS,
- OP_GUARD_SET, OP_OLED, OP_BUZZ, OP_LED, OP_SERVO_RANGE, OP_STM32_RAW, OP_DRIVE_TASK, OP_DRIVE_RESET) = range(1, 16)
+ OP_GUARD_SET, OP_OLED, OP_BUZZ, OP_LED, OP_SERVO_RANGE, OP_STM32_RAW, OP_DRIVE_TASK, OP_DRIVE_RESET, OP_LINE_CAL) = range(1, 17)
 S_OK, S_BAD_ARGS, S_FAILED, S_UNKNOWN_OP, S_BUSY = range(5)
 E_GUARD, E_WATCHDOG, E_FAULT, E_BUTTON = range(1, 5)
 TS_IDLE, TS_RUNNING, TS_DONE, TS_CANCELLED, TS_FAILED = range(5)
@@ -37,7 +37,7 @@ K_GYRO_DEGS, K_GYRO_TIME, K_TURN_GYRO, K_DEGS, K_SYNC_DEGS = range(1, 6)
 
 # --- structs (little-endian, packed) -------------------------------------------
 HELLO = struct.Struct("<BBH24s")
-STATE = struct.Struct("<IBBBB4ihhH10sBBBBHH4hb4sBHHBB")
+STATE = struct.Struct("<IBBBB4ihhH10sBBBBHH4hb4sBHHBBB")
 CMD = struct.Struct("<Bbb B4b B4s4s BB")
 DRIVE_SETUP = struct.Struct("<BBBBHH")
 PID_SET = struct.Struct("<Bfff")
@@ -46,7 +46,7 @@ GUARD = struct.Struct("<BBBBHB")
 EVT = struct.Struct("<BBBI")
 DRIVE_TASK = struct.Struct("<BhhHBBB")
 
-assert STATE.size == 68 and CMD.size == 19 and HELLO.size == 28, "struct sizes drifted from RobodockLink.h"
+assert STATE.size == 69 and CMD.size == 19 and HELLO.size == 28, "struct sizes drifted from RobodockLink.h"
 
 
 def crc16(data, crc=0xFFFF):
@@ -160,7 +160,7 @@ def unpack_state(p):
         "line": list(v[12]), "pad": {"lx": v[13], "ly": v[14], "rx": v[15], "ry": v[16], "buttons": v[17]},
         "dist_mm": None if v[18] == 0xFFFF else v[18], "color": list(v[19:23]), "color_id": v[23],
         "servo_deg": list(v[24]), "guards_fired": v[25], "loop_us": v[26], "rx_errors": v[27],
-        "drive_task": v[28], "drive_task_seq": v[29],
+        "drive_task": v[28], "drive_task_seq": v[29], "line_junction": v[30],
     }
 
 

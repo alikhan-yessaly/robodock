@@ -185,8 +185,12 @@ static void readFast() {
   st.driveTask = taskState;
   st.driveTaskSeq = taskSeq;
   if (ports.line) {
-    if (MiniR4.I2C1.MXLineTracer.getAllSensors(st.line)) st.present |= rdl::P_LINE;
-    else st.present &= ~rdl::P_LINE;
+    if (MiniR4.I2C1.MXLineTracer.getAllSensors(st.line)) {   // selects the mux channel
+      st.present |= rdl::P_LINE;
+      st.lineJunction = MiniR4.I2C1.MXLineTracer.getJunctionType();
+    } else {
+      st.present &= ~rdl::P_LINE;
+    }
   }
 }
 
@@ -284,7 +288,9 @@ static void applyCmd(uint32_t nowMs) {
   }
   for (int i = 0; i < 4; i++) {
     if (!(cmd.motorMask & (1 << i))) continue;
-    if (i + 1 == drive.left || i + 1 == drive.right) continue;   // the drive pair is driven above
+    // the drive pair is driven above, unless the brain hands it over (KEEP, no task)
+    bool pair = (i + 1 == drive.left || i + 1 == drive.right);
+    if (pair && (cmd.driveMode != rdl::D_KEEP || taskState == rdl::TS_RUNNING)) continue;
     if (cmd.power[i] != lastPower[i]) { stmCall(mmL.SetDCMotorPower(i + 1, cmd.power[i])); lastPower[i] = cmd.power[i]; }
   }
 }
@@ -368,6 +374,11 @@ static void handleReq(LinkPort* from, uint8_t seq, const uint8_t* p, size_t n) {
     }
     case rdl::OP_OLED: {
       if (!need(1)) return;
+      if (a[0] == 0xFF) {                      // all four rows, 21 bytes each
+        if (!need(1 + 4 * 21)) return;
+        for (int r = 0; r < 4; r++) { char t[22] = {0}; memcpy(t, a + 1 + r * 21, 21); oledRow(r, t); }
+        ok(true); break;
+      }
       char t[22] = {0};
       size_t k = an - 1 > 21 ? 21 : an - 1;
       memcpy(t, a + 1, k);
@@ -407,9 +418,15 @@ static void handleReq(LinkPort* from, uint8_t seq, const uint8_t* p, size_t n) {
       if (r != 0) { taskState = rdl::TS_FAILED; taskSeq = seq; ok(false); return; }
       taskState = rdl::TS_RUNNING; taskSeq = seq;
       taskStartMs = millis();
-      lastDriveMode = rdl::D_KEEP;   // the task owns the drive pair now
+      lastDriveMode = rdl::D_KEEP;   // the task owns the drive pair now: a CMD that
+      cmd.driveMode = rdl::D_KEEP;   // came in before this REQ must not cancel it
       ok(true); break;
     }
+    case rdl::OP_LINE_CAL:
+      if (!need(1)) return;
+      if (!(st.present & rdl::P_LINE)) { ok(false); return; }
+      if (a[0]) MiniR4.I2C1.MXLineTracer.startCalibration(); else MiniR4.I2C1.MXLineTracer.endCalibration();
+      ok(true); break;
     case rdl::OP_DRIVE_RESET:
       ok(stmOk && driveReady && MiniR4.DriveDC.resetCounter() == 0);
       break;
@@ -505,7 +522,9 @@ void loop() {
   lastStepUs = now;
 
   bool slowOled = false;
-  if (cycle % 50 == 0) {           // twice a second
+  if (owner == &brain) {           // the brain owns the screen
+    slowOled = oledRedraw();
+  } else if (cycle % 50 == 0) {    // standalone (bench): own status twice a second
     char row[22];
     snprintf(row, sizeof row, "%s %s", owner == &brain ? "brain" : owner == &usb ? "usb" : "no link",
              st.faults ? "FAULT" : "ok");

@@ -10,5 +10,6 @@ profiles:
       - platform: esp32:esp32 (3.3.13)
         platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
     libraries:
+      - NimBLE-Arduino (2.6.0)
       - dir: ../shared/RobodockLink
 default_profile: brain
