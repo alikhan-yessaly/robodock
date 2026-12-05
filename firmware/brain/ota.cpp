@@ -29,6 +29,20 @@ namespace {
   }
 }
 
+// Bluetooth writes arrive on NimBLE's host task, whose small stack can't take
+// flash erase/write calls (it crashed the first demo). They are queued and
+// written by an OTA task; a full queue makes the host task wait, which holds
+// back the sender instead of losing data.
+namespace {
+  struct Piece { uint16_t n; uint8_t d[250]; };
+  QueueHandle_t q = nullptr;
+  void store(const uint8_t* p, size_t n);
+  void otaTask(void*) {
+    static Piece pc;
+    for (;;) if (xQueueReceive(q, &pc, portMAX_DELAY) == pdTRUE) store(pc.d, pc.n);
+  }
+}
+
 bool Ota::begin(uint32_t size, const char* md5hex, Target t) {
   if (!q) {
     q = xQueueCreate(24, sizeof(Piece));
@@ -50,20 +64,6 @@ bool Ota::begin(uint32_t size, const char* md5hex, Target t) {
   }
   on = true;
   return true;
-}
-
-// Bluetooth writes arrive on NimBLE's host task, whose small stack can't take
-// flash erase/write calls (it crashed the first demo). They are queued and
-// written by an OTA task; a full queue makes the host task wait, which holds
-// back the sender instead of losing data.
-namespace {
-  struct Piece { uint16_t n; uint8_t d[250]; };
-  QueueHandle_t q = nullptr;
-  void store(const uint8_t* p, size_t n);
-  void otaTask(void*) {
-    static Piece pc;
-    for (;;) if (xQueueReceive(q, &pc, portMAX_DELAY) == pdTRUE) store(pc.d, pc.n);
-  }
 }
 
 void Ota::chunk(const uint8_t* p, size_t n) {
@@ -90,7 +90,7 @@ void store(const uint8_t* p, size_t n) {
   n -= 4;
   if (why[0]) return;
   if (have + n > total) { fail("too long"); return; }
-  if (tgt == BRAIN) {
+  if (tgt == Ota::BRAIN) {
     if (Update.write((uint8_t*)p + 4, n) != n) { fail(Update.errorString()); return; }
   } else {
     if (io.write(p + 4, n) != n) { fail("io image: write failed"); return; }
@@ -120,7 +120,7 @@ bool Ota::end() {
   return ok;
 }
 
-void Ota::abort() { drop(); }
+void Ota::abort() { idleWait(); drop(); }
 bool Ota::active() { return on; }
 Ota::Target Ota::target() { return tgt; }
 uint32_t Ota::got() { return have; }
