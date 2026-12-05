@@ -71,7 +71,7 @@ The robot remembers 4 browsers; a fifth replaces the oldest. Forget all:
 | Request | Reply |
 | --- | --- |
 | `/hello` | `{"name","proto","fw","link","auth"[,"nonce"]}` (always allowed) |
-| `/status` | JSON: `state`, `batt` (V), `low` (battery below the `batt_warn` setting), `build`, `sel` (program), `pad` (MJ5 seen), `btns` (MJ5 button bits), `stuck` (button bits held since the MJ5 was first seen and ignored until released; normally 0, see below), `macro`, `color`, `hue`, `dist` (mm), `yaw`, `odom` ([x mm, y mm, heading, slip]), `servos` ([[position, angle] x4]; position −1 = sent to a raw angle), `sver` (servo table version), `match`, `pver`, `psaved` (false: unsaved params or servo changes), `oled` (screen lines), `ok` (fitted sensors answering), `line`/`lerr`/`ljn` (line sensor, if fitted), plus diagnostics (`loop`, `heap`, `enc`, `test`, `rec`, `wdt`). While a program runs: `{"busy":true,"state","ms"}` |
+| `/status` | JSON: `state`, `batt` (V), `low` (battery below the `batt_warn` setting), `build`, `sel` (program), `pad` (MJ5 seen), `btns` (MJ5 button bits), `stuck` (button bits held since the MJ5 was first seen and ignored until released; normally 0, see below), `macro`, `color`, `hue`, `dist` (mm), `yaw`, `odom` ([x mm, y mm, heading, slip]), `servos` ([[position, angle] x4]; position −1 = sent to a raw angle), `sver` (servo table version), `match`, `pver`, `psaved` (false: unsaved params, servo, Grab or button changes), `restart` (a setting read at boot changed since this boot: restart to apply), `oled` (screen lines), `ok` (fitted sensors answering), `line`/`lerr`/`ljn` (line sensor, if fitted), plus diagnostics (`loop`, `heap`, `enc`, `test`, `rec`, `wdt`). While a program runs: `{"busy":true,"state","ms"}` |
 | `/describe` | what this firmware can do; the site builds its forms from it (see below) |
 | `/params` | parameter values and the program list (`autos`) |
 | `/select?i=N` | choose program N (as the robot's DOWN button) |
@@ -103,18 +103,22 @@ apply at once.
 Servo S (0..3) is the one on RC(S+1); a servo with an empty name is not used.
 Each has up to 6 named positions in fixed slots (an empty name = empty slot,
 so deleting one never renumbers the others). Names: A–Z, 0–9, `_`, at most 8.
-`role` 1 = gripper (positions `OPEN`, `CLOSED`), 2 = arm (`UP`, `DOWN`, `DIP`,
-`ASCEND`): Grab (dip, close, rise) uses them. At boot each used servo goes to
-its `boot` position. Changes apply at once; `/save` keeps them.
+Grab (dip, close, rise) and Release use the servos and position slots picked
+with `/grabcfg`, so any names work. Robots saved before that setting existed
+take it once from the old roles and names (`role` 1 = gripper `OPEN` / `CLOSED`,
+2 = arm `DOWN` / `DIP`); `role` is otherwise unused and kept for old backups.
+At boot each used servo goes to its `boot` position. Changes apply at once;
+`/save` keeps them.
 
 | Request | Reply |
 | --- | --- |
-| `/servos` | `{"ver","servos":[{"name","role","boot","lo","hi","ms","at","angle","pos":[[name,angle] x6]} x4]}` |
+| `/servos` | `{"ver","servos":[{"name","role","boot","lo","hi","ms","hs","sm","at","angle","pos":[[name,angle] x6]} x4],"grab":{"gs","close","open","as","dip","down","only"}}` (−1 = not set) |
 | `/servo?s=S&p=P` | move servo S to position P now (READY and free play) |
 | `/servo?s=S&a=ANGLE` | move to a raw angle (clamped to `lo`..`hi`) |
 | `/servo?grab=1` | run Grab now |
 | `/servocfg?s=S&name=&role=&boot=&lo=&hi=&ms=&hs=&sm=` | change any of these; `name=` (empty) frees the servo; a role moves from any other servo; `hs` = hold speed (deg/s, 1..255, default 60) and `sm` = step list (bit p: position p is a step; default all) for servo buttons. `/servos` reports both |
 | `/pos?s=S&p=P&name=NAME&a=ANGLE` | set a position (moving the servo if it is there now); `name=` (empty) deletes it |
+| `/grabcfg?gs=&close=&open=&as=&dip=&down=&only=` | which servo and positions Grab uses (any subset; −1 = none): gripper servo `gs` closes to `close`, Release opens to `open`; arm servo `as` dips to `dip` (−1: no dip) and returns to `down`. `only=1`: dip only when the arm is at `down` or `dip`, else just close |
 
 ### Button bindings and macros
 
@@ -227,7 +231,7 @@ without it the path is drawn from that browser's current start.
   "ports": {"motor":["port_mot_l","port_mot_r"],
             "i2c":["port_line","port_mj5","port_color","port_dist"]},
   "servos": {"n":4, "positions":6, "name":8, "roles":["none","gripper","arm"],
-             "role_pos":{"gripper":["OPEN","CLOSED"],"arm":["UP","DOWN","DIP","ASCEND"]}},
+             "role_pos":{"gripper":["OPEN","CLOSED"],"arm":["UP","DOWN","DIP","ASCEND"]}, "grab":true},
   "slots": {"n":8, "steps":40, "name":15,
             "ops":["move","servo","grab","wait","face","arc","until","follow","tpow","pose","macro"],
             "flags":{"rev":1,"nowait":2,"flow":4,"angle":8},

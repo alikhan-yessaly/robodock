@@ -8,10 +8,11 @@
  * are stable ids: deleting a position leaves its slot empty, so paths and
  * buttons that point at other positions keep working.
  *
- * A role tells the built-in helpers which servo is which: the gripper
- * (positions OPEN and CLOSED) and the arm (UP, DOWN, DIP, ASCEND). Grab
- * (dip, close, rise) uses them. Everything else is generic: "servo S to
- * position P" or "servo S to angle A".
+ * Grab (dip, close, rise) and Release use the servos and positions picked in
+ * its own setting (grabCfg), by slot, so any names work. Robots saved before
+ * it existed get it from the old roles and names (gripper OPEN / CLOSED, arm
+ * DOWN / DIP) once at boot. Roles are kept only so old backups still load.
+ * Everything else is generic: "servo S to position P" or "servo S to angle A".
  *
  * Names: A-Z, 0-9 and _, up to 8 characters (the OLED shows only ASCII).
  * At boot every servo goes to its boot position, so "where is it" is known.
@@ -24,13 +25,16 @@
  *                                       hs = hold speed deg/s (1..255), sm = step list
  *                                       (bit p: position p is a step, 0..63)
  *   `/pos?s=S&p=P&name=&a=`             set a position; name= (empty) deletes it
+ *   `/grabcfg?gs=&close=&open=&as=&dip=&down=&only=`   which servo / positions Grab
+ *                                       uses (any subset; -1 = none). only=1: dip only when
+ *                                       the arm is at its return position
  *   `/save`                             saves servos with the params
  *
  * Servo buttons (binds.h SERVO_BTN) step through a servo's positions in angle
  * order (only those in its step list) and fine-move it while held, at its
  * hold speed.
  *
- * Flash 3712..4031, hold speeds and step lists 536..547 (map: store.h).
+ * Flash 3712..4031, hold speeds and step lists 536..547, Grab 548..559 (map: store.h).
  */
 #include <Arduino.h>
 
@@ -82,4 +86,10 @@ namespace Servos {
   unsigned version();           ///< bumped on every config change (site refetches)
 
   const char* roleName(int r);
+
+  /// Grab's servos and positions (slots; NONE = not set).
+  struct GrabCfg { uint8_t gs, close, open, as, dip, down, only; };
+  const GrabCfg& grabCfg();
+  /// Any subset; < 0 leaves a field, NONE (255) clears it. false: out of range.
+  bool setGrab(int gs, int close, int open, int as, int dip, int down, int only);
 }

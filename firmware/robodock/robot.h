@@ -58,7 +58,7 @@ namespace Drive {
 namespace Gripper {
   void open(bool wait = true);
   void close(bool wait = true);
-  bool isClosed();          // last sent to CLOSED
+  bool isClosed();          // last sent to Grab's close position
   int  moveMs();
 }
 
@@ -72,12 +72,12 @@ namespace Watchdog {
 }
 
 namespace Arm {
-  void up(bool wait = true);
-  void down(bool wait = true);
-  void dip();               // lower than down: prongs at the floor
-  bool isDown();            // at DOWN or DIP
+  // The arm and positions picked for Grab (servos.h grabCfg).
+  void down(bool wait = true);  // Grab's return position
+  void dip();               // Grab's dip position: prongs at the floor
+  bool isDown();            // at return or dip (always, if Grab may dip from anywhere)
   int  moveMs();
-  bool canDip();            // arm has DIP and there is a gripper
+  bool canDip();            // a dip position and a gripper close position are set
 
   // Grab, the way the driver means it: arm down and gripper open -> dip-grab
   // (dip, close, rise back to down), never blocking; otherwise a plain close.
