@@ -74,6 +74,10 @@ namespace Servos {
   /// Move servo s to position p (no-op if unused). wait: block for moveMs.
   void go(int s, int p, bool wait = false);
   void goAngle(int s, int angle, bool wait = false);   ///< clamped to lo..hi
+  /// Move servo s to `angle` gradually over `ms` (a slow sweep); tick() steps it.
+  /// Any other command to that servo ends the sweep where it is.
+  void sweepTo(int s, int angle, unsigned ms);
+  void tick();                  ///< advance running sweeps (cheap when none run)
   uint8_t at(int s);            ///< position last commanded, NONE after goAngle
   int angle(int s);             ///< angle last commanded
   int findRole(uint8_t r);      ///< servo with role r, -1 if none

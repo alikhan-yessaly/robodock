@@ -14,6 +14,10 @@ const P = {
   caret: '<path d="M6.5 9.5 12 15l5.5-5.5"/>',
   up: '<path d="M6 15l6-6 6 6"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
+  // map visibility and the action menu
+  eye: '<path d="M2.5 12 7 7.5h10l4.5 4.5L17 16.5H7z"/><path d="M10.5 10h3v4h-3z"/>',
+  eyeoff: '<path d="M2.5 12 7 7.5h10l4.5 4.5L17 16.5H7z"/><path d="M4 20 20 4"/>',
+  more: '<path class="f" d="M4.5 10.5h3v3h-3zM10.5 10.5h3v3h-3zM16.5 10.5h3v3h-3z"/>',
   fwd: '<path d="M4 12h15M14 7l5 5-5 5"/>',
   back: '<path d="M20 12H5M10 7l-5 5 5 5"/>',
   sub: '<path d="M6 4v8h12"/><path d="M14 8l4 4-4 4"/>',

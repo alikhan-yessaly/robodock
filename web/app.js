@@ -428,6 +428,10 @@ const MENUS = {
     "-",
     { label: t("map.view.foot"), check: map?.view("foot"), run: () => map.view("foot", !map.view("foot")) },
     { label: t("map.view.dist"), check: map?.view("dist"), run: () => map.view("dist", !map.view("dist")) },
+    { label: t("map.view.labels"), check: map?.view("labels"), run: () => map.view("labels", !map.view("labels")) },
+    { label: t("map.view.handles"), check: map?.view("handles"), run: () => map.view("handles", !map.view("handles")) },
+    { label: t("map.view.sense"), check: map?.view("sense"), run: () => map.view("sense", !map.view("sense")) },
+    { label: t("map.view.showall") + (map?.hiddenCount() ? ` (${map.hiddenCount()})` : ""), run: () => map?.showAllPoints(), off: !map?.hiddenCount() },
     "-",
     ...["auto", "light", "dark"].map(th => ({ label: t("m.theme." + th), check: (store.get("theme", "auto")) === th, run: () => setTheme(th) })),
   ],
@@ -664,7 +668,7 @@ function untilB(s) {
 }
 function renderStepsList() {
   if (!stepsBox?.isConnected) return;
-  const flagTxt = s => [s.flags & 1 && t("flag.rev"), s.flags & 2 && t("flag.nowait"), s.flags & 4 && t("flag.flow")].filter(Boolean).join(", ");
+  const flagTxt = s => [s.flags & 1 && t("flag.rev"), s.flags & 2 && t("flag.nowait"), s.flags & 4 && t("flag.flow"), OPS[s.op] === "servo" && s.flags & 16 && t("flag.sweep")].filter(Boolean).join(", ");
   stepsBox.replaceChildren(h("div", { class: "steps-wrap" }, h("table", { class: "steps-t" },
     h("tr", {}, h("th", {}, "#"), h("th", {}, t("paths.col.op")), h("th", {}, "A"), h("th", {}, "B"), h("th", {}, t("paths.col.speed"))),
     draft.steps.map((s, k) => {
@@ -673,7 +677,7 @@ function renderStepsList() {
       const A = sc ? sc.name || "RC" + (s.a + 1) : s.a;
       const B = sc ? (s.flags & 8 ? s.b + "°" : sc.pos[s.b]?.[0] || "#" + s.b) : o === "until" ? untilB(s) : o === "follow" ? (s.b ? `gain ${s.b / 10}` : "") : s.b;
       return h("tr", { title: flagTxt(s) }, h("td", {}, k + 1), h("td", {}, t("op2." + o), flagTxt(s) ? h("small", { class: "mut" }, " · " + flagTxt(s)) : ""),
-        h("td", {}, uses.a ? A : ""), h("td", {}, uses.b ? B : ""), h("td", {}, uses.sp ? s.speed || "" : ""));
+        h("td", {}, uses.a ? A : ""), h("td", {}, uses.b ? B : ""), h("td", {}, uses.sp ? s.speed || "" : o === "servo" && s.speed ? `${s.speed * 20} ms` : ""));
     }))));
 }
 
@@ -1698,7 +1702,7 @@ function matchDialog() {
 }
 
 function keysDialog() {
-  dialog(t("map.help"), h("p", { class: "mut" }, t("map.lead")), h("ul", {}, [1, 2, 3, 4, 5, 6].map(i => h("li", {}, t("map.help." + i)))));
+  dialog(t("map.help"), h("p", { class: "mut" }, t("map.lead")), h("ul", {}, [1, 2, 3, 4, 5, 6, 7].map(i => h("li", {}, t("map.help." + i)))));
 }
 function helpDialog() {
   history.replaceState(null, "", "#help");
