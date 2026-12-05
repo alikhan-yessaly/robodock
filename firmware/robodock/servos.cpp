@@ -43,7 +43,7 @@ namespace {
   uint8_t atAngle[COUNT];
   unsigned ver = 1;
   // Running sweeps (sweepTo): from -> to over dur ms from t0; dur 0 = none.
-  struct Sweep { uint8_t from, to; unsigned dur; unsigned long t0; };
+  struct Sweep { uint8_t from, to, pos; unsigned dur; unsigned long t0; };   // pos: position once there (NONE: an angle)
   Sweep sweep[COUNT];
   uint8_t sweeping = 0;           // bit s: servo s sweeps
 
@@ -251,10 +251,20 @@ void Servos::sweepTo(int s, int a, unsigned ms) {
   if (!used(s)) return;
   a = constrain(a, cur.s[s].lo, cur.s[s].hi);
   if (ms < 40 || a == atAngle[s]) { goAngle(s, a); return; }
-  sweep[s] = { atAngle[s], (uint8_t)a, ms, millis() };
+  sweep[s] = { atAngle[s], (uint8_t)a, NONE, ms, millis() };
   sweeping |= 1 << s;
   atPos[s] = NONE;
 }
+
+void Servos::sweepToPos(int s, int p, unsigned ms) {
+  if (!used(s) || !posUsed(s, p)) return;
+  int a = constrain(cur.s[s].pos[p].angle, cur.s[s].lo, cur.s[s].hi);
+  if (ms < 40 || a == atAngle[s]) { go(s, p); return; }
+  sweepTo(s, a, ms);
+  sweep[s].pos = p;
+}
+
+void Servos::stopSweeps() { sweeping = 0; }
 
 void Servos::tick() {
   if (!sweeping) return;
@@ -264,7 +274,7 @@ void Servos::tick() {
     unsigned long el = millis() - w.t0;
     int a = el >= w.dur ? w.to : w.from + (int)lroundf((w.to - w.from) * (float)el / w.dur);
     if (a != atAngle[s]) { Robot::servo(s + 1, a); atAngle[s] = a; }
-    if (el >= w.dur) sweeping &= ~(1 << s);
+    if (el >= w.dur) { sweeping &= ~(1 << s); atPos[s] = w.pos; }
   }
 }
 

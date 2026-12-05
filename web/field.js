@@ -248,7 +248,7 @@ export function stepsToPlan(steps, start = POSES.redA) {
     } else if (s.op === OP.servo) {
       const c = SV.getCat()[s.a], sv = c?.name || "RC" + (s.a + 1);
       const act = s.flags & 8 ? { a: "servo", sv, ang: s.b, wait: !(s.flags & 2) } : { a: "servo", sv, pos: c?.pos[s.b]?.[0] || "#" + s.b, wait: !(s.flags & 2) };
-      if (s.speed) act.ms = s.speed * 20;
+      if (s.speed) act.ms = (s.speed & 255) * 20;   // the byte is read signed (int8) from a robot slot
       if (s.flags & 16) act.sweep = true;
       last.acts.push(act);
     } else if (s.op === OP.tpow) tp = s.a | 0;
@@ -324,13 +324,23 @@ function simulate(p, geo = geometry(p)) {
   let h = p.start[2] / DEG, closed = boot("gripper") != null && SV.gripClosed(boot("gripper")), flowing = false;
   let arm = boot("arm") != null ? SV.armF(boot("arm")) : 1;
   const at = SV.getCat().map(c => c.name ? c.boot : -1);   // position each servo is at (-1: an angle)
+  const angNow = SV.getCat().map(c => (c.name ? c.pos[c.boot]?.[1] : null) ?? 90);   // angle each servo is at
   const moved = (s, ang) => {                               // the drawing follows the gripper and the arm
     if (ang == null) return;
+    if (s >= 0) angNow[s] = ang;
     if (s === SV.byRole("gripper")) closed = SV.gripClosed(ang);
     if (s === SV.byRole("arm")) arm = SV.armF(ang);
   };
+  // Slow servo moves (sweep) still running: they advance with the time of every sample,
+  // so a sweep that goes on while the robot drives is drawn (and checked) part way.
+  let sweeps = [];
+  const setNow = (s, ang) => { sweeps = sweeps.filter(w => w.s !== s); moved(s, ang); };
+  const advance = dt => {
+    for (const w of sweeps) { w.el = Math.min(w.T, w.el + dt); moved(w.s, w.a0 + (w.a1 - w.a0) * w.el / w.T); }
+    sweeps = sweeps.filter(w => w.el < w.T);
+  };
   let act = -1;                              // the action being run (-1: the drive)
-  const push = (leg, arc, dt = 0) => samples.push({ x, y, th: h, leg, closed, arm, arc, dt, act });
+  const push = (leg, arc, dt = 0) => { if (dt && sweeps.length) advance(dt); samples.push({ x, y, th: h, leg, closed, arm, arc, dt, act }); };
   const turnTo = (target, leg) => {
     const d = turnDeg(h, target), n = Math.ceil(Math.abs(d) / 4);
     for (let k = 1; k <= n; k++) { h += d / DEG / n; push(leg, false, Math.abs(d / n) / W_TURN); }
@@ -353,13 +363,21 @@ function simulate(p, geo = geometry(p)) {
     }
     leg.to = [x, y];
     leg.heading = h;
+    leg.arrive = samples.length - 1;         // the robot as it gets to the point, before its actions
     for (const [k, a] of q.acts.entries()) {
       act = k;
       if (isServo(a)) {
-        const ang = SV.actAngle(a), s = SV.byName(a.sv), r = SV.resolve(a);
-        moved(s, ang);
+        const ang = SV.actAngle(a), s = SV.byName(a.sv), r = SV.resolve(a), T = (a.ms > 0 ? a.ms : SV.moveMs(a.sv)) / 1000;
         if (r) at[r.s] = r.p ?? -1;
-        push(i, false, a.wait === false ? 0 : (a.ms > 0 ? a.ms : SV.moveMs(a.sv)) / 1000);
+        if (a.sweep && s >= 0 && ang != null && T > 0.04) {
+          sweeps = sweeps.filter(w => w.s !== s);
+          sweeps.push({ s, a0: angNow[s], a1: ang, T, el: 0 });
+          if (a.wait === false) push(i, false, 0);
+          else for (let n = 0; n < 8; n++) push(i, false, T / 8);
+        } else {
+          setNow(s, ang);
+          push(i, false, a.wait === false ? 0 : T);
+        }
       }
       if (a.a === "macro") {                 // its steps, like the robot runs them in a path
         const m = SV.getMacros()[SV.macroIndex(a)], st = m ? SV.macroSteps(m.hex) : [], cat = SV.getCat();
@@ -368,7 +386,7 @@ function simulate(p, geo = geometry(p)) {
           const { op, lo, hi } = st[k], name = SV.MACRO_OPS[op];
           if (name === "end") break;
           if (name === "servo" && cat[lo]?.pos[hi]?.[0]) {
-            at[lo] = hi; moved(lo, Math.max(cat[lo].lo, Math.min(cat[lo].hi, cat[lo].pos[hi][1])));
+            at[lo] = hi; setNow(lo, Math.max(cat[lo].lo, Math.min(cat[lo].hi, cat[lo].pos[hi][1])));
             push(i, false, 0); left = Math.max(left, cat[lo].ms / 1000);
           } else if (name === "wait") { const d = Math.min(10000, lo | hi << 8) / 1000; push(i, false, d); left = Math.max(0, left - d); }
           else if (name === "skip" && at[lo] !== (hi & 15)) k += hi >> 4;
@@ -600,7 +618,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   // What the map shows of point i (and of the leg that drives into it, its arc and its
   // labels): 1 full, 0 not at all. Focus (a point picked in the side panel) fades the
   // others; a point hidden with its eye button is left out unless it is the picked one.
-  const focusOn = () => P.focused && P.wp > 0 && !P.play;
+  const focusOn = () => P.focused && !P.play;
   const fade = i => {
     if (i === P.wp) return 1;
     if (plan.pts[i]?.hide) return 0;
@@ -675,9 +693,8 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
       ctx.restore();
     }
     if (!pl && ck && focusOn()) {             // ghost: the robot, arm and gripper as they are at the picked step
-      let g = null;
-      for (const s of ck.samples) if (s.leg === P.wp && (P.sk < 0 ? s.act === -1 : s.act === P.sk)) g = s;
-      if (!g) for (const s of ck.samples) if (s.leg === P.wp) g = s;
+      let g = P.sk < 0 ? ck.samples[ck.legs[P.wp]?.arrive] : null;
+      if (P.sk >= 0) for (const s of ck.samples) if (s.leg === P.wp && s.act === P.sk) g = s;
       if (g) {
         ctx.save(); ctx.translate(g.x, g.y); ctx.rotate(g.th); ctx.globalAlpha = 0.9;
         RG.draw(ctx, D, { px, jaw: g.closed ? CUBE : 0.105, arm: g.arm, flag: isRed(p) ? "#e5484d" : "#3b82f6" });
@@ -1039,9 +1056,9 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
           row(t("map.insp.show"), `<label class="chk"><input type="checkbox" data-op="vis" ${q.hide ? "" : "checked"}>${t("map.insp.show.l")}</label>`);
       }
     } else {
-      const k = P.sk, a = q.acts[k], at = flatIndex(i, k), total = flatCount();
+      const k = P.sk, a = q.acts[k], first = i === 0 && k === 0, last = i === n - 1 && k === q.acts.length - 1;
       title = `<span class="dot ${actDot(a)}"></span>${actLabel(a.a)}`;
-      tools = `<button data-op="actup" ${at === 0 ? "disabled" : ""} title="${esc(t("map.act.up"))} (Alt+↑)">${ic("up")}</button><button data-op="actdown" ${at === total - 1 ? "disabled" : ""} title="${esc(t("map.act.down"))} (Alt+↓)">${ic("down")}</button>` +
+      tools = `<button data-op="actup" ${first ? "disabled" : ""} title="${esc(t("map.act.up"))} (Alt+↑)">${ic("up")}</button><button data-op="actdown" ${last ? "disabled" : ""} title="${esc(t("map.act.down"))} (Alt+↓)">${ic("down")}</button>` +
         `<button data-op="dup" title="${esc(t("map.act.dup"))}">${t("map.act.dup")}</button><button data-op="delact" class="danger" title="${esc(t("map.act.delete"))}">${ic("trash")}</button>`;
       if (isServo(a)) {
         const ms = SV.moveMs(a.sv), custom = a.ms > 0, old = !servoT();
@@ -1068,10 +1085,8 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     el.innerHTML = `<div class="ihead">${title}<span class="grow"></span>${tools}</div><div class="ibody" data-i="${i}" data-k="${P.sk}">${body}</div>`;
   }
 
-  // Actions in run order across points: (i, k) <-> one index. Moving an action
-  // past its point's drive puts it at the end of the point before (and back).
-  const flatCount = () => plan.pts.reduce((s, q) => s + q.acts.length, 0);
-  const flatIndex = (i, k) => plan.pts.slice(0, i).reduce((s, q) => s + q.acts.length, 0) + k;
+  // Moving actions in run order: past its point's drive, an action goes to the end
+  // of the point before (and back).
   function moveAct(i, k, ti, tk) {           // to before action tk of point ti (tk may be acts.length)
     if (!plan.pts[i]?.acts[k] || !plan.pts[ti]) return;
     if (ti === i && (tk === k || tk === k + 1)) return;
@@ -1112,18 +1127,19 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     if (op === "ins") { P.ins = { i, k }; renderSide(); return; }
     if (op === "inscancel") { P.ins = null; renderSide(); return; }
     if (op === "hide") { edit(); if (q.hide) delete q.hide; else q.hide = true; changed(); return; }
-    if (op === "delact") {
-      const kk = e.target.closest(".insp") || e.target.closest("[data-el=insp]") ? P.sk : k;
-      if (kk < 0) return;
-      edit(); q.acts.splice(kk, 1); P.sk = -1; P.ins = null; changed(); return;
+    if (op === "delact") {                   // the row's own delete button
+      if (k < 0) return;
+      edit(); q.acts.splice(k, 1);
+      if (P.wp === i && P.sk >= k) P.sk = P.sk === k ? -1 : P.sk - 1;
+      P.ins = null; changed(); return;
     }
     if (op || ["INPUT", "SELECT", "OPTION", "LABEL"].includes(e.target.tagName)) return;
     pick(i, k);
   };
   $("steps").addEventListener("click", sideClick);
   $("steps").addEventListener("keydown", e => {
-    const host = e.target.closest(".step, .grp"); if (!host || typing()) return;
-    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(+host.dataset.i, +host.dataset.k); }
+    const host = e.target; if (!host.matches?.(".step, .grp")) return;   // a button in the row handles its own keys
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); pick(+host.dataset.i, +host.dataset.k); }
   });
 
   // drag and drop of action rows (mouse; touch uses the inspector's arrows)
