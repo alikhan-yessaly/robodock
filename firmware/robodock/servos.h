@@ -78,6 +78,8 @@ namespace Servos {
   /// Any other command to that servo ends the sweep where it is.
   void sweepTo(int s, int angle, unsigned ms);
   void tick();                  ///< advance running sweeps (cheap when none run)
+  void sweepToPos(int s, int p, unsigned ms);   ///< sweep to position p; at() is p once there
+  void stopSweeps();            ///< end every sweep where it is
   uint8_t at(int s);            ///< position last commanded, NONE after goAngle
   int angle(int s);             ///< angle last commanded
   int findRole(uint8_t r);      ///< servo with role r, -1 if none

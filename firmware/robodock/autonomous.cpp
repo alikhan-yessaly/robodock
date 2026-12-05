@@ -19,7 +19,6 @@ static bool          stopped = false;
 
 bool Auto::shouldStop() {
   Watchdog::kick();               // every wait/drive loop comes through here
-  Servos::tick();                 // so servo sweeps (S_SERVO F_SWEEP) run here too
   if (stopped) return true;
   Gamepad::update();
   Odom::update();
@@ -45,6 +44,7 @@ bool Auto::shouldStop() {
     stopped = true;
   }
   if (stopped) Robot::stopAll();
+  else Servos::tick();            // servo sweeps (S_SERVO F_SWEEP) run from every wait/drive loop
   return stopped;
 }
 
@@ -70,6 +70,7 @@ static bool waitMs(unsigned long ms) {
     if (Auto::shouldStop()) return false;
     delay(5);
   }
+  Servos::tick();                 // a sweep timed to end with this wait lands on its target
   return true;
 }
 
@@ -434,12 +435,14 @@ void Auto::followPath(const PathStep* steps, int n) {
         break;
       }
       case S_SERVO: {
-        unsigned long ms = p.speed ? p.speed * 20UL : (unsigned long)Servos::moveMs(p.a);
+        const uint8_t tu = (uint8_t)p.speed;   // servo time, 20 ms units (int8_t field, read unsigned)
+        unsigned long ms = tu ? tu * 20UL : (unsigned long)Servos::moveMs(p.a);
         if (!noWait) flowStop();
         Arm::cancelGrab();
-        int ang = p.flags & F_ANGLE ? p.b : Servos::posAngle(p.a, p.b);
-        if (p.flags & F_SWEEP) Servos::sweepTo(p.a, ang, ms);   // tick() runs it from shouldStop()
-        else if (p.flags & F_ANGLE) Servos::goAngle(p.a, p.b);
+        if (p.flags & F_SWEEP) {         // tick() runs it from shouldStop()
+          if (p.flags & F_ANGLE) Servos::sweepTo(p.a, p.b, ms);
+          else Servos::sweepToPos(p.a, p.b, ms);   // a deleted position: nothing, like go()
+        } else if (p.flags & F_ANGLE) Servos::goAngle(p.a, p.b);
         else Servos::go(p.a, p.b);
         if (noWait) { if (millis() + ms > servoUntil) servoUntil = millis() + ms; }
         else STEP(waitMs(ms));
@@ -459,6 +462,7 @@ void Auto::followPath(const PathStep* steps, int n) {
   flowStop();
   long left = (long)(servoUntil - millis());   // let a last no-wait servo move finish
   if (servoUntil && left > 0) waitMs(left);
+  if (!stopped) Servos::tick();    // finish a sweep that ended between ticks
 }
 
 #include "paths.h"   // built-in path routines: PATH_ROUTINES

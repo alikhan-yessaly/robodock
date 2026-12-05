@@ -27,6 +27,7 @@ bool Robot::init() {
 
 void Robot::stopAll() {
   Drive::stop();
+  Servos::stopSweeps();          // a stopped run must not finish a slow servo move later
 }
 
 // ===========================================================================
