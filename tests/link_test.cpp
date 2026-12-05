@@ -163,7 +163,7 @@ static void vectors() {
   for (int i = 0; i < 10; i++) s.line[i] = (uint8_t)(255 - i);
   s.padLx = 128; s.padLy = 0; s.padRx = 255; s.padRy = 127; s.padButtons = 0x0402;
   s.distMm = 0xFFFF; s.color[0] = 10; s.color[1] = -20; s.color[2] = 300; s.color[3] = 0; s.colorId = -1;
-  s.servoDeg[0] = 90; s.servoDeg[3] = 180; s.guardsFired = 0x81; s.loopUs = 4321; s.rxErrors = 2;
+  s.servoDeg[0] = 90; s.servoDeg[3] = 180; s.guardsFired = 0x81; s.loopUs = 4321; s.rxErrors = 2; s.driveTask = TS_RUNNING; s.driveTaskSeq = 77;
   printHex(frame(T_STATE, 17, &s, sizeof s));
   Cmd c{};
   c.driveMode = D_SYNC; c.driveL = -100; c.driveR = 100; c.motorMask = 0x0C; c.power[2] = 42; c.power[3] = -42;

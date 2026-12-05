@@ -59,6 +59,7 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(s["servo_deg"], [90, 0, 0, 180])
         self.assertEqual((s["guards_fired"], s["loop_us"], s["rx_errors"]), (0x81, 4321, 2))
         self.assertEqual(L.fault_names(s["faults"]), ["i2c"])
+        self.assertEqual((s["drive_task"], s["drive_task_seq"]), (L.TS_RUNNING, 77))
         c = L.unpack_cmd(cm.payload)
         self.assertEqual((cm.type, cm.seq), (L.T_CMD, 255))
         self.assertEqual(c, {"drive_mode": L.D_SYNC, "drive_l": -100, "drive_r": 100, "motor_mask": 0x0C,

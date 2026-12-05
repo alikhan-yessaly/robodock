@@ -62,6 +62,8 @@ static uint8_t lastDriveMode = 0xFF;
 static int8_t lastDriveL = 0, lastDriveR = 0;
 static uint32_t lastDriveSentMs = 0;
 static int8_t lastPower[4] = {0, 0, 0, 0};
+static uint8_t taskState = rdl::TS_IDLE, taskSeq = 0;
+static uint32_t taskStartMs = 0;
 static bool oledDirty = true;
 static char oledRows[4][22] = {"Robodock io", "", "", ""};
 
@@ -97,6 +99,7 @@ static void stopAll(bool brake) {
   }
   lastDriveMode = brake ? rdl::D_BRAKE : rdl::D_COAST;
   lastDriveL = lastDriveR = 0;
+  if (taskState == rdl::TS_RUNNING) taskState = rdl::TS_CANCELLED;
 }
 
 static void beginSensors() {
@@ -175,7 +178,12 @@ static void readFast() {
     if (stmCall(mmL.GetEncoderDegrees(drive.right, d))) st.encDeg[drive.right - 1] = d;
     double r, p, y;
     if (stmCall(mmL.GetIMUEuler(r, p, y))) st.yawCdeg = (int16_t)lround(y * 100);
+    // the motor chip needs a moment to register a new task before it reports it busy
+    if (taskState == rdl::TS_RUNNING && millis() - taskStartMs >= 10 && MiniR4.DriveDC.isPrevTaskDone())
+      taskState = rdl::TS_DONE;
   }
+  st.driveTask = taskState;
+  st.driveTaskSeq = taskSeq;
   if (ports.line) {
     if (MiniR4.I2C1.MXLineTracer.getAllSensors(st.line)) st.present |= rdl::P_LINE;
     else st.present &= ~rdl::P_LINE;
@@ -264,6 +272,7 @@ static void applyCmd(uint32_t nowMs) {
   bool refresh = nowMs - lastDriveSentMs >= 200;
   if (cmd.driveMode != rdl::D_KEEP && driveReady &&
       (cmd.driveMode != lastDriveMode || cmd.driveL != lastDriveL || cmd.driveR != lastDriveR || refresh)) {
+    if (taskState == rdl::TS_RUNNING) taskState = rdl::TS_CANCELLED;   // a direct drive command ends the task
     switch (cmd.driveMode) {
       case rdl::D_COAST: MiniR4.DriveDC.Move(0, 0); MiniR4.DriveDC.brake(false); break;
       case rdl::D_BRAKE: MiniR4.DriveDC.Move(0, 0); MiniR4.DriveDC.brake(true); break;
@@ -380,6 +389,30 @@ static void handleReq(LinkPort* from, uint8_t seq, const uint8_t* p, size_t n) {
       ok(stmOk && mmL.SetServoPulseRange(a[0], lo, hi) == MMLower::RESULT::OK);
       break;
     }
+    case rdl::OP_DRIVE_TASK: {
+      if (!need(sizeof(rdl::DriveTask))) return;
+      rdl::DriveTask t; memcpy(&t, a, sizeof t);
+      if (!stmOk || !driveReady) { answer(from, seq, op, rdl::S_FAILED); return; }
+      if (t.zeroImu) mmL.SetIMUToZero();
+      bool br = t.brake != 0;
+      uint8_t r = 0xFF;
+      switch (t.kind) {
+        case rdl::K_GYRO_DEGS: r = MiniR4.DriveDC.MoveGyroDegs(t.a, t.b, t.amount, br, true); break;
+        case rdl::K_GYRO_TIME: r = MiniR4.DriveDC.MoveGyroTime(t.a, t.b, t.amount / 1000.0f, br, true); break;
+        case rdl::K_TURN_GYRO: r = MiniR4.DriveDC.TurnGyro(t.a, t.b, t.mode, br, true); break;
+        case rdl::K_DEGS:      r = MiniR4.DriveDC.MoveDegs(t.a, t.b, t.amount, br, true); break;
+        case rdl::K_SYNC_DEGS: r = MiniR4.DriveDC.MoveSyncDegs(t.a, t.b, t.amount, br, true); break;
+        default: answer(from, seq, op, rdl::S_BAD_ARGS); return;
+      }
+      if (r != 0) { taskState = rdl::TS_FAILED; taskSeq = seq; ok(false); return; }
+      taskState = rdl::TS_RUNNING; taskSeq = seq;
+      taskStartMs = millis();
+      lastDriveMode = rdl::D_KEEP;   // the task owns the drive pair now
+      ok(true); break;
+    }
+    case rdl::OP_DRIVE_RESET:
+      ok(stmOk && driveReady && MiniR4.DriveDC.resetCounter() == 0);
+      break;
     default: answer(from, seq, op, rdl::S_UNKNOWN_OP); break;
   }
 }

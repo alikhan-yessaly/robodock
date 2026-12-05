@@ -84,7 +84,10 @@ struct State {
   uint8_t  guardsFired;   // guard bits that fired since the last CMD_CLEAR_GUARDS
   uint16_t loopUs;        // how long the last cycle's work took
   uint16_t rxErrors;      // bad frames received, total (wraps)
+  uint8_t  driveTask;     // TaskState of the last OP_DRIVE_TASK
+  uint8_t  driveTaskSeq;  // REQ seq of that task, so the brain knows which one ended
 };
+enum TaskState : uint8_t { TS_IDLE = 0, TS_RUNNING = 1, TS_DONE = 2, TS_CANCELLED = 3, TS_FAILED = 4 };
 
 // ---- CMD ------------------------------------------------------------------
 enum DriveMode : uint8_t {
@@ -125,7 +128,9 @@ enum Op : uint8_t {
   OP_BUZZ        = 10,  // hz (u16), ms (u16)
   OP_LED         = 11,  // index (1..2), r, g, b
   OP_SERVO_RANGE = 12,  // servo (1..4), minUs (u16), maxUs (u16)
-  OP_STM32_RAW   = 13,  // pass a raw MMLower call through (debug)
+  OP_STM32_RAW   = 13,  // reserved
+  OP_DRIVE_TASK  = 14,  // DriveTask: a closed-loop move run by the motor chip; STATE.driveTask follows it
+  OP_DRIVE_RESET = 15,  // (none): zero the drive pair's counter (DriveDC.resetCounter)
 };
 enum Status : uint8_t { S_OK = 0, S_BAD_ARGS = 1, S_FAILED = 2, S_UNKNOWN_OP = 3, S_BUSY = 4 };
 
@@ -134,6 +139,23 @@ struct DriveSetup {
   uint8_t  revLeft, revRight;    // 0/1
   uint16_t ppr;                  // encoder pulses per rev (TT: 545, LEGO: 360)
   uint16_t maxRpm;               // TT: 200, LEGO: 300
+};
+// Closed-loop moves the motor chip runs by itself (MatrixMiniR4 DriveDC, async).
+// A CMD with a driveMode other than D_KEEP cancels a running task.
+enum TaskKind : uint8_t {
+  K_GYRO_DEGS = 1,   // MoveGyroDegs(a = power, b = target yaw, amount = degrees)
+  K_GYRO_TIME = 2,   // MoveGyroTime(a = power, b = target yaw, amount = ms)
+  K_TURN_GYRO = 3,   // TurnGyro(a = power, b = target yaw, mode: 0 one wheel, 1 both)
+  K_DEGS      = 4,   // MoveDegs(a = left, b = right, amount = degrees)
+  K_SYNC_DEGS = 5,   // MoveSyncDegs(a = left, b = right, amount = degrees)
+};
+struct DriveTask {
+  uint8_t  kind;      // TaskKind
+  int16_t  a, b;
+  uint16_t amount;
+  uint8_t  brake;     // 1 = brake at the end, 0 = coast
+  uint8_t  mode;      // K_TURN_GYRO only
+  uint8_t  zeroImu;   // 1 = zero the IMU yaw first (targets are then relative to here)
 };
 enum PidKind : uint8_t { PID_SYNC = 0, PID_MOVE = 1, PID_TURN = 2 };
 struct PidSet { uint8_t kind; float kp, ki, kd; };
@@ -177,7 +199,7 @@ struct Evt { uint8_t kind, a, b; uint32_t tUs; };
 static_assert(sizeof(Hello) <= MAX_PAYLOAD, "Hello too big");
 static_assert(sizeof(State) <= MAX_PAYLOAD, "State too big");
 static_assert(sizeof(Cmd)   <= MAX_PAYLOAD, "Cmd too big");
-static_assert(sizeof(State) == 66, "State layout changed: bump VERSION and the Python twin");
+static_assert(sizeof(State) == 68, "State layout changed: bump VERSION and the Python twin");
 static_assert(sizeof(Cmd)   == 19, "Cmd layout changed: bump VERSION and the Python twin");
 
 constexpr uint16_t WATCHDOG_MS = 100;   // RA4M1 stops the motors this long after the last CMD
