@@ -19,6 +19,7 @@ static bool          stopped = false;
 
 bool Auto::shouldStop() {
   Watchdog::kick();               // every wait/drive loop comes through here
+  Servos::tick();                 // so servo sweeps (S_SERVO F_SWEEP) run here too
   if (stopped) return true;
   Gamepad::update();
   Odom::update();
@@ -433,10 +434,12 @@ void Auto::followPath(const PathStep* steps, int n) {
         break;
       }
       case S_SERVO: {
-        unsigned long ms = Servos::moveMs(p.a);
+        unsigned long ms = p.speed ? p.speed * 20UL : (unsigned long)Servos::moveMs(p.a);
         if (!noWait) flowStop();
         Arm::cancelGrab();
-        if (p.flags & F_ANGLE) Servos::goAngle(p.a, p.b);
+        int ang = p.flags & F_ANGLE ? p.b : Servos::posAngle(p.a, p.b);
+        if (p.flags & F_SWEEP) Servos::sweepTo(p.a, ang, ms);   // tick() runs it from shouldStop()
+        else if (p.flags & F_ANGLE) Servos::goAngle(p.a, p.b);
         else Servos::go(p.a, p.b);
         if (noWait) { if (millis() + ms > servoUntil) servoUntil = millis() + ms; }
         else STEP(waitMs(ms));

@@ -182,8 +182,15 @@ the program was activated, x forward, y left.
 
 Flags: 1 drive backwards, 2 don't wait for the servo (it moves while the robot
 drives on), 4 flow (don't stop at the end of this move; an arc follows),
-8 angle (a servo step's `b` is an angle, not a position).
+8 angle (a servo step's `b` is an angle, not a position), 16 sweep (a servo
+step moves the servo gradually over its time instead of at full speed).
 `speed` caps the drive power for moves, arcs and `until`; 0 uses `drive_speed`.
+For a servo step `speed` is its time in 20 ms units (1..255 = 20 ms..5.1 s);
+0 uses the servo's move time (`ms` in `/servos`). The robot waits that long
+after the servo step (flag 2: it doesn't), or sweeps over it (flag 16). The
+servo sends no position back, so this is a set time, not "until it arrives".
+Robots that list `servot` in `slots.ops` know this; older ones ignore the
+time and flag 16 (full-speed move, setup time).
 
 **until** (op 6) drives straight on the held heading, like a move, until a
 sensor condition holds or `a` mm have been driven, whichever comes first; then
@@ -229,8 +236,8 @@ without it the path is drawn from that browser's current start.
   "servos": {"n":4, "positions":6, "name":8, "roles":["none","gripper","arm"],
              "role_pos":{"gripper":["OPEN","CLOSED"],"arm":["UP","DOWN","DIP","ASCEND"]}},
   "slots": {"n":8, "steps":40, "name":15,
-            "ops":["move","servo","grab","wait","face","arc","until","follow","tpow","pose","macro"],
-            "flags":{"rev":1,"nowait":2,"flow":4,"angle":8},
+            "ops":["move","servo","grab","wait","face","arc","until","follow","tpow","pose","macro","servot"],
+            "flags":{"rev":1,"nowait":2,"flow":4,"angle":8,"sweep":16},
             "until":["dist","color","line","junction"]},
   "binds": {"buttons":["select",...], "fixed":{"triangle":"activate","circle":"estop"},
             "actions":["none","servo_go","servo_toggle","grab",...],
