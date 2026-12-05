@@ -1,0 +1,82 @@
+// Host tests for firmware/io/core.h: servo ramps, guards, watchdog, schedule.
+#include "../firmware/io/core.h"
+#include <cstdio>
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
+
+static void testRamps() {
+  io::Ramps r;
+  CHECK(r.step(0.01f) == 0);                      // nothing commanded: nothing sent
+  uint8_t deg[4] = {0, 0, 120, 0}, rate[4] = {0, 0, 25, 0};   // servo 3: 100 deg/s
+  r.set(0x04, deg, rate);
+  CHECK(r.step(0.01f) == 0x04);                   // first command: sent once at its angle
+  CHECK(r.angle(2) == 120);
+  CHECK(r.step(0.01f) == 0);
+  deg[2] = 20;
+  r.set(0x04, deg, rate);
+  int steps = 0;
+  while (r.angle(2) != 20 && steps < 1000) { r.step(0.01f); steps++; }
+  CHECK(steps >= 99 && steps <= 101);             // 100 degrees at 100 deg/s = 1 s
+  rate[2] = 0; deg[2] = 180;
+  r.set(0x04, deg, rate);
+  r.step(0.01f);
+  CHECK(r.angle(2) == 180);                       // rate 0 jumps
+  deg[2] = 250; r.set(0x04, deg, rate); r.step(0.01f);
+  CHECK(r.angle(2) == 180);                       // clamped
+}
+
+static void testGuards() {
+  rdl::State s{};
+  s.present = rdl::P_LINE | rdl::P_DIST;
+  for (auto& v : s.line) v = 90;
+  s.distMm = 500;
+  io::Guards g;
+  rdl::Guard any{0, rdl::G_LINE_ANY, 0, rdl::G_BELOW, 40, 1};
+  rdl::Guard near{3, rdl::G_DIST, 0, rdl::G_BELOW, 150, 0};
+  g.define(any); g.define(near);
+  bool stop;
+  CHECK(g.check(0x09, s, stop) == 0 && !stop);
+  s.line[7] = 30;
+  CHECK(g.check(0x00, s, stop) == 0);             // not armed: nothing
+  CHECK(g.check(0x09, s, stop) == 0x01 && stop);
+  CHECK(g.check(0x09, s, stop) == 0);             // latched: fires once
+  CHECK(g.fired == 0x01);
+  s.distMm = 100;
+  CHECK(g.check(0x09, s, stop) == 0x08 && !stop); // near guard does not stop
+  s.present = 0;
+  g.fired = 0;
+  CHECK(g.check(0x09, s, stop) == 0);             // sensors gone: guards don't fire
+  rdl::Guard btn{5, rdl::G_BUTTON, rdl::B_UP, rdl::G_ABOVE, 0, 1};
+  g.define(btn);
+  s.buttons = rdl::B_UP;
+  CHECK(g.check(0x20, s, stop) == 0x20 && stop);
+}
+
+static void testWatchdog() {
+  io::Watchdog w;
+  CHECK(!w.trip(100000));                          // never fed: never trips
+  w.feed(1000);
+  CHECK(!w.trip(1099));
+  CHECK(w.trip(1100));
+  CHECK(!w.trip(1200));                            // once
+  w.feed(1300);
+  CHECK(!w.trip(1350));
+  CHECK(w.trip(1400));
+  w.feed(0xFFFFFFF0u);                             // millis() wrap
+  CHECK(!w.trip(0x00000010u));
+  CHECK(w.trip(0x00000060u));
+}
+
+static void testSchedule() {
+  int counts[10] = {0};
+  for (uint32_t c = 0; c < 100; c++) counts[io::slowSlot(c)]++;
+  for (int i = 0; i < 10; i++) CHECK(counts[i] == 10);
+}
+
+int main() {
+  testRamps(); testGuards(); testWatchdog(); testSchedule();
+  if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
+  std::printf("io_core_test: all passed\n");
+  return 0;
+}

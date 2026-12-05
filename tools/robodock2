@@ -20,7 +20,6 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import rdlink as L  # noqa: E402
 
 SKETCHES = {"io": "firmware/io", "brain": "firmware/brain"}
-SHARED_LIB = "firmware/shared/RobodockLink"
 
 
 def run(cmd, **kw):
@@ -31,12 +30,9 @@ def run(cmd, **kw):
 def build(target):
     out = os.path.join(ROOT, "build", target)
     os.makedirs(out, exist_ok=True)
-    extra = []
-    if target == "io":
-        # the RA4M1 image is embedded into the brain (M3); export a plain .bin
-        pass
-    r = run(["arduino-cli", "compile", "--profile", target, "--library", os.path.join(ROOT, SHARED_LIB),
-             "--output-dir", out, "--warnings", "default", *extra, os.path.join(ROOT, SKETCHES[target])])
+    # the shared link library comes in through the profile (libraries: - dir:)
+    r = run(["arduino-cli", "compile", "--profile", target, "--output-dir", out, "--warnings", "default",
+             os.path.join(ROOT, SKETCHES[target])])
     if r.returncode:
         sys.exit(f"build {target} failed")
     return out

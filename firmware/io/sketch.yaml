@@ -1,5 +1,5 @@
 # RA4M1 I/O middleman firmware (Robodock v2). Build: tools/robodock2 build io
-#   arduino-cli compile --profile io --library firmware/shared/RobodockLink firmware/io
+#   arduino-cli compile --profile io firmware/io
 profiles:
   io:
     fqbn: arduino:renesas_uno:unor4wifi
@@ -7,4 +7,5 @@ profiles:
       - platform: arduino:renesas_uno (1.6.0)
     libraries:
       - MatrixMiniR4 (1.2.6)
+      - dir: ../shared/RobodockLink
 default_profile: io
