@@ -34,6 +34,6 @@ namespace Store {
   uint8_t* scratch();
   extern bool scratchHeld;
 
-  template <class T> void get(int addr, T& v) { read(addr, &v, sizeof v); }
-  template <class T> bool put(int addr, const T& v) { return write(addr, &v, sizeof v); }
+  template <class T> void get(int addr, T& v) { Store::read(addr, &v, sizeof v); }
+  template <class T> bool put(int addr, const T& v) { return Store::write(addr, &v, sizeof v); }
 }
