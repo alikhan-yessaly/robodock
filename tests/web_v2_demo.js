@@ -1,7 +1,7 @@
-// Smoke test of web-v2 against the demo robot: python3 -m http.server 8790 (repo root), then node tests/web_v2_demo.js
+// Smoke test of web-v2 against the demo robot: node tests/web_v2_demo.js
 const { chromium } = require('playwright');
 (async () => {
-  const b = await chromium.launch(); const p = await b.newPage();
+  const srv = await require('./serve.js')(require('path').resolve(__dirname, '..'), 8790); const b = await chromium.launch(); const p = await b.newPage();
   const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => m.type()==='error' && errs.push(m.text()));
   await p.goto(process.env.URL || 'http://localhost:8790/web-v2/index.html');
   await p.click('#demo'); await p.waitForTimeout(1500);
@@ -31,5 +31,5 @@ const { chromium } = require('playwright');
   await p.click('[data-flip=cal_mot_l]'); await p.waitForTimeout(600); console.log('flips:', await p.textContent('#su-flips'));
   await p.screenshot({path:'/tmp/v2.png'});
   console.log('errors:', errs);
-  await b.close();
+  await b.close(); srv.close();
 })();

@@ -1,7 +1,7 @@
-// Field page smoke test against the demo robot: python3 -m http.server 8790 (repo root), then node tests/web_v2_field.js
+// Field page smoke test against the demo robot: node tests/web_v2_field.js
 const { chromium } = require('playwright');
 (async () => {
-  const b = await chromium.launch(); const p = await b.newPage({viewport:{width:1400,height:900}});
+  const srv = await require('./serve.js')(require('path').resolve(__dirname, '..'), 8790); const b = await chromium.launch(); const p = await b.newPage({viewport:{width:1400,height:900}});
   const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => m.type()==='error' && errs.push(m.text()));
   await p.goto('http://localhost:8790/web-v2/field.html'); await p.waitForTimeout(800);
   await p.click('#demo'); await p.waitForTimeout(1500);
@@ -14,5 +14,5 @@ const { chromium } = require('playwright');
   await p.click('#run'); await p.waitForTimeout(800);
   console.log('out:', await p.textContent('#out'));
   await p.screenshot({path:'/tmp/field.png'});
-  console.log('errors:', errs); await b.close();
+  console.log('errors:', errs); await b.close(); srv.close();
 })();
