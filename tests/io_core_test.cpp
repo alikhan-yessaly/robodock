@@ -91,6 +91,35 @@ static void testEncAcc() {
   CHECK(e.feed(90000) == 25);
 }
 
+static void testYaw() {
+  io::YawFilter f;
+  uint32_t t = 0;
+  CHECK(f.feed(1000, t) == 1000);                        // first read primes
+  // slow turn: 0.5 deg per 20 ms read, all accepted
+  for (int i = 1; i <= 40; i++) CHECK(f.feed(1000 + 50 * i, t += 20) == 1000 + 50 * i);
+  // a lone 0 and a lone spike: ignored
+  CHECK(f.feed(0, t += 20) == 3000);
+  CHECK(f.feed(3050, t += 20) == 3050);
+  CHECK(f.feed(-12345, t += 20) == 3050);
+  CHECK(f.feed(3100, t += 20) == 3100);
+  CHECK(f.glitches == 2);
+  // across the +-180 wrap
+  f.feed(17900, t += 1000); CHECK(f.feed(-17950, t += 20) == -17950);
+  // out of range: never taken
+  CHECK(f.feed(40000, t += 20) == -17950);
+  // a real jump that stays: taken after 3 agreeing reads
+  f.feed(9000, t += 20); f.feed(9010, t += 20); CHECK(f.feed(9020, t += 20) == 9020);
+  // zeroed: an old reading, then 0, both taken at once; later a lone spike is filtered again
+  f.zeroed(t += 20);
+  CHECK(f.feed(9030, t += 20) == 9030);
+  CHECK(f.feed(0, t += 20) == 0);
+  t += 200;
+  CHECK(f.feed(20, t += 20) == 20);
+  CHECK(f.feed(15000, t += 20) == 20);
+  // a fast spin (400 deg/s) is followed, not filtered
+  for (int i = 0; i < 20; i++) { int32_t want = io::YawFilter::diff(20 + 800 * (i + 1), 0); CHECK(f.feed(want, t += 20) == want); }
+}
+
 static void testSched() {
   // 3 reads: fast (20 ms, 4 ms), slow (1000 ms, 3 ms), mid (50 ms, 3 ms); 7 ms budget per 10 ms cycle
   io::ReadSched<3> r;
@@ -115,7 +144,7 @@ static void testSched() {
 }
 
 int main() {
-  testRamps(); testGuards(); testWatchdog(); testSchedule(); testEncAcc(); testSched();
+  testRamps(); testGuards(); testWatchdog(); testSchedule(); testEncAcc(); testYaw(); testSched();
   if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
   std::printf("io_core_test: all passed\n");
   return 0;

@@ -119,6 +119,7 @@ static bool stmLive() {
   return true;
 }
 
+static io::YawFilter yawF;   // IMU yaw without the odd garbled read
 static io::EncAcc enc[4];   // raw motor-chip counters -> counters that never jump
 static void readEnc(uint8_t port) {
   int32_t d = 0;
@@ -247,7 +248,7 @@ static void readOne(uint8_t r) {
       if (stmLive()) { readEnc(drive.left); readEnc(drive.right); }
       break;
     case R_YAW:
-      if (stmLive()) { double ro, pi, y; if (stmCall(mmL.GetIMUEuler(ro, pi, y))) st.yawCdeg = (int16_t)lround(y * 100); }
+      if (stmLive()) { double ro, pi, y; if (stmCall(mmL.GetIMUEuler(ro, pi, y)) && y == y) st.yawCdeg = yawF.feed(lround(y * 100), millis()); }
       break;
     case R_TASK:
       // the motor chip needs a moment to register a new task before it reports it busy
@@ -417,7 +418,7 @@ static void handleReq(LinkPort* from, uint8_t seq, const uint8_t* p, size_t n) {
       }
       ok(good); break;
     }
-    case rdl::OP_IMU_ZERO: ok(stmOk && mmL.SetIMUToZero() == MMLower::RESULT::OK); break;
+    case rdl::OP_IMU_ZERO: yawF.zeroed(millis()); ok(stmOk && mmL.SetIMUToZero() == MMLower::RESULT::OK); break;
     case rdl::OP_PID: {
       if (!need(sizeof(rdl::PidSet))) return;
       rdl::PidSet s; memcpy(&s, a, sizeof s);
@@ -475,7 +476,7 @@ static void handleReq(LinkPort* from, uint8_t seq, const uint8_t* p, size_t n) {
       if (!need(sizeof(rdl::DriveTask))) return;
       rdl::DriveTask t; memcpy(&t, a, sizeof t);
       if (!stmOk || !driveReady) { answer(from, seq, op, rdl::S_FAILED); return; }
-      if (t.zeroImu) mmL.SetIMUToZero();
+      if (t.zeroImu) { yawF.zeroed(millis()); mmL.SetIMUToZero(); }
       bool br = t.brake != 0;
       uint8_t r = 0xFF;
       switch (t.kind) {

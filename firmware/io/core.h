@@ -136,6 +136,49 @@ struct EncAcc {
   }
 };
 
+// ---- yaw filter ---------------------------------------------------------------------
+// The motor chip's IMU yaw comes over a 57600-baud software serial; now and then a
+// read parses wrong (a 0, or a value far off) though the call says OK. A reading
+// is accepted when it is within what the robot can turn since the last accepted
+// one (MAX_RATE deg/s plus a margin, wrap-aware); a far reading is only taken
+// once CONFIRM reads in a row agree with it (a real jump, e.g. after a reset not
+// announced with zeroed()). zeroed(): the chip was just told to zero its yaw, so
+// readings are taken as they are for a moment. Values in 1/100 degree, -18000..18000.
+struct YawFilter {
+  static constexpr int32_t MAX_RATE_CDEG_PER_MS = 60;   // 600 deg/s: faster than the robot can spin
+  static constexpr int32_t MARGIN_CDEG = 300, AGREE_CDEG = 300;
+  static constexpr uint8_t CONFIRM = 3;
+  int16_t out = 0;
+  int32_t held = 0;
+  uint32_t lastMs = 0, freeUntil = 0;
+  uint8_t heldCount = 0;
+  bool primed = false, free = false;
+  uint16_t glitches = 0;
+  static int32_t diff(int32_t a, int32_t b) {          // a - b, wrapped to -18000..18000
+    int32_t d = (a - b) % 36000;
+    if (d > 18000) d -= 36000;
+    if (d < -18000) d += 36000;
+    return d;
+  }
+  // the chip may still report the old yaw for a read or two: take anything for 150 ms
+  void zeroed(uint32_t nowMs) { free = true; freeUntil = nowMs + 150; heldCount = 0; }
+  int16_t feed(int32_t raw, uint32_t nowMs) {
+    if (raw < -18000 || raw > 18000) { glitches++; return out; }   // can't be a yaw at all
+    if (free && (int32_t)(nowMs - freeUntil) >= 0) free = false;
+    if (!primed || free) { out = (int16_t)raw; lastMs = nowMs; primed = true; heldCount = 0; return out; }
+    int32_t d = diff(raw, out); if (d < 0) d = -d;
+    uint32_t dt = nowMs - lastMs; if (dt > 1000) dt = 1000;
+    if (d <= MARGIN_CDEG + MAX_RATE_CDEG_PER_MS * (int32_t)dt) {
+      out = (int16_t)raw; lastMs = nowMs; heldCount = 0; return out;
+    }
+    int32_t dh = diff(raw, held); if (dh < 0) dh = -dh;
+    if (heldCount && dh <= AGREE_CDEG) {
+      if (++heldCount >= CONFIRM) { out = (int16_t)raw; lastMs = nowMs; heldCount = 0; }
+    } else { held = raw; heldCount = 1; glitches++; }
+    return out;
+  }
+};
+
 // ---- read scheduler -------------------------------------------------------------------
 // Each read has a period; every 10 ms cycle runs the most overdue reads that fit
 // a time budget (the motor-chip link costs ~2-5 ms a call, and a call that times
