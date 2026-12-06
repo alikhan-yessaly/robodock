@@ -112,14 +112,25 @@ function updatePage(box) {
     if (c.id === "brain" && FW.isFlashImage(b) && b.length > 0x200000) return toast("This is a whole-flash backup. To put it back, use Go back to the original firmware.", true);
     files[c.id] = b; from[c.id] = "file"; draw();
   }
+  // wait until the robot is back and logged in with a fresh hello (after a restart)
+  async function backOnline(before, ms) {
+    for (const t = Date.now() + ms; Date.now() < t; await sleep(300)) if (online() && R.hello && R.hello !== before) return true;
+    return false;
+  }
+  const verOf = c => c.id === "brain" ? (R.hello?.ver || R.hello?.fw) : R.hello?.io;
   async function update(c) {
     if (!await ask("Update the " + c.name + "?", c.id === "brain" ? "The robot restarts at the end and the app reconnects." : "The motors stop for about 10 seconds while the io board is written.", "Update")) return;
     run.run(async () => {
       RB.setStreamHz(0);
+      const before = R.hello, was = verOf(c);
       try {
         if (kind === "demo") {
           run.step("Sending the firmware…");
           for (let i = 0; i <= 20; i++) { run.pct(i, 20); await sleep(80); }
+          if (c.id === "brain") {   // act out the restart: the link drops and comes back
+            run.step("The robot restarts with the new firmware. Reconnecting…");
+            R.link.onDrop?.(); await sleep(1200); await R.link.onBack?.();
+          }
           return run.done("Done. The demo robot runs the new firmware.");
         }
         const img = files[c.id];
@@ -127,9 +138,16 @@ function updatePage(box) {
           run.step("Sending the firmware over Bluetooth…");
           const r = await FW.otaBle(R.link, img, c.id, run.pct, run.log);
           run.log(r);
-          run.step(c.id === "io" ? "Checking the io board…" : "The robot restarts with the new firmware…");
-          await sleep(c.id === "io" ? 3000 : 6000);
-          return run.done("Done. The robot runs the new firmware.");
+          if (c.id === "io") {
+            run.step("Checking the io board…");
+            await sleep(3000);
+            try { R.hello = { ...R.hello, ...await RB.json("/hello") }; } catch (e) { /* the version shows after the next connect */ }
+          } else {
+            // the robot restarts: the Bluetooth link drops and the app reconnects by itself
+            run.step("The robot restarts with the new firmware. Reconnecting…");
+            if (!await backOnline(before, 60000)) throw new Error("The firmware was sent, but the robot didn't come back within a minute. Switch it off and on, then connect again.");
+          }
+          return finish(c, was);
         }
         // USB: the app lets go of the port, the write uses it, then the app takes it back
         const port = R.link.port;
@@ -151,10 +169,19 @@ function updatePage(box) {
           await sleep(6000);
         }
         run.step("Connecting again…");
-        await RB.connect("usb", port);
-        run.done("Done. The robot runs the new firmware.");
+        // after a restart the browser may hand out a new port object for the same board
+        for (const t = Date.now() + 20000; !online() && Date.now() < t; await sleep(1000)) {
+          try { await RB.connect("usb", await FW.knownEspPort() || port); } catch (e) { run.log("not back yet: " + (e.message || e)); }
+        }
+        if (!online()) throw new Error("The firmware was written, but the robot didn't come back over USB. Unplug the cable, plug it back in, and connect again.");
+        finish(c, was);
       } finally { RB.setStreamHz(10); }
     });
+  }
+  function finish(c, was) {
+    const now = verOf(c);
+    draw();
+    run.done(now ? (now !== was ? "Done. The " + c.name + " now runs " + now + "." : "Done. The " + c.name + " runs " + now + " (the same version as before).") : "Done. The robot runs the new firmware.");
   }
   box.append(rows, run.el, needChrome());
   draw();
