@@ -78,7 +78,7 @@ export class DemoRobot extends V02 {
     const s = this.status(), p = this.p, t = (Date.now() - this.t0) / 1000;
     return { t: s.ms, st: s.state, x: Math.round(p.x), y: Math.round(p.y), h: +p.h.toFixed(1), sl: 0,
       el: Math.round(p.el), er: Math.round(p.er), yaw: +(-p.h).toFixed(1), gz: 0, pl: p.pl, pr: p.pr, m: p.m,
-      v: s.batt, pad: [0, Math.round(40 * Math.sin(t)), 0, 0], b: 0, d: Math.round(300 + 200 * Math.sin(t / 2)), c: -1,
+      v: s.batt, pad: [0, Math.round(40 * Math.sin(t)), 0, 0], b: 0, pa: 1, d: Math.round(300 + 200 * Math.sin(t / 2)), c: -1,
       le: s.lerr, lj: 0, sv: s.servos.map(v => v[1]), f: 0, lr: 98, lu: 5700,
       ...(this.matchT0 ? { mt: Date.now() - this.matchT0 } : {}), ...(s.low ? { low: 1 } : {}) };
   }

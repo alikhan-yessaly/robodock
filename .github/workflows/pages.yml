@@ -1,15 +1,16 @@
-# Publishes the website (web/) to this repository's GitHub Pages, with the
-# firmware the site's installer flashes:
-#   firmware/latest.bin, firmware/<version>.bin, firmware/manifest.json
-# The firmware comes from the newest GitHub Release. If there is none yet (a new
-# fork), it is built from this commit. Pages serves files to any site (CORS),
-# Release downloads don't, which is why the installer reads from Pages.
+# Publishes the website to this repository's GitHub Pages:
+#   /            -> the Robodock v2 app (web-v2/app/), with its firmware in web-v2/fw/
+#   /v1/         -> the old v1 site as it was last published (V1_REF), with v1 firmware
+#   /firmware/   -> v1 firmware manifest, kept where older v1 sites look for it
+# v2 firmware comes from the newest v2.* GitHub Release; if there is none yet (a new
+# fork), it is built from this commit. Arduino's stock ESP32 firmware (for "Back to
+# stock") is downloaded and checksum-checked by tools/robodock2 web-fw.
 # One-time setup in a fork: Settings > Pages > Source: GitHub Actions.
 name: robodock pages
 on:
   push:
     branches: [main]
-    paths: ["web/**", "firmware/**", "tools/robodock", ".github/workflows/pages.yml"]
+    paths: ["web/**", "web-v2/**", "firmware/**", "tools/**", ".github/workflows/pages.yml"]
   release:
     types: [published]
   workflow_run:                # a release made by release.yml (its token can't trigger this directly)
@@ -23,6 +24,9 @@ permissions:
 concurrency:
   group: pages
   cancel-in-progress: true
+env:
+  V1_REF: 6f8d452            # last v1 site (main before v2)
+  V1_FW: v0.2.0-beta.9       # its firmware release
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -30,52 +34,55 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Firmware from the newest release
+      - name: v2 firmware from the newest v2 release
         id: rel
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p site-fw
-          # newest release, betas (pre-releases) included: `gh release view` alone skips them
-          if tag=$(gh release list --limit 1 --exclude-drafts --json tagName -q '.[0].tagName' 2>/dev/null) && [ -n "$tag" ]; then
-            gh release download "$tag" -p robodock.bin -p manifest.json -D site-fw
+          mkdir -p web-v2/fw
+          tag=$(gh release list --limit 50 --exclude-drafts --json tagName -q '[.[].tagName | select(startswith("v2"))][0]' 2>/dev/null || true)
+          if [ -n "$tag" ]; then
+            gh release download "$tag" -p '*.bin' -p manifest.json -D web-v2/fw
             echo "found=1" >> "$GITHUB_OUTPUT"
           else
             echo "found=0" >> "$GITHUB_OUTPUT"
           fi
       - uses: arduino/setup-arduino-cli@v2
         if: steps.rel.outputs.found == '0'
-      - name: No release yet - build this commit
+      - name: No v2 release yet - build this commit
         if: steps.rel.outputs.found == '0'
         run: |
-          arduino-cli core update-index
-          python3 tools/robodock build
-          cp build/robodock.bin site-fw/robodock.bin
-          python3 - <<'PY'
-          import hashlib, json, os, re, subprocess
-          src = open("firmware/robodock/config.h").read()
-          proto = int(re.search(r"#define PROTO_VERSION\s+(\d+)", src).group(1))
-          data = open("site-fw/robodock.bin", "rb").read()
-          ver = subprocess.run(["git", "describe", "--tags", "--always"], capture_output=True, text=True).stdout.strip()
-          json.dump({"version": ver, "proto": proto, "commit": os.environ["GITHUB_SHA"],
-                     "repo": os.environ["GITHUB_REPOSITORY"], "size": len(data),
-                     "sha256": hashlib.sha256(data).hexdigest(), "file": "robodock.bin"},
-                    open("site-fw/manifest.json", "w"), indent=1)
-          PY
+          arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          tools/robodock2 build all
+          tools/robodock2 web-fw
+      - name: Arduino's stock ESP32 firmware
+        run: tools/robodock2 stock-fw
       - name: Assemble the site
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          rm -rf _site && cp -r web _site
-          rm -rf _site/firmware && mkdir -p _site/firmware
+          rm -rf _site && mkdir -p _site
+          cp -r web _site/web
+          cp -r web-v2 _site/web-v2
+          rm -f _site/web-v2/fw/.gitignore
+          ls -la _site/web-v2/fw
+          # the old v1 site, exactly as last published, with its firmware
+          mkdir -p _site/v1 v1fw
+          mkdir -p v1tmp && git archive "$V1_REF" web | tar -x -C v1tmp
+          cp -r v1tmp/web/. _site/v1/
+          gh release download "$V1_FW" -p robodock.bin -p manifest.json -D v1fw
           python3 - <<'PY'
-          import json, re, shutil
-          m = json.load(open("site-fw/manifest.json"))
+          import json, re, shutil, os
+          m = json.load(open("v1fw/manifest.json"))
           ver = re.sub(r"[^\w.-]", "_", m["version"])
-          shutil.copy("site-fw/robodock.bin", "_site/firmware/latest.bin")
-          shutil.copy("site-fw/robodock.bin", f"_site/firmware/{ver}.bin")
-          m["file"] = "latest.bin"
-          json.dump(m, open("_site/firmware/manifest.json", "w"), indent=1)
-          print(m)
+          for d in ("_site/v1/firmware", "_site/firmware"):
+              os.makedirs(d, exist_ok=True)
+              shutil.copy("v1fw/robodock.bin", f"{d}/latest.bin")
+              shutil.copy("v1fw/robodock.bin", f"{d}/{ver}.bin")
+              json.dump(dict(m, file="latest.bin"), open(f"{d}/manifest.json", "w"), indent=1)
           PY
+          cp web-v2/root.html _site/index.html
+          touch _site/.nojekyll
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

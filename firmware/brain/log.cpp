@@ -3,7 +3,7 @@
 LogOut Log;
 
 namespace {
-  const unsigned long RING = 512;    // the site polls often; 512 B holds a boot's worth
+  const unsigned long RING = 16384;  // ESP32: a whole match of log lines (the RA4M1 build had 512 B)
   char ring[RING];
   unsigned long total = 0;   // bytes ever written
 }

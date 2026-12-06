@@ -1,6 +1,8 @@
-# A tag like v0.1.0 (or v0.2.0-beta.1, marked pre-release) makes a GitHub Release with the firmware, its SHA-256 and
-# manifest.json (what the website's flasher reads). No secrets needed: the
-# built-in token is enough, so this works the same in a fork.
+# A tag makes a GitHub Release with the firmware (pre-release when the tag has a "-", e.g. v2.0.0-beta.1).
+#   v2.*  Robodock v2: the ESP32 brain (bootloader, partitions, boot_app0, app) and the RA4M1 io,
+#         plus SHA256SUMS and manifest.json. The Pages site (pages.yml) serves these to the app.
+#   v0.*  the old v1 firmware (firmware/robodock), as before.
+# No secrets needed: the built-in token is enough, so this works the same in a fork.
 name: robodock release
 on:
   push:
@@ -15,33 +17,45 @@ jobs:
         with:
           fetch-depth: 0
       - uses: arduino/setup-arduino-cli@v2
-      - name: Board index (the build installs the versions sketch.yaml pins)
-        run: arduino-cli core update-index
-      - name: Build
-        run: python3 tools/robodock build
-      - name: Checksum and manifest
+      - name: Board index
+        run: arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+      - name: Build v2 (brain + io)
+        if: startsWith(github.ref_name, 'v2')
         run: |
-          cd build
+          tools/robodock2 build io
+          tools/robodock2 build brain --version "${GITHUB_REF_NAME#v}"
+          tools/robodock2 web-fw
+          mkdir -p out
+          cp web-v2/fw/brain.ino.bootloader.bin web-v2/fw/brain.ino.partitions.bin web-v2/fw/boot_app0.bin \
+             web-v2/fw/brain.ino.bin web-v2/fw/io.ino.bin out/
+          cd out
+          sha256sum *.bin > SHA256SUMS
+          python3 - <<'PY'
+          import hashlib, json, os, re
+          proto = int(re.search(r"#define PROTO_VERSION\s+(\d+)", open("../firmware/brain/config.h").read()).group(1))
+          files = {n: {"size": os.path.getsize(n), "sha256": hashlib.sha256(open(n, "rb").read()).hexdigest()}
+                   for n in sorted(os.listdir(".")) if n.endswith(".bin")}
+          json.dump({"version": os.environ["GITHUB_REF_NAME"], "proto": proto, "commit": os.environ["GITHUB_SHA"],
+                     "repo": os.environ["GITHUB_REPOSITORY"], "files": files}, open("manifest.json", "w"), indent=1)
+          PY
+      - name: Build v1
+        if: "!startsWith(github.ref_name, 'v2')"
+        run: |
+          python3 tools/robodock build
+          mkdir -p out && cp build/robodock.bin out/ && cd out
           sha256sum robodock.bin > robodock.bin.sha256
           python3 - <<'PY'
           import hashlib, json, os, re
-          src = open("../firmware/robodock/config.h").read()
-          proto = int(re.search(r"#define PROTO_VERSION\s+(\d+)", src).group(1))
+          proto = int(re.search(r"#define PROTO_VERSION\s+(\d+)", open("../firmware/robodock/config.h").read()).group(1))
           data = open("robodock.bin", "rb").read()
-          json.dump({
-              "version": os.environ["GITHUB_REF_NAME"],
-              "proto": proto,
-              "commit": os.environ["GITHUB_SHA"],
-              "repo": os.environ["GITHUB_REPOSITORY"],
-              "size": len(data),
-              "sha256": hashlib.sha256(data).hexdigest(),
-              "file": "robodock.bin",
-          }, open("manifest.json", "w"), indent=1)
+          json.dump({"version": os.environ["GITHUB_REF_NAME"], "proto": proto, "commit": os.environ["GITHUB_SHA"],
+                     "repo": os.environ["GITHUB_REPOSITORY"], "size": len(data),
+                     "sha256": hashlib.sha256(data).hexdigest(), "file": "robodock.bin"}, open("manifest.json", "w"), indent=1)
           PY
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" build/robodock.bin build/robodock.bin.sha256 build/manifest.json \
-            --title "robodock $GITHUB_REF_NAME" --generate-notes \
-            $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease)   # v0.2.0-beta.1: a pre-release
+          gh release create "$GITHUB_REF_NAME" out/* \
+            --title "Robodock $GITHUB_REF_NAME" --generate-notes \
+            $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease)

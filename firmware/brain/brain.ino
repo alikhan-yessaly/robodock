@@ -182,7 +182,8 @@ static void statusJson(Net::Out& o) {
   o.raw(",\"build\":");  o.str(BUILD_ID);
   o.raw(",\"batt\":");   o.flt(UI::battery(), 2);
   o.raw(",\"low\":");    o.boolean(battLow());      // below the batt_warn setting
-  o.raw(",\"pad\":");    o.boolean(Gamepad::connected());
+  o.raw(",\"pad\":");    o.boolean(Gamepad::live());
+  o.raw(",\"rcv\":");    o.boolean(Gamepad::connected());
   o.raw(",\"btns\":");   o.num(Gamepad::buttons());   // held MJ5 buttons, bit = button
   o.raw(",\"stuck\":"); o.num(Gamepad::ignored());   // bits ignored until released (see docs/protocol.md)
   o.raw(",\"macro\":");  o.num(Binds::macroRunning());
@@ -273,6 +274,7 @@ static void streamJson(Net::Out& o) {
   o.raw("],\"v\":"); o.flt(s.battMv / 1000.0f, 2);
   o.raw(",\"pad\":["); o.num(Gamepad::lx()); o.ch(','); o.num(Gamepad::ly()); o.ch(',');
   o.num(Gamepad::rx()); o.ch(','); o.num(Gamepad::ry()); o.raw("],\"b\":"); o.num(Gamepad::buttons());
+  o.raw(",\"pa\":"); o.num(Gamepad::live() ? 1 : Gamepad::connected() ? 0 : -1);
   o.raw(",\"d\":"); o.num(Ports::hasDist && Sensors::laserOk() ? Sensors::distanceMm() : -1);
   o.raw(",\"c\":"); o.num(Ports::hasColor && Sensors::colorOk() ? Sensors::colorId() : -1);
   if (Line::ok() && Line::read()) {
@@ -715,7 +717,7 @@ void loop() {
                    : Auto::isManual(autoIndex) ? String("Manual drive")
                    : Auto::isNoAuto(autoIndex) ? String("Match, no auto")
                                                : "Auto: " + String(Auto::name(autoIndex)),
-                   Gamepad::connected() ? "Pad OK  \x1e=start" : "Pad NOT connected", l4);
+                   Gamepad::live() ? "Pad OK  \x1e=start" : Gamepad::connected() ? "Pad off? touch it" : "No pad receiver", l4);
         }
       }
       break;

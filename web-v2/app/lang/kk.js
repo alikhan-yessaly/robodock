@@ -200,6 +200,7 @@ export default {
     "New firmware from this site": "Осы сайттағы жаңа микробағдарлама",
     "Your file": "Сіздің файлыңыз",
     "No firmware file on this site": "Бұл сайтта микробағдарлама файлы жоқ",
+    "Robot still on Robodock v1? Put Robodock on it above, or keep using": "Робот әлі Robodock v1-де ме? Robodock-ты жоғарыда орнатыңыз немесе", "the old app (v1)": "ескі қолданбаны (v1) пайдаланыңыз",
     "Update Robodock": "Robodock-ты жаңарту",
     "Put Robodock on a new board": "Robodock-ты жаңа платаға орнату",
     "Go back to the original firmware": "Зауыттық микробағдарламаға қайту",

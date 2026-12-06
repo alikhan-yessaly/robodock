@@ -185,7 +185,7 @@ namespace {
       String u = arg(query, "until");      // fixed end, so a Bluetooth window regenerates identically
       Log.range(from, to);
       if (u.length()) to = min(to, strtoul(u.c_str(), nullptr, 10));
-      if (to - from > 700) to = from + 700;  // fits one Bluetooth reply buffer
+      if (to - from > 4000) to = from + 4000;  // fits one Bluetooth reply buffer
       head(c, 200, "text/plain");
       c.num((long)to);
       c.ch('\n');
@@ -670,7 +670,10 @@ void Net::begin(StatusFn fn, StatusFn pfn, StatusFn dfn, bool radio) {
 void Net::poll() {
   pollSerial();                            // USB: every loop, every state
   { char l[rdl::MAX_PAYLOAD + 1];          // io log lines, between replies (never inside one)
-    while (Io::takeLog(l, sizeof l)) { Serial.print("[io] "); Serial.println(l); } }
+    while (Io::takeLog(l, sizeof l)) {   // the 5 s profile stays on USB; the rest also goes to /log
+      if (!strncmp(l, "prof", 4)) { Serial.print("[io] "); Serial.println(l); }
+      else { Log.print("[io] "); Log.println(l); }
+    } }
   if (streamDue(usbStream)) { SerialOut o; o.raw("@@S "); streamFn(o); o.ch('\n'); }
   if (bleOn) pollBle();                    // Bluetooth runs in its own task: cheap, also while a program runs
   if (bridgePending && sent >= total) {

@@ -4,6 +4,26 @@ Open firmware and a browser app for the **MATRIX Mission Go!** robot kit
 (MA321: Arduino UNO R4 WiFi on a MATRIX Mini R4, MJ5 controller), made for the
 LOM 2027 Undersea Core Contest.
 
+## Robodock v2 (beta)
+
+**App:** https://alikhan-yessaly.github.io/robodock/ (try it with the demo robot)
+
+v2 moves the robot's logic to the board's ESP32-S3 (the "brain": Bluetooth, paths,
+settings, storage) and makes the RA4M1 an io board (motors, sensors, servos,
+reflexes). The app is new: a live robot home, a full-screen path editor with zoom,
+Drive, Match, Guided Setup (5 steps), Servos, Shape, Settings, Firmware (update over
+Bluetooth or USB, first install with no jumpers, back to Arduino's stock firmware),
+Diagnostics, and a build guide for the LOM 2027 demo robot. English, Russian, Kazakh.
+
+- Firmware: `firmware/brain`, `firmware/io`, `firmware/shared`; build with `tools/robodock2 build all`.
+- App: `web-v2/app/`; reference: [docs/v2.md](docs/v2.md).
+- A `v2.*` tag builds both firmwares into a GitHub Release; Pages serves them to the app.
+
+The old v1 app stays at https://alikhan-yessaly.github.io/robodock/v1/. The rest of
+this page describes v1 (`firmware/robodock`, `web/`).
+
+## Robodock v1
+
 - **Install from the browser**: Chrome or Edge flashes the robot over USB. No
   Arduino IDE needed.
 - **Set up over Bluetooth**: ports, motor / encoder / gyro directions, wheel
@@ -17,7 +37,7 @@ LOM 2027 Undersea Core Contest.
 - **Fork-friendly**: push to build, tag to release, and Pages hosts your own site
   and flasher. No secrets needed.
 
-**Site:** https://alikhan-yessaly.github.io/robodock/ (Demo mode works without a robot)
+**v1 site:** https://alikhan-yessaly.github.io/robodock/v1/ (Demo mode works without a robot)
 
 ## Docs
 

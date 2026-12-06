@@ -2,12 +2,13 @@
 // steps as install.html and update.html (which stay as plain test tools).
 //   hidToLoader()      stock Arduino bridge -> ESP32 ROM loader (WebHID)
 //   esp(port)          esptool-js session on the ESP32's own USB port
-//   ioViaBridge(port)  RA4M1 io firmware through the brain's /bridge (SAM-BA)
+//   ioViaOta(port)     RA4M1 io firmware through the brain's /ota over USB (keeps a copy for self-repair)
+//   ioViaBridge(port)  the same through /bridge + SAM-BA (no self-repair copy; fallback)
 //   otaBle(link, ...)  wireless update of brain or io over the app's BLE link
 // Firmware files live in web-v2/fw/ (tools/robodock2 web-fw).
 import { SamBa } from "./samba.js";
 import { md5 } from "./md5.js";
-import { SVC } from "./link.js";
+import { SVC, UsbLink } from "./link.js";
 
 const FW = new URL("./fw/", import.meta.url).href;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -117,7 +118,37 @@ export async function esp(port, log = () => {}) {
   return me;
 }
 
-// 3. The io firmware through the brain: /bridge, then SAM-BA.
+// 3. The io firmware through the brain's /ota over USB (same path as a wireless
+// update): the brain writes it with the RA4M1 bootloader and keeps a copy, so it
+// can repair the io by itself at boot.
+export async function ioViaOta(port, image, progress, log = () => {}) {
+  await closeEsp();
+  const link = new UsbLink(port);
+  await link.open();
+  const req = async (path, ms = 5000) => {
+    const r = await link.req(path, ms);
+    if (r.code !== 200) throw new Error(`The robot refused the io update: ${r.code} ${r.body.trim()}`);
+    return r.body;
+  };
+  try {
+    await req(`/ota?begin=${image.length}&md5=${md5(image)}&target=io`, 15000);
+    const N = 160, hex = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
+    for (let off = 0; off < image.length; off += N) {
+      const st = JSON.parse(await req(`/ota?put=${off}&d=${hex(image.subarray(off, off + N))}`));
+      if (st.err) throw new Error("io update: " + st.err);
+      progress?.(Math.min(off + N, image.length), image.length);
+    }
+    log("sent; the brain is writing it to the io board (about 10 s)");
+    log((await req("/ota?end=1", 60000)).trim());
+  } catch (e) {
+    try { await link.req("/ota?abort=1"); } catch (_) {}
+    throw e;
+  } finally {
+    try { await link.close(); } catch (e) {}
+  }
+}
+
+// The io firmware through the brain: /bridge, then SAM-BA.
 export async function ioViaBridge(port, image, progress, log = () => {}) {
   await closeEsp();
   await port.open({ baudRate: 115200, bufferSize: 65536 });
