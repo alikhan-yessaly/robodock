@@ -25,6 +25,7 @@ namespace Io {
   // ---- latest STATE (a copy; safe from any task)
   rdl::State state();
   bool linked();                 // STATE in the last 100 ms
+  bool takeLog(char* out, size_t cap);   // next LOG line from the io, for the USB console (loop task)
   uint32_t stateAgeMs();
   bool helloSeen();
   const char* ioFirmware();      // RA4M1 firmware name from HELLO, "" before it

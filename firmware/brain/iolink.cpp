@@ -18,6 +18,9 @@ namespace {
   rdl::Hello ioHello{};
   bool gotHello = false;
   rdl::Cmd want{};                // what the app asked for
+  const uint8_t LOG_LINES = 4;    // io LOG lines waiting for the loop task
+  char logRing[LOG_LINES][rdl::MAX_PAYLOAD + 1];
+  uint8_t logHead = 0, logTail = 0;
   uint8_t clearFlags = 0;         // one-shot flags for the next CMD
   uint32_t lastBeat = 0;
   uint8_t cmdSeq = 0, reqSeq = 0, lastSeq = 0;
@@ -59,7 +62,7 @@ namespace {
         rdl::State s;
         if (!dec.as(s)) return;
         taskENTER_CRITICAL(&mux);
-        latest = s; latestMs = millis(); states++;
+        latest = s; latestMs = millis() | 1; states++;
         taskEXIT_CRITICAL(&mux);
         sendCmd();                               // answer every STATE with a CMD
         break;
@@ -84,7 +87,9 @@ namespace {
         char line[rdl::MAX_PAYLOAD + 1];
         memcpy(line, dec.payload(), dec.len());
         line[dec.len()] = 0;
-        Serial.printf("[io] %s\n", line);       // goes to the USB console only
+        taskENTER_CRITICAL(&mux);              // printed by the loop task (Io::takeLog), never inside a reply
+        if ((uint8_t)(logHead - logTail) < LOG_LINES) { strlcpy(logRing[logHead % LOG_LINES], line, sizeof logRing[0]); logHead++; }
+        taskEXIT_CRITICAL(&mux);
         break;
       }
       case rdl::T_EVT:
@@ -144,7 +149,14 @@ rdl::State Io::state() {
   taskEXIT_CRITICAL(&mux);
   return s;
 }
-bool Io::linked() { return millis() - latestMs < 100; }
+bool Io::linked() { return latestMs && millis() - latestMs < 100; }   // 0 = no STATE yet
+bool Io::takeLog(char* out, size_t cap) {
+  bool got = false;
+  taskENTER_CRITICAL(&mux);
+  if (logTail != logHead) { strlcpy(out, logRing[logTail % LOG_LINES], cap); logTail++; got = true; }
+  taskEXIT_CRITICAL(&mux);
+  return got;
+}
 uint32_t Io::stateAgeMs() { return millis() - latestMs; }
 bool Io::helloSeen() { return gotHello; }
 const char* Io::ioFirmware() { return gotHello ? ioHello.fw : ""; }

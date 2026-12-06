@@ -1,5 +1,6 @@
 #include "ota.h"
 #include "iolink.h"
+#include "log.h"
 #include <Update.h>
 #include <LittleFS.h>
 #include <MD5Builder.h>
@@ -133,13 +134,13 @@ uint32_t Ota::ioKept() {
 bool Ota::repairIo(uint32_t waitMs) {
   for (uint32_t t0 = millis(); millis() - t0 < waitMs; delay(50))
     if (Io::linked() || Io::helloSeen()) return false;        // the io is fine
-  if (!ioKept()) { Serial.println("io silent, and no kept io image to repair it with"); return false; }
-  Serial.println("io silent: flashing the kept io image");
+  if (!ioKept()) { Log.println("io silent, and no kept io image to repair it with"); return false; }
+  Log.println("io silent: flashing the kept io image");
   File f = LittleFS.open(IO_KEEP, "r");
   char e[48] = "";
   bool ok = f && Io::flashIo(f, e, sizeof e);
   f.close();
-  Serial.println(ok ? "io repaired" : (String("io repair failed: ") + e).c_str());
+  Log.println(ok ? "io repaired" : (String("io repair failed: ") + e).c_str());
   return ok;
 }
 

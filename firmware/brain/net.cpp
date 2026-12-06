@@ -669,6 +669,8 @@ void Net::begin(StatusFn fn, StatusFn pfn, StatusFn dfn, bool radio) {
 
 void Net::poll() {
   pollSerial();                            // USB: every loop, every state
+  { char l[rdl::MAX_PAYLOAD + 1];          // io log lines, between replies (never inside one)
+    while (Io::takeLog(l, sizeof l)) { Serial.print("[io] "); Serial.println(l); } }
   if (streamDue(usbStream)) { SerialOut o; o.raw("@@S "); streamFn(o); o.ch('\n'); }
   if (bleOn) pollBle();                    // Bluetooth runs in its own task: cheap, also while a program runs
   if (bridgePending && sent >= total) {

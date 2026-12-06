@@ -192,7 +192,11 @@ def usb_req(p, line, timeout=5.0):
         if i >= 0 and b"\n@@E\n" in got[i:]:
             r = got[i:got.index(b"\n@@E\n", i)].decode(errors="replace")
             head, _, body = r.partition("\n")
-            return int(head.split()[1]), body
+            parts = head.split()
+            if len(parts) < 2 or not parts[1].isdigit():   # a console line got into the header: skip this one
+                got = got[i + 4:]
+                continue
+            return int(parts[1]), body
     raise TimeoutError("no reply to " + line[:60])
 
 
