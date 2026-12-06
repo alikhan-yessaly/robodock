@@ -316,6 +316,8 @@ def main():
     b.add_argument("--version", help="brain FW_VERSION, e.g. 2.0.0-alpha.2")
     b.set_defaults(fn=cmd_build)
     sub.add_parser("web-fw", help="copy built firmware (and Arduino's stock ESP32 firmware) into web-v2/fw/ for the app").set_defaults(fn=cmd_web_fw)
+    sub.add_parser("stock-fw", help="download Arduino's stock ESP32 firmware into web-v2/fw/ (checksum-checked)").set_defaults(
+        fn=lambda a: (os.makedirs(os.path.join(ROOT, "web-v2", "fw"), exist_ok=True), fetch_stock(os.path.join(ROOT, "web-v2", "fw"))))
     fi = sub.add_parser("flash-io", help="flash the RA4M1 through the brain's USB bridge")
     fi.add_argument("--image", help="io .bin (default build/io/io.ino.bin)")
     fi.set_defaults(fn=cmd_flash_io)

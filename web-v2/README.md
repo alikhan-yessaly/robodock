@@ -1,6 +1,6 @@
-# Robodock v2 alpha web app
+# Robodock v2 web app
 
-The v2 firmware (ESP32 brain + RA4M1 io) and its browser pages. Not published yet. `app/` is the new app; the other pages are plain test tools.
+The v2 firmware (ESP32 brain + RA4M1 io) and its browser pages. Published on GitHub Pages (pages.yml). `app/` is the new app; the other pages are plain test tools.
 
 Serve the repo root, then open the pages in Chrome (Web Bluetooth, Web Serial and WebHID need Chrome or Edge):
 
@@ -10,7 +10,7 @@ Serve the repo root, then open the pages in Chrome (Web Bluetooth, Web Serial an
 
 | Page | What it does |
 |---|---|
-| `app/` | **the new Robodock app** (in progress): live robot home with four doors (Paths, Drive, Match, Robot), the full-screen field editor, Guided Setup, servos, settings built from `/describe`, firmware and diagnostics. Try it with the demo robot. |
+| `app/` | **the Robodock app** (v2 beta, the site's front page): live robot home with four doors (Paths, Drive, Match, Robot), the full-screen field editor, Guided Setup, servos, settings built from `/describe`, firmware and diagnostics. Try it with the demo robot. |
 | `index.html` | the plain alpha test app: status, guided setup, settings, servos, paths, tests, log, raw requests. Has a demo robot. |
 | `field.html` | the field map and path editor; sends paths to a slot. |
 | `update.html` | wireless (BLE) update of the brain or the io firmware (developer tool; the app has the same under Robot › Firmware › Update Robodock, over BLE or USB). |

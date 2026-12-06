@@ -134,7 +134,7 @@
   #include "fw_version.h"     // tools/robodock2 build brain --version X
 #endif
 #ifndef FW_VERSION
-  #define FW_VERSION "2.0.0-alpha.1"   // brain firmware version (OLED at boot, /hello, /status)
+  #define FW_VERSION "2.0.0-beta.1"   // brain firmware version (OLED at boot, /hello, /status)
 #endif
 #ifndef BUILD_ID
   #define BUILD_ID __DATE__ " " __TIME__

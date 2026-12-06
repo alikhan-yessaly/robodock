@@ -64,6 +64,8 @@ function overview(box) {
     tile("#/robot/firmware/update", "upload", "Update Robodock", "For a robot that already runs Robodock. Over Bluetooth or the USB cable, under a minute. Settings, servos and paths stay."),
     tile("#/robot/firmware/install", "download", "Put Robodock on a new board", "For a MATRIX Mini R4 that still has its original firmware. USB cable and a computer, about 2 minutes, no jumpers."),
     tile("#/robot/firmware/stock", "rotL", "Go back to the original firmware", "Puts Arduino's own firmware back on the ESP32, so the board works like a normal UNO R4 WiFi in the Arduino IDE.")));
+  box.append(h("p", { class: "mut small" }, "Robot still on Robodock v1? Put Robodock on it above, or keep using ",
+    h("a", { href: new URL("../../v1/", location.href).href }, "the old app (v1)"), "."));
   return {};
 }
 
@@ -139,7 +141,7 @@ function updatePage(box) {
           await sleep(7000);
         } else {
           run.step("Writing the io board over USB…");
-          await FW.ioViaBridge(port, img, run.pct, run.log);
+          await FW.ioViaOta(port, img, run.pct, run.log);
           run.step("The robot restarts…");
           await sleep(6000);
         }
@@ -216,7 +218,7 @@ function installPage(box) {
       const img = await FW.siteFile("io.ino.bin");
       if (!img) throw new Error("This site has no io.ino.bin. Ask whoever runs it to add the firmware files.");
       run.step("Writing the io board…");
-      await FW.ioViaBridge(await FW.knownEspPort() || await FW.pickEspPort(), img, run.pct, run.log);
+      await FW.ioViaOta(await FW.knownEspPort() || await FW.pickEspPort(), img, run.pct, run.log);
       run.step("The robot restarts…");
       await sleep(5000);
       run.done("Done. Robodock is installed.");

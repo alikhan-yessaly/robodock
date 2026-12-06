@@ -232,6 +232,7 @@ export default {
     "New firmware from this site": "Новая прошивка с этого сайта",
     "Your file": "Ваш файл",
     "No firmware file on this site": "На этом сайте нет файла прошивки",
+    "Robot still on Robodock v1? Put Robodock on it above, or keep using": "Робот всё ещё на Robodock v1? Установите Robodock выше или пользуйтесь", "the old app (v1)": "старым приложением (v1)",
     "Update Robodock": "Обновить Robodock",
     "Put Robodock on a new board": "Установить Robodock на новую плату",
     "Go back to the original firmware": "Вернуть заводскую прошивку",
