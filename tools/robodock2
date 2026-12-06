@@ -59,6 +59,29 @@ def find_boot_app0(out):
     return c[0] if c else None
 
 
+# Arduino's own ESP32-S3 firmware for the UNO R4 WiFi (its USB bridge), from the
+# index the Arduino IDE's Firmware Updater uses (plugin_firmware_index.json).
+# A merged image: written at 0x0 in one piece. The app's "Go back to the
+# original firmware" uses it by default.
+STOCK = ("0.6.1", "https://downloads.arduino.cc/arduino-fwuploader/firmwares/ESP32-S3/0.6.1/ESP32-S3.bin",
+         "dd38cf282990cef5794cb7b7a585d416058db488dea6942af806295fb7fc6148")
+
+
+def fetch_stock(dst):
+    import hashlib, json, urllib.request
+    ver, url, sha = STOCK
+    out = os.path.join(dst, "stock-bridge.bin")
+    have = open(out, "rb").read() if os.path.exists(out) else b""
+    if hashlib.sha256(have).hexdigest() != sha:
+        print(f"  downloading Arduino's UNO R4 WiFi firmware {ver}")
+        have = urllib.request.urlopen(url, timeout=60).read()
+        if hashlib.sha256(have).hexdigest() != sha:
+            sys.exit("the downloaded stock firmware does not match its checksum")
+        open(out, "wb").write(have)
+    json.dump({"version": ver, "sha256": sha, "url": url}, open(os.path.join(dst, "stock-bridge.json"), "w"))
+    print(f"  {'stock-bridge.bin':28} {len(have):8} bytes (Arduino {ver})")
+
+
 def cmd_web_fw(a):
     """Copy the built firmware next to web-v2/install.html and update.html (web-v2/fw/, not tracked)."""
     dst = os.path.join(ROOT, "web-v2", "fw")
@@ -71,6 +94,7 @@ def cmd_web_fw(a):
             sys.exit("missing " + src + " (run: robodock2 build all)")
         shutil.copyfile(src, os.path.join(dst, n))
         print(f"  {n:28} {os.path.getsize(src):8} bytes")
+    fetch_stock(dst)
     print("copied to", dst)
 
 
@@ -278,7 +302,7 @@ def main():
     b.add_argument("target", choices=["io", "brain", "all"])
     b.add_argument("--version", help="brain FW_VERSION, e.g. 2.0.0-alpha.2")
     b.set_defaults(fn=cmd_build)
-    sub.add_parser("web-fw", help="copy built firmware into web-v2/fw/ for install.html").set_defaults(fn=cmd_web_fw)
+    sub.add_parser("web-fw", help="copy built firmware (and Arduino's stock ESP32 firmware) into web-v2/fw/ for the app").set_defaults(fn=cmd_web_fw)
     fi = sub.add_parser("flash-io", help="flash the RA4M1 through the brain's USB bridge")
     fi.add_argument("--image", help="io .bin (default build/io/io.ino.bin)")
     fi.set_defaults(fn=cmd_flash_io)

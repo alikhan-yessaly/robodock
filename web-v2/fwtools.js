@@ -18,6 +18,20 @@ export const can = { hid: !!navigator.hid, serial: !!navigator.serial };
 export async function siteFile(name) {
   try { const r = await fetch(FW + name, { cache: "no-cache" }); return r.ok ? new Uint8Array(await r.arrayBuffer()) : null; } catch (e) { return null; }
 }
+// Arduino's original ESP32 firmware (the UNO R4 WiFi USB bridge), shipped
+// with the site as fw/stock-bridge.bin + .json { version, sha256, url }
+// (tools/robodock2 web-fw downloads it from Arduino). null if missing or damaged.
+export async function stockFirmware() {
+  const data = await siteFile("stock-bridge.bin");
+  if (!isFlashImage(data)) return null;
+  let meta = {};
+  try { meta = await (await fetch(FW + "stock-bridge.json", { cache: "no-cache" })).json(); } catch (e) { /* version unknown */ }
+  if (meta.sha256 && crypto.subtle) {
+    const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", data))].map(b => b.toString(16).padStart(2, "0")).join("");
+    if (hex !== meta.sha256.toLowerCase()) return null;
+  }
+  return { data, version: meta.version || "" };
+}
 // what an ESP32 app image says about itself (esp_app_desc_t), or null
 export function appInfo(img) {
   if (!img || img[0] !== 0xE9 || img.length < 0xA0) return null;

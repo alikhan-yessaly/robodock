@@ -292,6 +292,12 @@ export default {
     "Teaches the sensor what black and white look like on your mat. Do it on the real field, in its light.": "Датчикке алаңыңыздағы қара мен ақтың қандай екенін үйретеді. Нағыз алаңда, оның жарығында жасаңыз.",
     "Slide the robot by hand so the sensor passes over the black line and the white mat a few times, then press Finish.": "Датчик қара сызық пен ақ алаң үстінен бірнеше рет өтетіндей роботты қолмен жылжытып, «Аяқтау» басыңыз.",
     "Start runs the program exactly like a match: autonomous, then the driver period with the MJ5. Put the robot on its start spot first.": "«Бастау» бағдарламаны матчтағыдай іске қосады: автономия, содан кейін MJ5-пен жүргізуші кезеңі. Алдымен роботты бастау орнына қойыңыз.",
+    
+    "Use another copy instead": "Басқа көшірмені алу",
+    "Arduino's original firmware": "Arduino-ның зауыттық микробағдарламасы",
+    "Comes with this site": "Осы сайтпен бірге келеді",
+    "This site has no copy of the original firmware. Pick the file the installer downloaded.": "Бұл сайтта зауыттық микробағдарламаның көшірмесі жоқ. Орнатқыш жүктеп алған файлды таңдаңыз.",
+    "2. Put the original firmware back": "2. Зауыттық микробағдарламаны қайтарыңыз",
     "Language": "Тіл",
 
     // параметрлер
@@ -326,6 +332,10 @@ export default {
     "The robot must be on its READY screen.": "Робот READY экранында болуы керек.", "mm": "мм", "ms": "мс",
   },
   patterns: [
+    ["Writes Arduino's original firmware ?(.*), which comes with this site\\. Nothing to download or pick\\.", "Arduino-ның зауыттық микробағдарламасы $1 жазылады, ол осы сайтпен бірге келеді. Ештеңе жүктеудің не таңдаудың керегі жоқ."],
+    ["Writes the copy saved when Robodock was installed, (.+)\\.", "Robodock орнатылғанда сақталған көшірме жазылады, $1."],
+    ["Writes (.+)\\.", "$1 жазылады."],
+    ["Arduino's original firmware (.+)", "Arduino-ның зауыттық микробағдарламасы $1"],
     ["Update the (.+)\\?", "Жаңарту: $1?"],
     ["(\\d+) KB", "$1 КБ"],
     ["built (.+)", "жиналған: $1"],

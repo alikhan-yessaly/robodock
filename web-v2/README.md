@@ -25,7 +25,7 @@ Serve the repo root, then open the pages in Chrome (Web Bluetooth, Web Serial an
 
 ## Going back to stock
 
-In the app: Robot › Firmware › Go back to the original firmware. It writes the 8 MB backup the installer saved (the app's installer also keeps a copy in the browser's IndexedDB), or Arduino's UNOR4-WIFI-S3 .bin, at 0x0 over the ESP32's USB, then restarts it. By hand:
+In the app: Robot › Firmware › Go back to the original firmware. By default it writes Arduino's own ESP32 firmware (UNO R4 WiFi bridge 0.6.1, a merged image at 0x0) that `robodock2 web-fw` downloads into `fw/stock-bridge.bin` from Arduino's firmware index, checked by SHA-256. It can also write the 8 MB backup the installer saved (the app's installer also keeps a copy in the browser's IndexedDB), or Arduino's UNOR4-WIFI-S3 .bin, at 0x0 over the ESP32's USB, then restarts it. By hand:
 
     esptool --chip esp32s3 write-flash 0 esp32s3-stock-....bin
 

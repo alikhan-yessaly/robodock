@@ -235,14 +235,19 @@ function stockPage(box) {
       h("li", {}, "The RA4M1 keeps the Robodock io program until you upload any sketch to it from the Arduino IDE."),
       h("li", {}, "You need Chrome or Edge on a computer and the USB cable.")), needChrome());
   const run = runner();
-  let pick = null;
+  let pick = null, site = null;
   const opts = h("div", { class: "col", style: { gap: "8px" } });
+  const chosen = h("p", { class: "mut" });
+  const others = h("details", { class: "adv" }, h("summary", {}, "Use another copy instead"), opts);
   const option = (id, title, sub, onpick) => h("label", { class: "fwopt" + (pick?.id === id ? " on" : "") },
     h("input", { type: "radio", name: "fwsrc", checked: pick?.id === id, onchange: onpick }), h("span", { class: "col" }, h("b", {}, title), h("span", { class: "mut small" }, sub)));
   async function draw() {
     const list = await FW.backups.list().catch(() => []);
+    if (!pick && site) pick = { id: "site", kind: "site", data: site.data };
     if (!pick && list[0]) pick = { id: list[0].id, kind: "kept", meta: list[0] };
     opts.replaceChildren(
+      site ? option("site", "Arduino's original firmware" + (site.version ? " " + site.version : ""), "Comes with this site · " + kb(site.data.length),
+        () => { pick = { id: "site", kind: "site", data: site.data }; draw(); }) : null,
       ...list.map(b => option(b.id, "Saved when Robodock was installed, " + when(b.at), (b.mac ? "Board " + b.mac + " · " : "") + kb(b.size) + " · kept in this browser",
         () => { pick = { id: b.id, kind: "kept", meta: b }; draw(); })),
       option("file", pick?.kind === "file" ? pick.name : "A file on this computer", pick?.kind === "file" ? kb(pick.data.length) : "The original-firmware .bin the installer saved, or Arduino's UNOR4-WIFI-S3 .bin from its firmware updater",
@@ -253,7 +258,11 @@ function stockPage(box) {
           if (!FW.isFlashImage(d)) { toast("This file is not a whole ESP32 firmware image.", true); draw(); return; }
           pick = { id: "file", kind: "file", name: f.name, data: d }; draw();
         }));
-    if (!list.length) opts.prepend(h("p", { class: "hint" }, "No saved original firmware in this browser. Pick the file the installer downloaded."));
+    chosen.textContent = pick?.kind === "site" ? "Writes Arduino's original firmware" + (site.version ? " " + site.version : "") + ", which comes with this site. Nothing to download or pick."
+      : pick?.kind === "kept" ? "Writes the copy saved when Robodock was installed, " + when(pick.meta.at) + "."
+      : pick?.kind === "file" ? "Writes " + pick.name + "."
+      : "This site has no copy of the original firmware. Pick the file the installer downloaded.";
+    others.open = !pick || pick.kind === "file";
   }
   const goBtn = h("button", { class: "danger", disabled: !FW.can.serial, onclick: () => start() }, icon("rotL"), "Put the original firmware back");
   async function start() {
@@ -275,8 +284,9 @@ function stockPage(box) {
   }
   box.append(h("section", { class: "card col" }, h("h2", {}, "1. Keep your robot's settings (optional)"),
       online() ? h("div", {}, h("button", { onclick: backup }, icon("download"), "Download a backup")) : h("p", { class: "hint" }, "Connect the robot to download a backup of its settings, servos, buttons and paths.")),
-    h("section", { class: "card col" }, h("h2", {}, "2. Pick the original firmware"), opts),
-    h("section", { class: "card col" }, h("h2", {}, "3. Put it back"), h("p", { class: "mut" }, "Plug in the USB cable. If the browser asks for a port, pick “USB JTAG/serial debug unit”."), h("div", {}, goBtn), run.el));
+    h("section", { class: "card col" }, h("h2", {}, "2. Put the original firmware back"), chosen,
+      h("p", { class: "mut" }, "Plug in the USB cable. If the browser asks for a port, pick “USB JTAG/serial debug unit”."), h("div", {}, goBtn), run.el, others));
   draw();
+  FW.stockFirmware().then(x => { if (x) { site = x; if (!pick || pick.kind === "kept") pick = null; draw(); } });
   return {};
 }
