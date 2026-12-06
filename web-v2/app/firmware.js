@@ -177,7 +177,9 @@ function installPage(box) {
         i === 1 && i === st.at ? h("label", { class: "chk small" }, keep, "Save the original firmware first (recommended: you need it to go back)") : null,
         i === st.at ? h("div", { class: "row" }, h("button", { class: "primary", disabled: !FW.can.serial, onclick: () => go(i) }, i === 0 ? "Open the board" : i === 1 ? "Save and write the brain" : "Write the io board"),
           s.skip ? h("button", { class: "quiet", onclick: () => { st.at = 1; draw(); } }, "Skip") : null) : null,
-        i === st.at && s.skip ? h("span", { class: "hint" }, s.skip) : null))));
+        i === st.at && s.skip ? h("span", { class: "hint" }, s.skip) : null,
+        i === 1 && i === st.at ? h("p", { class: "msg warn small" }, "No “USB JTAG/serial debug unit” in the list after about 10 seconds? Unplug the USB cable, plug it back in, and start again from step 1. ",
+          h("button", { class: "quiet", onclick: () => { st.at = 0; draw(); } }, "Back to step 1")) : null))));
     if (st.at === 3) list.append(h("section", { class: "card col" }, h("h2", {}, "Robodock is on the board"),
       h("p", { class: "mut" }, "The robot restarts by itself. Connect to it, then go through Guided setup."),
       h("div", { class: "row" }, h("button", { class: "primary", onclick: () => doConnect("usb") }, icon("usb"), "Connect over USB"),
@@ -188,7 +190,7 @@ function installPage(box) {
     if (i === 0) {
       run.step("Opening the board…");
       await FW.hidToLoader();
-      run.done("The board is ready for writing.");
+      run.done("The board is ready for writing. Go on to step 2.");
     }
     if (i === 1) {
       const files = [];

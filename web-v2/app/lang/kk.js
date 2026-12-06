@@ -298,6 +298,10 @@ export default {
     "Comes with this site": "Осы сайтпен бірге келеді",
     "This site has no copy of the original firmware. Pick the file the installer downloaded.": "Бұл сайтта зауыттық микробағдарламаның көшірмесі жоқ. Орнатқыш жүктеп алған файлды таңдаңыз.",
     "2. Put the original firmware back": "2. Зауыттық микробағдарламаны қайтарыңыз",
+    
+    "The board is ready for writing. Go on to step 2.": "Плата жазуға дайын. 2-қадамға өтіңіз.",
+    "No “USB JTAG/serial debug unit” in the list after about 10 seconds? Unplug the USB cable, plug it back in, and start again from step 1.": "10 секундтан кейін тізімде «USB JTAG/serial debug unit» жоқ па? USB кабелін суырып, қайта жалғаңыз да, 1-қадамнан бастаңыз.",
+    "Back to step 1": "1-қадамға оралу",
     "Language": "Тіл",
 
     // параметрлер

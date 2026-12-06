@@ -330,6 +330,10 @@ export default {
     "Comes with this site": "Идёт вместе с этим сайтом",
     "This site has no copy of the original firmware. Pick the file the installer downloaded.": "На этом сайте нет копии заводской прошивки. Выберите файл, который скачал установщик.",
     "2. Put the original firmware back": "2. Верните заводскую прошивку",
+    
+    "The board is ready for writing. Go on to step 2.": "Плата готова к записи. Переходите к шагу 2.",
+    "No “USB JTAG/serial debug unit” in the list after about 10 seconds? Unplug the USB cable, plug it back in, and start again from step 1.": "Через 10 секунд в списке так и нет «USB JTAG/serial debug unit»? Отключите USB-кабель, подключите снова и начните с шага 1.",
+    "Back to step 1": "Назад к шагу 1",
     "Language": "Язык",
   },
   patterns: [
