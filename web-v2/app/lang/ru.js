@@ -335,6 +335,8 @@ export default {
     "The board is ready for writing. Go on to step 2.": "Плата готова к записи. Переходите к шагу 2.",
     "No “USB JTAG/serial debug unit” in the list after about 10 seconds? Unplug the USB cable, plug it back in, and start again from step 1.": "Через 10 секунд в списке так и нет «USB JTAG/serial debug unit»? Отключите USB-кабель, подключите снова и начните с шага 1.",
     "Back to step 1": "Назад к шагу 1",
+    
+    "Already did this? Skip to step 2. No “UNO WiFi R4 CMSIS-DAP” in the list? Then the board already runs Robodock (it shows as “USB JTAG/serial debug unit”): use Update Robodock instead.": "Уже сделали это? Переходите к шагу 2. В списке нет «UNO WiFi R4 CMSIS-DAP»? Значит, на плате уже Robodock (она видна как «USB JTAG/serial debug unit»): используйте «Обновить Robodock».",
     "Language": "Язык",
     // Build tutorial (build.js)
     "Build": "Сборка",
