@@ -44,7 +44,10 @@ document.addEventListener("click", async e => {
 
 // ---------------------------------------------------------------- connect
 async function connected(l) {
+  const old = link;
   link = l;
+  $("who").textContent = "connecting...";            // an error from the last link must not stay on screen
+  if (old && old !== l) { old.onDrop = old.onBack = null; try { await old.close(); } catch (e) {} }
   if (link.kind === "demo") await link.req("/auth?slot=0&mac=00");   // the demo robot takes any key
   if (await login(link) === "pair") {
     const r = await startPairing(link);
