@@ -223,9 +223,16 @@ def cmd_install(a):
                       ("0xe000", "boot_app0.bin"), ("0x10000", "brain.ino.bin")):
         f = os.path.join(out, name)
         if not os.path.exists(f) and name == "boot_app0.bin":
-            c = glob.glob(os.path.expanduser("~/Library/Arduino15/packages/esp32/hardware/esp32/*/tools/partitions/boot_app0.bin")) + \
-                glob.glob(os.path.expanduser("~/.arduino15/packages/esp32/hardware/esp32/*/tools/partitions/boot_app0.bin"))
+            # not in the build output; profile builds keep the core under Arduino15/internal/
+            c = [os.path.join(out, "boot_app0_flashed.bin")] + sorted(
+                glob.glob(os.path.expanduser("~/Library/Arduino15/internal/esp32_esp32_*/tools/partitions/boot_app0.bin")) +
+                glob.glob(os.path.expanduser("~/.arduino15/internal/esp32_esp32_*/tools/partitions/boot_app0.bin")) +
+                glob.glob(os.path.expanduser("~/Library/Arduino15/packages/esp32/hardware/esp32/*/tools/partitions/boot_app0.bin")) +
+                glob.glob(os.path.expanduser("~/.arduino15/packages/esp32/hardware/esp32/*/tools/partitions/boot_app0.bin")))
+            c = [x for x in c if os.path.exists(x)]
             f = c[0] if c else f
+        if not os.path.exists(f):
+            sys.exit("missing " + f + " (build brain first); nothing was written")
         flash += [off, f]
     esptool.main(flash)
     print("brain written; waiting for it to start")
