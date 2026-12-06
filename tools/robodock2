@@ -262,12 +262,25 @@ def cmd_install(a):
     stamp = time.strftime("%Y%m%d-%H%M%S")
     backup = a.backup or os.path.join(ROOT, "build", f"esp32s3-stock-{stamp}.bin")
     if not a.skip_reboot:
+        ports = lambda: set(glob.glob("/dev/cu.usbmodem*") + glob.glob("/dev/ttyACM*"))
+        before = ports()                # the stock bridge's own port goes away; the loader's is new
         d = hid.device()
         d.open(0x2341, 0x1002)          # the stock bridge ("UNO WiFi R4 CMSIS-DAP")
         d.send_feature_report([0x00, 0xAA] + [0] * 63)   # = Arduino's unor4wifi-reboot
         d.close()
-        print("bridge rebooted into the ESP32 ROM loader; waiting for its port")
-        time.sleep(3)
+        print("bridge rebooted into the ESP32 ROM loader; waiting for its port (up to 30 s)")
+        # usually 2 s, but right after a flash it can take longer, or drop off USB
+        # until the cable is replugged (seen on the bench 6 Dec)
+        port = None
+        for _ in range(30):
+            time.sleep(1)
+            new = sorted(ports() - before)
+            if new:
+                port = new[0]
+                break
+        if not port:
+            sys.exit("the ESP32 loader did not show up on USB: unplug the cable, plug it back in, and run install again")
+        a.port = port
     port = find_port(a)
     print("port", port)
     # stay in the ROM loader for the write below (a reset here boots the stock bridge again)
