@@ -158,6 +158,12 @@ void Io::drive(uint8_t mode, int l, int r) {
   want.driveR = (int8_t)constrain(r, -100, 100);
   taskEXIT_CRITICAL(&mux);
 }
+rdl::Cmd Io::wanted() {
+  taskENTER_CRITICAL(&mux);
+  rdl::Cmd c = want;
+  taskEXIT_CRITICAL(&mux);
+  return c;
+}
 void Io::motorPower(uint8_t port, int power) {
   if (port < 1 || port > 4) return;
   taskENTER_CRITICAL(&mux);

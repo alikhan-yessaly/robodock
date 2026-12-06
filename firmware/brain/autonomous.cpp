@@ -23,12 +23,12 @@ bool Auto::shouldStop() {
   Gamepad::update();
   Odom::update();
 
-  // USB STOP (practice). Polled every 250 ms; Bluetooth is not polled while
-  // an auto runs (Net::setRunning), so this only reads the USB cable.
+  // Site STOP over USB or Bluetooth (practice), and the /stream telemetry:
+  // the links are served every 40 ms while a program runs.
   // The joystick E-STOP below is checked on every call.
   static unsigned long lastNet = 0;
   bool webStop = false;
-  if (millis() - lastNet > 250) {
+  if (millis() - lastNet >= 40) {
     lastNet = millis();
     Net::poll();
     for (Net::Cmd c = Net::take(); c.type != Net::CMD_NONE; c = Net::take())

@@ -21,7 +21,7 @@
 #endif
 
 namespace {
-  Net::StatusFn statusFn = nullptr, paramsFn = nullptr, describeFn = nullptr;
+  Net::StatusFn statusFn = nullptr, paramsFn = nullptr, describeFn = nullptr, streamFn = nullptr;
   const char* runState = nullptr;          // Net::setRunning
 
   // ---- command queue for the main loop ------------------------------------
@@ -81,6 +81,19 @@ namespace {
   }
 
   bool viaBle = false;                     // set while serving a Bluetooth request
+
+  // /stream, one per link (Net::setStreamFn)
+  struct Stream { uint16_t periodMs = 0; unsigned long until = 0, next = 0; };
+  Stream usbStream, bleStream;
+  const unsigned long STREAM_TTL = 10000;
+  bool streamDue(Stream& st) {
+    if (!st.periodMs || !streamFn) return false;
+    unsigned long now = millis();
+    if ((long)(now - st.until) >= 0) { st.periodMs = 0; return false; }   // the site stopped renewing
+    if ((long)(now - st.next) < 0) return false;
+    st.next = now + st.periodMs;
+    return true;
+  }
   bool bridgePending = false;              // /bridge: hand USB to the RA4M1 bootloader after the reply
   bool rebootPending = false;              // /reboot: reboot once the reply has left
 
@@ -91,7 +104,7 @@ namespace {
       replyText(c, "pair first (/pair) or /auth", 401);
       return;
     }
-    if (runState && path != "/stop" && path != "/status") {
+    if (runState && path != "/stop" && path != "/status" && path != "/stream" && path != "/hello") {
       replyText(c, "busy: the robot is running (stop first)", 503);
       return;
     }
@@ -108,6 +121,7 @@ namespace {
       c.raw(",\"proto\":"); c.num(PROTO_VERSION);
       c.raw(",\"fw\":"); c.str(BUILD_ID);
       c.raw(",\"ver\":"); c.str(FW_VERSION);
+      c.raw(",\"io\":"); c.str(Io::ioFirmware());
       c.raw(",\"link\":"); c.str(viaBle ? "ble" : "usb");
       c.raw(",\"auth\":"); c.boolean(!viaBle || Pair::authed());
       if (viaBle && !Pair::authed()) { c.raw(",\"nonce\":"); c.str(Pair::newNonce()); }
@@ -121,6 +135,23 @@ namespace {
       head(c, 200, "application/json");
       if (describeFn) describeFn(c);
       tail(c);
+    } else if (path == "/stream") {       // /stream?hz=10 (0 = off): telemetry lines on this link
+      int hz = constrain((int)arg(query, "hz").toInt(), 0, 25);
+      Stream& st = viaBle ? bleStream : usbStream;
+      st.periodMs = hz ? 1000 / hz : 0;
+      st.until = millis() + STREAM_TTL;
+      st.next = millis();
+      head(c, 200, "application/json");
+      c.raw("{\"hz\":"); c.num(hz); c.raw(",\"ttl\":"); c.num((long)STREAM_TTL); c.ch('}');
+      tail(c);
+    } else if (path == "/drive") {        // /drive?l=30&r=30&ms=300: raw drive power, READY only, stops after ms (max 1000)
+      int ms = constrain((int)arg(query, "ms").toInt(), 0, 1000);
+      push(Net::CMD_DRIVE, ms, constrain((int)arg(query, "l").toInt(), -100, 100), constrain((int)arg(query, "r").toInt(), -100, 100));
+      replyText(c, "OK");
+    } else if (path == "/mot") {          // /mot?port=1&p=30&ms=300: one motor port 1..4, READY only, max 1000 ms
+      int port = arg(query, "port").toInt();
+      if (port < 1 || port > 4) replyText(c, "port=1..4", 400);
+      else { push(Net::CMD_MOTOR, port, constrain((int)arg(query, "p").toInt(), -100, 100), constrain((int)arg(query, "ms").toInt(), 0, 1000)); replyText(c, "OK"); }
     } else if (path == "/select") {
       push(Net::CMD_SELECT, arg(query, "i").toInt());
       replyText(c, "OK");
@@ -546,6 +577,25 @@ namespace {
     }
   }
 
+  // A telemetry line on Bluetooth: sent whole between replies, never inside one.
+  char streamBuf[300];
+  size_t streamLen = 0, streamSent = 0;
+  struct BufOut : Net::Out {
+    size_t n = 0;
+    void put(const char* s, size_t len) override {
+      for (size_t i = 0; i < len; i++, n++) if (n < sizeof streamBuf) streamBuf[n] = s[i];
+    }
+  };
+  bool sendStream() {                      // true when nothing of a line is left to send
+    while (streamSent < streamLen) {
+      size_t mtuRoom = bleMtu > 3 ? bleMtu - 3 : 20;
+      size_t n = min(min((size_t)BLE_CHUNK, mtuRoom), streamLen - streamSent);
+      if (!tx->notify((const uint8_t*)(streamBuf + streamSent), n)) return false;
+      streamSent += n;
+    }
+    return true;
+  }
+
   void pollBle() {
     drainRx();
     bool now = bleConnected;
@@ -554,11 +604,22 @@ namespace {
       total = sent = 0;                    // new link or link lost: drop any half reply
       Pair::onLink(now);
       if (!now) Ota::abort();                  // a half-written image is never booted
+      bleStream.periodMs = 0;
+      streamLen = streamSent = 0;
       reqLine = "";
       Log.println(now ? "Bluetooth: linked" : "Bluetooth: unlinked");
     }
+    if (!bleLinked) return;
+    if (!sendStream()) return;             // finish a telemetry line before a reply starts
     if (lineReady) { lineReady = false; startRequest(reqDone); reqDone = ""; }
     sendChunk();
+    if (sent >= total && !lineReady && streamDue(bleStream)) {
+      BufOut o;
+      o.raw("@@S "); streamFn(o); o.ch('\n');
+      if (o.n > sizeof streamBuf) return;  // too long for the buffer: skip (never send half a line)
+      streamLen = o.n; streamSent = 0;
+      sendStream();
+    }
   }
 }
 
@@ -608,7 +669,8 @@ void Net::begin(StatusFn fn, StatusFn pfn, StatusFn dfn, bool radio) {
 
 void Net::poll() {
   pollSerial();                            // USB: every loop, every state
-  if (bleOn && !runState) pollBle();       // Bluetooth: never while a program runs
+  if (streamDue(usbStream)) { SerialOut o; o.raw("@@S "); streamFn(o); o.ch('\n'); }
+  if (bleOn) pollBle();                    // Bluetooth runs in its own task: cheap, also while a program runs
   if (bridgePending && sent >= total) {
     Serial.flush();
     delay(100);
@@ -631,6 +693,7 @@ Net::Cmd Net::take() {
 }
 
 void Net::setRunning(const char* state) { runState = state; }
+void Net::setStreamFn(StatusFn fn) { streamFn = fn; }
 void Net::runServoCmd() {
   if (!servoCmd.kind) return;
   auto k = servoCmd;

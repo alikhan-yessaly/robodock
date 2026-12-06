@@ -33,6 +33,7 @@ namespace Io {
 
   // ---- what the next CMD carries
   void drive(uint8_t mode, int l = 0, int r = 0);   // rdl::DriveMode, -100..100
+  rdl::Cmd wanted();             // what the brain is asking the io for now (telemetry)
   void motorPower(uint8_t port, int power);         // a non-drive port 1..4
   void servo(uint8_t index, int deg, int degPerSec = 0);   // servo 0..3; 0 deg/s = jump
   void armGuards(uint8_t bits);

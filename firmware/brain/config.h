@@ -119,7 +119,7 @@
 // The website connects over Bluetooth; tools/robodock over the USB cable.
 // Match mode (radio off): power on with UP held. Radio back on: DOWN held.
 // ---------------------------------------------------------------------------
-#define PROTO_VERSION   2      // bump when requests or replies change shape (docs/protocol.md)
+#define PROTO_VERSION   3      // bump when requests or replies change shape (docs/protocol.md)
 #define BLE_POLL_MS     100    // each BLE.poll() costs ~4.5 ms (ESP32 round trip): not every loop
 #define BLE_CHUNK       244    // bytes per notification (the library cuts it to the link's MTU-3)
 #define BLE_REPLY_CAP   1024   // reply buffer; bigger read-only replies are sent in windows

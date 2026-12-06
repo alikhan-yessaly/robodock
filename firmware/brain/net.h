@@ -62,7 +62,7 @@ namespace Net {
   typedef void (*StatusFn)(Out& o);
 
   /// Commands for the main loop (queued, taken with take()).
-  enum CmdType { CMD_NONE, CMD_SELECT, CMD_RUN, CMD_STOP, CMD_FREEPLAY, CMD_TEST };
+  enum CmdType { CMD_NONE, CMD_SELECT, CMD_RUN, CMD_STOP, CMD_FREEPLAY, CMD_TEST, CMD_DRIVE, CMD_MOTOR };
   struct Cmd { CmdType type; int arg; int a; int b; };
 
   /**
@@ -72,6 +72,10 @@ namespace Net {
    */
   void begin(StatusFn statusFn, StatusFn paramsFn, StatusFn describeFn, bool radio);
   void poll();                     ///< call every loop (and from long-running code)
+  /// /stream: telemetry lines "@@S {json}\n" pushed at the rate the site asks
+  /// (1..25 Hz) on the link that asked, between replies, until 10 s after its
+  /// last /stream request (the site renews it) or /stream?hz=0. fn writes the JSON.
+  void setStreamFn(StatusFn fn);
   Cmd take();                      ///< next queued command, CMD_NONE if none
   String takeConsoleLine();        ///< a USB line that is not an API request
   void setRunning(const char* state);  ///< non-null: busy, Bluetooth not polled

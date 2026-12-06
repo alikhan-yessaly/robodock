@@ -249,6 +249,51 @@ static void statusJson(Net::Out& o) {
   o.ch('}');
 }
 
+// /stream: one compact telemetry line (Net::setStreamFn), at most ~280 bytes.
+//   t ms, st state, x/y mm h deg (odometry), sl slip, el/er encoders (deg, forward +),
+//   yaw IMU deg, gz gyro deg/s, pl/pr drive power asked, m raw motor powers,
+//   v battery V, pad [lx,ly,rx,ry] -100..100 + b buttons, d laser mm (-1 none),
+//   c colour id, le line error x100 + lj junction (no line sensor: absent),
+//   sv servo angles, f io faults, lr link rate, lu io loop us
+static void streamJson(Net::Out& o) {
+  rdl::State s = Io::state();
+  rdl::Cmd w = Io::wanted();
+  o.raw("{\"t\":"); o.num((long)millis());
+  o.raw(",\"st\":"); o.str(stateName());
+  o.raw(",\"x\":"); o.flt(Odom::x(), 0); o.raw(",\"y\":"); o.flt(Odom::y(), 0);
+  o.raw(",\"h\":"); o.flt(Odom::heading(), 1); o.raw(",\"sl\":"); o.flt(Odom::slip(), 1);
+  o.raw(",\"el\":"); o.num(Drive::leftDegs()); o.raw(",\"er\":"); o.num(Drive::rightDegs());
+  o.raw(",\"yaw\":"); o.flt(Drive::heading(), 1); o.raw(",\"gz\":"); o.num(s.gyroZCdps / 100);
+  bool drv = w.driveMode == rdl::D_POWER || w.driveMode == rdl::D_SYNC;
+  o.raw(",\"pl\":"); o.num(drv ? w.driveL : 0); o.raw(",\"pr\":"); o.num(drv ? w.driveR : 0);
+  o.raw(",\"m\":[");
+  for (int i = 0; i < 4; i++) { if (i) o.ch(','); o.num(w.motorMask & (1 << i) ? w.power[i] : 0); }
+  o.raw("],\"v\":"); o.flt(s.battMv / 1000.0f, 2);
+  o.raw(",\"pad\":["); o.num(Gamepad::lx()); o.ch(','); o.num(Gamepad::ly()); o.ch(',');
+  o.num(Gamepad::rx()); o.ch(','); o.num(Gamepad::ry()); o.raw("],\"b\":"); o.num(Gamepad::buttons());
+  o.raw(",\"d\":"); o.num(Ports::hasDist && Sensors::laserOk() ? Sensors::distanceMm() : -1);
+  o.raw(",\"c\":"); o.num(Ports::hasColor && Sensors::colorOk() ? Sensors::colorId() : -1);
+  if (Line::ok() && Line::read()) {
+    o.raw(",\"le\":"); o.num(lroundf(Line::error() * 100)); o.raw(",\"lj\":"); o.num(Line::junction());
+  }
+  o.raw(",\"sv\":[");
+  for (int i = 0; i < 4; i++) { if (i) o.ch(','); o.num(s.servoDeg[i]); }
+  o.raw("],\"f\":"); o.num(s.faults);
+  o.raw(",\"lr\":"); o.num(Io::statesPerSec());
+  o.raw(",\"lu\":"); o.num(s.loopUs);
+  o.ch('}');
+}
+
+// Raw power from the site (/drive, /mot): READY only, ends by itself after its ms.
+static unsigned long rawUntil = 0;
+static int rawPort = 0;                    // 0 = the drive pair, 1..4 = one motor port
+static void rawStop() {
+  if (!rawUntil) return;
+  rawUntil = 0;
+  if (rawPort) Io::motorPower(rawPort, 0);
+  Drive::stop();
+}
+
 // /params: parameter table and program list (big; fetched when "pver" changes)
 static void paramsJson(Net::Out& o) {
   o.raw("{\"pver\":");   o.num(Params::version());
@@ -392,6 +437,7 @@ void setup() {
     delay(800);
   }
   Net::begin(statusJson, paramsJson, describeJson, !MatchMode::on());
+  Net::setStreamFn(streamJson);
   Log.print("Robodock ");
   Log.print(FW_VERSION);
   Log.print(" BUILD ");
@@ -422,7 +468,23 @@ static void handleWeb() {
         if (state != READY) enterReady();
         break;
       case Net::CMD_TEST:      // robot tests (tests.h), only from READY
-        if (state == READY) { testId = c.arg; testA = c.a; testB = c.b; state = TEST; }
+        if (state == READY) { rawStop(); testId = c.arg; testA = c.a; testB = c.b; state = TEST; }
+        break;
+      case Net::CMD_DRIVE:     // /drive: raw drive power for c.arg ms
+        if (state != READY) break;
+        if (rawUntil && rawPort) Io::motorPower(rawPort, 0);
+        if (c.arg <= 0 || (!c.a && !c.b)) { rawUntil = 1; rawPort = 0; rawStop(); break; }
+        rawPort = 0; rawUntil = (millis() + c.arg) | 1;
+        Drive::move(c.a, c.b);
+        break;
+      case Net::CMD_MOTOR:     // /mot: one port, raw power for c.b ms
+        if (state != READY) break;
+        if (rawUntil && rawPort && rawPort != c.arg) Io::motorPower(rawPort, 0);
+        rawPort = c.arg;
+        if (c.b <= 0 || !c.a) { rawUntil = 1; rawStop(); break; }
+        Io::drive(rdl::D_KEEP);          // raw power on a drive port needs the pair left alone
+        Io::motorPower(c.arg, c.a);
+        rawUntil = (millis() + c.b) | 1;
         break;
       default: break;
     }
@@ -593,6 +655,7 @@ void loop() {
   Odom::update();
   handleWeb();
   conPoll();
+  if (rawUntil && (state != READY || (long)(millis() - rawUntil) >= 0)) rawStop();
   Arm::update();                       // dip-grab sequence (grip close with the arm down)
   unsigned long now = millis();
   // keep the pick on its routine when paths are added, cleared or renamed
