@@ -224,6 +224,15 @@ enum Rd : uint8_t { R_ENC, R_YAW, R_TASK, R_LINE, R_PAD, R_BTN, R_GYRO, R_COLOR,
 static io::ReadSched<R_N> sched;
 static uint8_t otherIdx = 0;
 
+static uint8_t otherPort(uint8_t which) {   // the non-drive motor ports, in order
+  uint8_t k = 0;
+  for (uint8_t p = 1; p <= 4; p++) {
+    if (p == drive.left || p == drive.right) continue;
+    if (k++ == which) return p;
+  }
+  return 0;
+}
+
 static void setupSched() {
   sched.set(R_ENC, 20);   sched.set(R_YAW, 20);   sched.set(R_TASK, 20, false);
   sched.set(R_LINE, 20, ports.line);  sched.set(R_PAD, 30, ports.pad);
