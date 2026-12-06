@@ -91,8 +91,31 @@ static void testEncAcc() {
   CHECK(e.feed(90000) == 25);
 }
 
+static void testSched() {
+  // 3 reads: fast (20 ms, 4 ms), slow (1000 ms, 3 ms), mid (50 ms, 3 ms); 7 ms budget per 10 ms cycle
+  io::ReadSched<3> r;
+  r.set(0, 20); r.set(1, 1000); r.set(2, 50);
+  uint32_t cost[3] = {4000, 3000, 3000};
+  int runs[3] = {0, 0, 0};
+  for (uint32_t now = 0; now < 2000; now += 10) {
+    uint32_t spent = 0; bool first = true;
+    for (int k; (k = r.next(now, spent, 7000, first)) >= 0; first = false) {
+      runs[k]++; spent += cost[k]; r.done(k, now, cost[k]);
+      CHECK(spent <= 7000 || first);
+    }
+  }
+  CHECK(runs[0] >= 95 && runs[0] <= 101);     // every 20 ms over 2 s
+  CHECK(runs[1] == 2);
+  CHECK(runs[2] >= 38 && runs[2] <= 41);
+  // an off read never runs; a timeout's cost is capped
+  r.set(1, 1000, false);
+  CHECK(r.next(5000, 0, 7000, true) != 1);
+  r.done(0, 0, 100000);
+  CHECK(r.it[0].costUs <= 4000 * 3 / 4 + 20000 / 4 + 1);
+}
+
 int main() {
-  testRamps(); testGuards(); testWatchdog(); testSchedule(); testEncAcc();
+  testRamps(); testGuards(); testWatchdog(); testSchedule(); testEncAcc(); testSched();
   if (failures) { std::printf("%d check(s) failed\n", failures); return 1; }
   std::printf("io_core_test: all passed\n");
   return 0;

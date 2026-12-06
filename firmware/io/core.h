@@ -136,4 +136,35 @@ struct EncAcc {
   }
 };
 
+// ---- read scheduler -------------------------------------------------------------------
+// Each read has a period; every 10 ms cycle runs the most overdue reads that fit
+// a time budget (the motor-chip link costs ~2-5 ms a call, and a call that times
+// out costs 100 ms, so a fixed list per cycle overran). At least one read runs
+// per cycle so nothing starves. Costs are learned (average, timeouts capped).
+template <int N>
+struct ReadSched {
+  struct Item { uint16_t periodMs = 100; uint32_t dueMs = 0; uint32_t costUs = 1000; bool on = true; };
+  Item it[N];
+  void set(int i, uint16_t periodMs, bool on = true) { it[i].periodMs = periodMs; it[i].on = on; }
+  // index of the read to run now, or -1; spentUs = time already used this cycle
+  int next(uint32_t nowMs, uint32_t spentUs, uint32_t budgetUs, bool firstThisCycle) const {
+    int best = -1; uint32_t bestLate = 0;
+    for (int i = 0; i < N; i++) {
+      const Item& x = it[i];
+      if (!x.on || (int32_t)(nowMs - x.dueMs) < 0) continue;
+      if (!firstThisCycle && spentUs + x.costUs > budgetUs) continue;
+      // lateness in units of 1/16 period: a 20 ms read 10 ms late beats a 1 s read 10 ms late
+      uint32_t late = ((nowMs - x.dueMs) * 16) / x.periodMs + 1;
+      if (best < 0 || late > bestLate) { best = i; bestLate = late; }
+    }
+    return best;
+  }
+  void done(int i, uint32_t nowMs, uint32_t tookUs) {
+    Item& x = it[i];
+    x.dueMs = nowMs + x.periodMs;
+    if (tookUs > 20000) tookUs = 20000;
+    x.costUs = (x.costUs * 3 + tookUs) / 4;
+  }
+};
+
 }  // namespace io

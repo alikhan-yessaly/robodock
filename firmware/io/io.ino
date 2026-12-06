@@ -48,7 +48,7 @@ static void logLine(const char* text) {
 // Where the 10 ms cycle goes: max and average us per section over 5 s, sent
 // as a LOG line (the brain prints it as "[io] prof ...").
 enum Sec : uint8_t { PR_POLL, PR_FAST, PR_SLOW, PR_APPLY, PR_SERVO, PR_OLED, PR_SEND, PR_N };
-static const char* const SEC_NAME[PR_N] = {"poll", "fast", "slow", "apply", "servo", "oled", "send"};
+static const char* const SEC_NAME[PR_N] = {"poll", "read", "-", "apply", "servo", "oled", "send"};
 static uint32_t prMax[PR_N], prSum[PR_N], prCycles = 0, prMs = 0;
 static inline void prAdd(uint8_t s, uint32_t us) { if (us > prMax[s]) prMax[s] = us; prSum[s] += us; }
 static void logLine(const char* text);
@@ -148,6 +148,7 @@ static void stopAll(bool brake) {
   if (taskState == rdl::TS_RUNNING) taskState = rdl::TS_CANCELLED;
 }
 
+static void setupSched();
 static void beginSensors() {
   MiniR4.I2C1.MXLineTracer._ch = ports.line ? ports.line - 1 : 0;
   if (ports.line) MiniR4.I2C1.MXLineTracer.begin();
@@ -166,6 +167,7 @@ static void beginSensors() {
     else { MiniR4.I2C1.MXLaser._ch = ports.dist - 1; ok = MiniR4.I2C1.MXLaser.begin(); }
     if (ok) st.present |= rdl::P_DIST; else fault(rdl::F_I2C);
   }
+  setupSched();                 // which reads exist depends on the ports
 }
 
 static void oledRow(uint8_t row, const char* text) {
@@ -217,44 +219,44 @@ static void hardwareBegin() {
 }
 
 // ---------------------------------------------------------------- reads
-static void readFast() {
-  if (stmLive()) {
-    readEnc(drive.left);
-    readEnc(drive.right);
-    double r, p, y;
-    if (stmCall(mmL.GetIMUEuler(r, p, y))) st.yawCdeg = (int16_t)lround(y * 100);
-    // the motor chip needs a moment to register a new task before it reports it busy
-    if (taskState == rdl::TS_RUNNING && millis() - taskStartMs >= 10 && MiniR4.DriveDC.isPrevTaskDone())
-      taskState = rdl::TS_DONE;
-  }
-  st.driveTask = taskState;
-  st.driveTaskSeq = taskSeq;
-  if (ports.line) {
-    if (MiniR4.I2C1.MXLineTracer.getAllSensors(st.line)) {   // selects the mux channel
-      st.present |= rdl::P_LINE;
-      st.lineJunction = MiniR4.I2C1.MXLineTracer.getJunctionType();
-    } else {
-      st.present &= ~rdl::P_LINE;
-    }
-  }
+// One read each; which run when is up to the scheduler (core.h ReadSched).
+enum Rd : uint8_t { R_ENC, R_YAW, R_TASK, R_LINE, R_PAD, R_BTN, R_GYRO, R_COLOR, R_DIST, R_ENC_OTHER, R_BATT, R_N };
+static io::ReadSched<R_N> sched;
+static uint8_t otherIdx = 0;
+
+static void setupSched() {
+  sched.set(R_ENC, 20);   sched.set(R_YAW, 20);   sched.set(R_TASK, 20, false);
+  sched.set(R_LINE, 20, ports.line);  sched.set(R_PAD, 30, ports.pad);
+  sched.set(R_BTN, 50);   sched.set(R_GYRO, 50);
+  sched.set(R_COLOR, 50, ports.color); sched.set(R_DIST, 50, ports.dist);
+  sched.set(R_ENC_OTHER, 100); sched.set(R_BATT, 1000);
 }
 
-static uint8_t otherPort(uint8_t which) {   // the non-drive motor ports, in order
-  uint8_t k = 0;
-  for (uint8_t p = 1; p <= 4; p++) {
-    if (p == drive.left || p == drive.right) continue;
-    if (k++ == which) return p;
-  }
-  return 0;
-}
-
-static void readSlow() {
-  switch (io::slowSlot(cycle)) {
-    case io::S_BATTERY:
+static void readOne(uint8_t r) {
+  switch (r) {
+    case R_ENC:
+      if (stmLive()) { readEnc(drive.left); readEnc(drive.right); }
+      break;
+    case R_YAW:
+      if (stmLive()) { double ro, pi, y; if (stmCall(mmL.GetIMUEuler(ro, pi, y))) st.yawCdeg = (int16_t)lround(y * 100); }
+      break;
+    case R_TASK:
+      // the motor chip needs a moment to register a new task before it reports it busy
+      if (stmLive() && taskState == rdl::TS_RUNNING && millis() - taskStartMs >= 10 && MiniR4.DriveDC.isPrevTaskDone())
+        taskState = rdl::TS_DONE;
+      break;
+    case R_LINE:
+      if (MiniR4.I2C1.MXLineTracer.getAllSensors(st.line)) {   // selects the mux channel
+        st.present |= rdl::P_LINE;
+        st.lineJunction = MiniR4.I2C1.MXLineTracer.getJunctionType();
+      } else {
+        st.present &= ~rdl::P_LINE;
+      }
+      break;
+    case R_BATT:
       if (stmLive()) { float v, pc; if (stmCall(mmL.GetPowerInfo(v, pc))) st.battMv = (uint16_t)lroundf(v * 1000); }
       break;
-    case io::S_BUTTONS:
-    case io::S_BUTTONS2:
+    case R_BTN:
       if (stmLive()) {
         bool b[2] = {false, false};
         if (stmCall(mmL.GetButtonsState(b))) {
@@ -269,28 +271,24 @@ static void readSlow() {
         }
       }
       break;
-    case io::S_PAD:
-    case io::S_PAD2:
-      if (ports.pad) {
-        MiniR4.I2C1.MJ5.update();
-        if (MiniR4.I2C1.MJ5.isConnected()) {
-          st.present |= rdl::P_PAD;
-          st.padLx = MiniR4.I2C1.MJ5.getLX(); st.padLy = MiniR4.I2C1.MJ5.getLY();
-          st.padRx = MiniR4.I2C1.MJ5.getRX(); st.padRy = MiniR4.I2C1.MJ5.getRY();
-          st.padButtons = MiniR4.I2C1.MJ5.getButtons();
-        } else {
-          st.present &= ~rdl::P_PAD;
-        }
+    case R_PAD:
+      MiniR4.I2C1.MJ5.update();
+      if (MiniR4.I2C1.MJ5.isConnected()) {
+        st.present |= rdl::P_PAD;
+        st.padLx = MiniR4.I2C1.MJ5.getLX(); st.padLy = MiniR4.I2C1.MJ5.getLY();
+        st.padRx = MiniR4.I2C1.MJ5.getRX(); st.padRy = MiniR4.I2C1.MJ5.getRY();
+        st.padButtons = MiniR4.I2C1.MJ5.getButtons();
+      } else {
+        st.present &= ~rdl::P_PAD;
       }
       break;
-    case io::S_ENC_A:
-    case io::S_ENC_B:
+    case R_ENC_OTHER:
       if (stmLive()) {
-        uint8_t p = otherPort(io::slowSlot(cycle) == io::S_ENC_A ? 0 : 1);
+        uint8_t p = otherPort(otherIdx); otherIdx ^= 1;
         if (p) readEnc(p);
       }
       break;
-    case io::S_COLOR:
+    case R_COLOR:
       if (st.present & rdl::P_COLOR) {
         if (ports.colorV3) {
           int16_t r, g, b, c;
@@ -302,15 +300,33 @@ static void readSlow() {
         }
       }
       break;
-    case io::S_GYRO:
+    case R_GYRO:
       if (stmLive()) { double x, y, z; if (stmCall(mmL.GetIMUGyro(x, y, z))) st.gyroZCdps = (int16_t)lround(z * 100); }
       break;
-    case io::S_DIST:
+    case R_DIST:
       if (st.present & rdl::P_DIST) {
         st.distMm = ports.distV2 ? MiniR4.I2C1.MXLaserV2.getDistance() : MiniR4.I2C1.MXLaser.getDistance();
       }
       break;
   }
+}
+
+// Reads for this cycle: the most overdue first, within READ_BUDGET_US.
+static const uint32_t READ_BUDGET_US = 6500;
+static void readDue(uint32_t cycleStartUs) {
+  sched.set(R_TASK, 20, taskState == rdl::TS_RUNNING);
+  bool first = true;
+  for (;;) {
+    uint32_t nowMs = millis(), spent = micros() - cycleStartUs;
+    int r = sched.next(nowMs, spent, READ_BUDGET_US, first);
+    if (r < 0) break;
+    uint32_t t = micros();
+    readOne((uint8_t)r);
+    sched.done(r, nowMs, micros() - t);
+    first = false;
+  }
+  st.driveTask = taskState;
+  st.driveTaskSeq = taskSeq;
 }
 
 // ---------------------------------------------------------------- writes
@@ -544,8 +560,7 @@ void loop() {
 
   st.tUs = now;
   uint32_t t = micros();
-  readFast();               prAdd(PR_FAST, micros() - t); t = micros();
-  readSlow();               prAdd(PR_SLOW, micros() - t);
+  readDue(now);             prAdd(PR_FAST, micros() - t);
 
   // reflexes, before the brain's command is applied
   if (wd.trip(nowMs)) {
