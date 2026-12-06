@@ -29,6 +29,7 @@
   <button id="usb">USB</button>
   <button id="demo">Demo robot</button>
   <span id="who" class="muted">not connected</span>
+  <label class="muted">stream <select id="hz"></select></label> <span id="fps" class="muted"></span>
   <nav id="tabs"></nav>
 </header>
 <main>
@@ -38,6 +39,43 @@
       <label title="Match mode: Bluetooth off from the next restart (hold UP at power-on also works)"><input type="checkbox" id="match"> match mode next restart</label></p>
     <table id="summary"></table>
     <details><summary>Raw /status</summary><pre id="raw"></pre></details>
+  </section>
+  <section id="t-live" hidden>
+    <p id="faults" class="muted"></p>
+    <div style="display:flex;gap:1rem;flex-wrap:wrap">
+      <div>
+        <p id="plotpick"></p>
+        <div id="plots"></div>
+      </div>
+      <div>
+        <canvas id="trace" width="360" height="360" style="border:1px solid #ddd"></canvas><br>
+        <button id="clearTrace">clear trace</button>
+      </div>
+    </div>
+    <fieldset><legend>Raw power (robot on a stand; READY only; stops 0.4 s after you let go)</legend>
+      power <input type="range" id="rawpow" min="10" max="100" value="30"> <span id="rawpowv">30</span><br>
+      drive pair: <button id="drv-fwd">forward</button><button id="drv-back">back</button><button id="drv-left">spin left</button><button id="drv-right">spin right</button><br>
+      one motor: <span id="motbtns"></span>
+    </fieldset>
+    <details><summary>All stream values</summary><table id="livenums"></table></details>
+  </section>
+  <section id="t-drive" hidden>
+    <p id="padnow" class="muted">no stream</p>
+    <canvas id="padcanvas" width="240" height="120"></canvas>
+    <canvas id="trace2" width="240" height="240" style="border:1px solid #ddd"></canvas>
+    <h3>Button bindings</h3>
+    <p><button id="bindssave">Save to the robot</button> <button id="bindsdef">Defaults</button></p>
+    <div id="binds"></div>
+    <h3>Macros</h3>
+    <div id="macros"></div>
+  </section>
+  <section id="t-match" hidden>
+    <p>Program <select id="mprog"></select> <button id="mstart">Start practice match</button> <button id="mstop">Stop</button>
+      <span class="muted">(or press triangle on the controller; circle is E-STOP during auto)</span></p>
+    <p style="font-size:3rem;margin:.3rem 0" id="mclock">-:--.-</p>
+    <p id="mphase"></p>
+    <p id="mwarn" class="muted"></p>
+    <p><button id="logdl">Download the log</button></p>
   </section>
   <section id="t-setup" hidden>
     <p class="muted">Guided setup. Each step changes settings live; step 5 saves them and restarts the robot.</p>

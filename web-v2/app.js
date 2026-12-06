@@ -1,21 +1,24 @@
 // Robodock v2 alpha test app. Plain on purpose: every firmware feature
 // reachable with generic controls, so the foundation can be tested before the
 // real UI is designed. Links and pairing come from the v0.2 site (web/link.js).
-import { BleLink, UsbLink, DemoLink, login, startPairing, finishPairing } from "../web/link.js";
-import { DemoRobot } from "../web/demo.js";
+import { BleLink, UsbLink, DemoLink, login, startPairing, finishPairing } from "./link.js";
+import { DemoRobot } from "./demo.js";
 import { crc32, encodeSteps, decodeSteps } from "./steps.js";
+import { setupLive } from "./live.js";
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 let link = null, desc = null, params = null, pver = -1, logSince = 0, slotSteps = [];
 
 // ---------------------------------------------------------------- tabs
-const TABS = ["status", "setup", "settings", "servos", "paths", "tests", "log", "update", "raw"];
+const TABS = ["status", "live", "drive", "match", "setup", "settings", "servos", "paths", "tests", "log", "update", "raw"];
+const tabHooks = {};
 $("tabs").innerHTML = TABS.map(t => `<button data-tab="${t}">${t}</button>`).join("");
 function show(t) {
   TABS.forEach(x => { $("t-" + x).hidden = x !== t; });
   document.querySelectorAll("[data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   if (link) ({ settings: loadParams, servos: loadServos, paths: loadSlots, setup: () => loadParams().then(drawSetup).then(() => loadServoCfg()) }[t]?.());
+  if (link) Promise.resolve(tabHooks[t]?.()).catch(oops);
 }
 document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => show(b.dataset.tab));
 show("status");
@@ -49,10 +52,12 @@ async function connected(l) {
   }
   link.onBack = () => login(link).catch(oops);
   const h = link.hello;
-  $("who").textContent = `${h.name}, ${h.ver || h.fw} over ${link.kind}`;
+  $("who").textContent = `${h.name}, ${h.ver || h.fw}${h.io ? " + " + h.io : ""} over ${link.kind}`;
+  if ((h.proto || 0) < 3) $("who").innerHTML += ` <span class="err">old firmware (protocol ${h.proto}): update it, this page needs protocol 3</span>`;
   desc = await json("/describe");
   pver = -1;
 }
+setupLive({ req, json, link: () => link, oops, esc, desc: () => desc, params: () => params, onTab: (t, fn) => { tabHooks[t] = fn; } });
 const connect = how => async () => { try { await connected(await how()); } catch (e) { oops(e); } };
 $("ble").onclick = connect(() => BleLink.pick());
 $("usb").onclick = connect(() => UsbLink.pick());

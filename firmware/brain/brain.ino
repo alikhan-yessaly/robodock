@@ -254,7 +254,8 @@ static void statusJson(Net::Out& o) {
 //   yaw IMU deg, gz gyro deg/s, pl/pr drive power asked, m raw motor powers,
 //   v battery V, pad [lx,ly,rx,ry] -100..100 + b buttons, d laser mm (-1 none),
 //   c colour id, le line error x100 + lj junction (no line sensor: absent),
-//   sv servo angles, f io faults, lr link rate, lu io loop us
+//   sv servo angles, f io faults, lr link rate, lu io loop us,
+//   mt ms since the match started (AUTO, BUFFER, TELEOP only), low 1 = battery below batt_warn
 static void streamJson(Net::Out& o) {
   rdl::State s = Io::state();
   rdl::Cmd w = Io::wanted();
@@ -281,6 +282,8 @@ static void streamJson(Net::Out& o) {
   o.raw("],\"f\":"); o.num(s.faults);
   o.raw(",\"lr\":"); o.num(Io::statesPerSec());
   o.raw(",\"lu\":"); o.num(s.loopUs);
+  if (state == AUTO || state == BUFFER || state == TELEOP) { o.raw(",\"mt\":"); o.num((long)(millis() - matchStart)); }
+  if (battLow()) o.raw(",\"low\":1");
   o.ch('}');
 }
 
