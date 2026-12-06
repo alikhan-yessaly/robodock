@@ -198,6 +198,42 @@ def cmd_ota(a):
     sys.exit(0 if code == 200 else 1)
 
 
+def cmd_install(a):
+    """First install on a board with the stock Arduino bridge, no jumpers:
+    HID reboot into the ESP32 ROM loader, full flash backup, brain, then the io
+    through the brain's /bridge. Needs: pip install hidapi esptool."""
+    import hid
+    import esptool
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = a.backup or os.path.join(ROOT, "build", f"esp32s3-stock-{stamp}.bin")
+    if not a.skip_reboot:
+        d = hid.device()
+        d.open(0x2341, 0x1002)          # the stock bridge ("UNO WiFi R4 CMSIS-DAP")
+        d.send_feature_report([0x00, 0xAA] + [0] * 63)   # = Arduino's unor4wifi-reboot
+        d.close()
+        print("bridge rebooted into the ESP32 ROM loader; waiting for its port")
+        time.sleep(3)
+    port = find_port(a)
+    print("port", port)
+    esptool.main(["--chip", "esp32s3", "--port", port, "read-flash", "0", "0x800000", backup])
+    print("backup:", backup)
+    out = os.path.join(ROOT, "build", "brain")
+    flash = ["--chip", "esp32s3", "--port", port, "--after", "watchdog-reset", "write-flash", "-z"]
+    for off, name in (("0x0", "brain.ino.bootloader.bin"), ("0x8000", "brain.ino.partitions.bin"),
+                      ("0xe000", "boot_app0.bin"), ("0x10000", "brain.ino.bin")):
+        f = os.path.join(out, name)
+        if not os.path.exists(f) and name == "boot_app0.bin":
+            c = glob.glob(os.path.expanduser("~/Library/Arduino15/packages/esp32/hardware/esp32/*/tools/partitions/boot_app0.bin")) + \
+                glob.glob(os.path.expanduser("~/.arduino15/packages/esp32/hardware/esp32/*/tools/partitions/boot_app0.bin"))
+            f = c[0] if c else f
+        flash += [off, f]
+    esptool.main(flash)
+    print("brain written; waiting for it to start")
+    time.sleep(6)
+    a.port = None
+    cmd_flash_io(a)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port")
@@ -209,6 +245,11 @@ def main():
     fi = sub.add_parser("flash-io", help="flash the RA4M1 through the brain's USB bridge")
     fi.add_argument("--image", help="io .bin (default build/io/io.ino.bin)")
     fi.set_defaults(fn=cmd_flash_io)
+    ins = sub.add_parser("install", help="first install on a stock board (HID reboot, backup, brain, io)")
+    ins.add_argument("--backup", help="where to write the 8 MB stock flash backup")
+    ins.add_argument("--image", help="io .bin (default build/io/io.ino.bin)")
+    ins.add_argument("--skip-reboot", action="store_true", help="the ESP32 is already in its ROM loader")
+    ins.set_defaults(fn=cmd_install)
     o = sub.add_parser("ota", help="update a chip through /ota over USB (tests the wireless path)")
     o.add_argument("image")
     o.add_argument("--target", choices=["brain", "io"], default="brain")
