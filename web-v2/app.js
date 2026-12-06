@@ -74,8 +74,10 @@ async function pollStatus() {
     const sel = $("prog");
     if (params && sel.options.length !== params.autos.length) sel.innerHTML = params.autos.map((a, i) => `<option value="${i}">${esc(a)}</option>`).join("");
     if (s.sel !== undefined && document.activeElement !== sel) sel.value = s.sel;
+    if (document.activeElement !== $("match")) json("/match").then(m => { $("match").checked = m.next; }).catch(() => {});
   } catch (e) { /* robot busy or link down: next poll */ }
 }
+$("match").onchange = e => req("/match?on=" + (e.target.checked ? 1 : 0)).catch(oops);
 $("prog").onchange = e => req("/select?i=" + e.target.value).catch(oops);
 setInterval(pollStatus, 700);
 
