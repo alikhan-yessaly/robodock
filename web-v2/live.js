@@ -202,7 +202,7 @@ export function setupLive(ctx) {
   $("logdl").onclick = async () => {
     try {
       let since = 0, text = "";
-      for (let i = 0; i < 40; i++) {           // the robot keeps the last 512 bytes; take it all
+      for (let i = 0; i < 40; i++) {           // the robot keeps the last 16 KB, 4 KB per reply; take it all
         const r = (await ctx.req("/log?since=" + since)).body, nl = r.indexOf("\n");
         const next = +r.slice(0, nl), chunk = r.slice(nl + 1);
         text += chunk;

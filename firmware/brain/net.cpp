@@ -185,7 +185,7 @@ namespace {
       String u = arg(query, "until");      // fixed end, so a Bluetooth window regenerates identically
       Log.range(from, to);
       if (u.length()) to = min(to, strtoul(u.c_str(), nullptr, 10));
-      if (to - from > 700) to = from + 700;  // fits one Bluetooth reply buffer
+      if (to - from > 4000) to = from + 4000;  // fits one Bluetooth reply buffer
       head(c, 200, "text/plain");
       c.num((long)to);
       c.ch('\n');

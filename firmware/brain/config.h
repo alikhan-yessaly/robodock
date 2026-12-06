@@ -122,7 +122,8 @@
 #define PROTO_VERSION   3      // bump when requests or replies change shape (docs/protocol.md)
 #define BLE_POLL_MS     100    // each BLE.poll() costs ~4.5 ms (ESP32 round trip): not every loop
 #define BLE_CHUNK       244    // bytes per notification (the library cuts it to the link's MTU-3)
-#define BLE_REPLY_CAP   1024   // reply buffer; bigger read-only replies are sent in windows
+#define BLE_REPLY_CAP   8192   // reply buffer (ESP32: plenty of RAM). Bigger read-only replies are sent in windows,
+                               // regenerated per window: a reply that changes between windows (/status) breaks, so keep it bigger
 #define BLE_LINE_MAX    512    // longest request line
 
 // Firmware version: build_id.h is written by tools/robodock (git describe).
