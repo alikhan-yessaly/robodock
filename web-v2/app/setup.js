@@ -55,7 +55,7 @@ export function setupPage(box, rest, nav) {
   function drawSide() {
     const p = prog();
     side.replaceChildren(...STEPS.map((s, i) => h("a", { class: "stepbtn" + (i === step ? " on" : ""), href: "#/robot/setup/" + (i + 1), role: "listitem", "aria-current": i === step ? "step" : null },
-      h("span", { class: "n" + (p[s.id] ? " done" : "") }, p[s.id] ? "✓" : String(i + 1)), h("span", {}, s.name, h("small", {}, s.sub)))));
+      h("span", { class: "n" + (p[s.id] ? " done" : "") }, p[s.id] ? "✓" : String(i + 1)), h("span", { class: "t" }, s.name, h("small", {}, s.sub)))));
   }
   function footer(nextLabel) {
     return h("div", { class: "nav-foot" },
@@ -93,7 +93,7 @@ export function setupPage(box, rest, nav) {
       board.innerHTML = boardSvg(used, clash);
       const s = R.status || {}, f = R.frame || {};
       const reading = k => ({
-        port_line: s.ok?.line ? `answering · line error ${s.lerr ?? f.le ?? "–"}` : "not answering",
+        port_line: s.ok?.line ? `answering${Array.isArray(s.line) ? " · " + s.line.map(v => v >= (pv("line_thr") ?? 50) ? "■" : "□").join("") : ""}` : "not answering",
         port_dist: s.ok?.laser ? `answering · ${f.d ?? s.dist} mm` : "not answering",
         port_color: s.ok?.color ? `answering · ${s.color}` : "not answering",
         port_mj5: s.pad ? "controller seen" : "no controller signal",

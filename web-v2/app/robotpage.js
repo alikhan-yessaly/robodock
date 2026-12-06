@@ -75,7 +75,8 @@ export default function robotPage(root, { rest }) {
 function paramRow(k) {
   const p = prm(k), info = PARAM_INFO[k] || {}, scale = 10 ** p.dec;
   const row = h("div", { class: "prm" + (p.v !== p.def ? " changed" : "") });
-  const set = raw => RB.setParam(k, raw, k).then(() => row.classList.toggle("changed", prm(k).v !== p.def)).catch(oops);
+  let reset = null;
+  const set = raw => RB.setParam(k, raw, k).then(() => { const ch = prm(k).v !== p.def; row.classList.toggle("changed", ch); if (reset) reset.hidden = !ch; }).catch(oops);
   let ctl;
   if (info.kind === "sign" || info.kind === "rev") {
     const rev = info.kind === "sign" ? p.v < 0 : p.v === 1;
@@ -84,14 +85,14 @@ function paramRow(k) {
   } else if (p.min === 0 && p.max === 1) {
     ctl = h("label", { class: "chk" }, h("input", { type: "checkbox", checked: !!p.v, onchange: e => set(e.target.checked ? 1 : 0) }), p.v ? "On" : "Off");
   } else {
-    const num = h("input", { type: "number", min: p.min / scale, max: p.max / scale, step: 1 / scale, value: p.v / scale, "aria-label": label(k) });
+    const num = h("input", { type: "number", min: p.min / scale, max: p.max / scale, step: 1 / scale, value: (p.v / scale).toFixed(p.dec), "aria-label": label(k) });
     const span = p.max - p.min;
     const rng = span <= 2000 ? h("input", { type: "range", min: p.min, max: p.max, value: p.v, "aria-label": label(k) }) : null;
-    num.onchange = () => { const raw = Math.max(p.min, Math.min(p.max, Math.round(+num.value * scale))); num.value = raw / scale; if (rng) rng.value = raw; set(raw); };
+    num.onchange = () => { const raw = Math.max(p.min, Math.min(p.max, Math.round(+num.value * scale))); num.value = (raw / scale).toFixed(p.dec); if (rng) rng.value = raw; set(raw); };
     if (rng) rng.oninput = () => { num.value = (+rng.value / scale).toFixed(p.dec); later("prm" + k, () => set(+rng.value), 150); };
     ctl = h("div", { class: "pc" }, rng, num, h("span", { class: "unit" }, info.unit || ""));
   }
-  const reset = p.v !== p.def ? h("button", { class: "quiet small", title: "Back to the default", onclick: () => set(p.def).then(() => row.replaceWith(paramRow(k))) }, "Default " + (p.def / scale).toFixed(p.dec)) : null;
+  reset = h("button", { class: "quiet small", title: "Back to the default", hidden: p.v === p.def, onclick: () => set(p.def).then(() => row.replaceWith(paramRow(k))) }, "Default " + (p.def / scale).toFixed(p.dec));
   row.append(h("div", {}, h("span", { class: "pn" }, label(k))), h("div", { class: "pc" }, reset, ctl), hint(k) ? h("div", { class: "ph" }, hint(k)) : null);
   return row;
 }

@@ -2,8 +2,11 @@
 // (/stream telemetry, /drive and /mot raw power, io firmware in /hello) and a
 // simple drivetrain, so the live page has something that moves.
 import { DemoRobot as V02 } from "../web/demo.js";
+import { decodeSteps } from "./steps.js";
 
 const TRACK = 196.6, VMAX = 0.7;          // mm, mm per ms at power 100
+const V_PATH = 0.3, W_PATH = 0.15;        // a path's pretend speeds: mm per ms, degrees per ms
+const wrap = d => ((d + 540) % 360) - 180;
 
 export class DemoRobot extends V02 {
   constructor() {
@@ -14,10 +17,11 @@ export class DemoRobot extends V02 {
   tick() {
     const p = this.p, now = Date.now();
     if (this.matchT0) {
-      const mt = now - this.matchT0;
-      this.st.state = mt < 5000 ? "AUTO" : mt < 30000 ? "BUFFER" : mt < 150000 ? "TELEOP" : "READY";
+      const mt = now - this.matchT0, inAuto = this.auto ? !this.auto.done && mt < 28500 : mt < 5000;
+      this.st.state = inAuto ? "AUTO" : mt < 30000 ? "BUFFER" : mt < 150000 ? "TELEOP" : "READY";
       if (mt >= 150000) this.matchT0 = 0;
     }
+    if (this.st.state === "AUTO" && this.auto) { this.runPath(Math.min(now - p.t, 200)); p.t = now; return; }
     if (p.until && now >= p.until) { p.pl = p.pr = 0; p.m = [0, 0, 0, 0]; p.until = 0; }
     if (this.st.state !== "READY") { p.pl = p.pr = 0; }
     const dt = Math.min(now - p.t, 200); p.t = now;
@@ -27,6 +31,47 @@ export class DemoRobot extends V02 {
     p.h = ((p.h + dh * 180 / Math.PI + 540) % 360) - 180;
     const dpm = 360 / (Math.PI * 64.42);
     p.el += dl * dpm; p.er += dr * dpm;
+  }
+  // Drive the selected path slot during AUTO: turn toward each point, drive to it,
+  // turn for face / arc steps, wait for servos and waits. Odometry in the start frame.
+  runPath(dt) {
+    const A = this.auto, p = this.p;
+    while (dt > 0 && !A.done) {
+      if (!A.cur) {
+        const s = A.q[A.k++];
+        if (!s) { A.done = true; p.pl = p.pr = 0; break; }
+        if (s.op === 0) {
+          const dx = s.a - p.x, dy = s.b - p.y, dist = Math.hypot(dx, dy), rev = !!(s.flags & 1);
+          const bearing = Math.atan2(dy, dx) * 180 / Math.PI;
+          A.cur = { turn: dist > 1 ? wrap(bearing + (rev ? 180 : 0)) : null, dist, rev, dir: bearing };
+        } else if (s.op === 4) A.cur = { turn: wrap(s.a), dist: 0 };
+        else if (s.op === 5) A.cur = { turn: wrap(s.a / 10), dist: 0 };
+        else if (s.op === 1) {
+          const sv = this.sv?.[s.a];
+          if (sv) { if (s.flags & 8) Object.assign(sv, { at: -1, angle: s.b }); else if (sv.pos?.[s.b]) Object.assign(sv, { at: s.b, angle: sv.pos[s.b][1] }); }
+          A.cur = { wait: s.flags & 2 ? 0 : 400 };
+        }
+        else if (s.op === 3) A.cur = { wait: s.a };
+        else A.cur = { wait: 300 };
+        continue;
+      }
+      const c = A.cur;
+      if (c.wait != null) { const u = Math.min(dt, c.wait); c.wait -= u; dt -= u; p.pl = p.pr = 0; if (c.wait <= 0) A.cur = null; continue; }
+      if (c.turn != null) {
+        const d = wrap(c.turn - p.h), step = W_PATH * dt;
+        if (Math.abs(d) <= step) { dt -= Math.abs(d) / W_PATH; p.h = c.turn; c.turn = null; }
+        else { p.h = wrap(p.h + Math.sign(d) * step); dt = 0; p.pl = -Math.sign(d) * 35; p.pr = Math.sign(d) * 35; }
+        continue;
+      }
+      if (c.dist > 0) {
+        const u = Math.min(c.dist, V_PATH * dt), r = c.dir * Math.PI / 180;
+        p.x += u * Math.cos(r); p.y += u * Math.sin(r); c.dist -= u; dt -= u / V_PATH;
+        p.pl = p.pr = c.rev ? -50 : 50;
+        const dpm = 360 / (Math.PI * 64.42) * (c.rev ? -1 : 1); p.el += u * dpm; p.er += u * dpm;
+        continue;
+      }
+      A.cur = null;
+    }
   }
   stream() {
     this.tick();
@@ -46,8 +91,15 @@ export class DemoRobot extends V02 {
       return this.json({ ...o, proto: 3, ver: "2.0.0-demo", io: "io demo" });
     }
     if (!this.authed) return super.serve(target);
-    if (path === "/run" && this.st.state === "READY" && this.st.sel !== 0) { this.matchT0 = Date.now(); this.st.state = "AUTO"; return this.ok(); }
-    if (path === "/stop") this.matchT0 = 0;
+    if (path === "/run" && this.st.state === "READY" && this.st.sel !== 0) {
+      const slot = this.slots.filter(Boolean)[this.st.sel - 1];
+      let q = slot ? decodeSteps(slot.d) : null;
+      if (q && q[0]?.op === 9) q = q.slice(1);                   // pose: where it starts, for the site only
+      this.auto = q ? { q, k: 0, cur: null, done: false } : null;
+      Object.assign(this.p, { x: 0, y: 0, h: 0, pl: 0, pr: 0, t: Date.now() });
+      this.matchT0 = Date.now(); this.st.state = "AUTO"; return this.ok();
+    }
+    if (path === "/stop") { this.matchT0 = 0; this.auto = null; }
     if (path === "/stream") { const hz = Math.max(0, Math.min(25, +a("hz") || 0)); return this.json({ hz, ttl: 10000 }); }
     if (path === "/drive" || path === "/mot") {
       this.tick();

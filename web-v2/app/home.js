@@ -41,7 +41,7 @@ export default function home(root) {
     box.append(h("div", { class: "kicker" }, "Welcome"), h("h1", {}, "Connect your robot"),
       h("p", { class: "mut", style: { maxWidth: "520px" } }, "Switch the robot on and pick it in the list. It shows as robodock-XXXX, the same name as on its screen."),
       h("div", { class: "connect-big" },
-        h("button", { class: "primary", disabled: !RB.can.ble || R.state === "connecting", onclick: () => doConnect("ble") }, icon("ble"), "Bluetooth", h("small", {}, RB.can.ble ? "no cable needed" : "not in this browser")),
+        h("button", { class: RB.can.ble ? "primary" : "", disabled: !RB.can.ble || R.state === "connecting", onclick: () => doConnect("ble") }, icon("ble"), "Bluetooth", h("small", {}, RB.can.ble ? "no cable needed" : "not in this browser")),
         h("button", { disabled: !RB.can.usb || R.state === "connecting", onclick: () => doConnect("usb") }, icon("usb"), "USB cable", h("small", {}, RB.can.usb ? "fastest, always trusted" : "not in this browser")),
         h("button", { onclick: () => doConnect("demo") }, icon("bot"), "Try the demo robot", h("small", {}, "nothing to plug in"))),
       known.length ? h("p", { class: "mut small" }, "This browser knows " + known.map(k => k.name).join(", ") + ".") : null,
@@ -141,10 +141,11 @@ export function robotSvg(hdg) {
   return `<svg class="robot-pic" viewBox="0 0 120 120" role="img" aria-label="Robot seen from above, heading ${Math.round(hdg)}°">
     <circle class="ring" cx="60" cy="60" r="48"/><circle class="ring2" cx="60" cy="60" r="32"/>
     <g transform="rotate(${-hdg} 60 60)">
-      <rect class="wheel" x="33" y="48" width="7" height="22" rx="2"/><rect class="wheel" x="80" y="48" width="7" height="22" rx="2"/>
-      <rect class="body" x="40" y="38" width="40" height="46" rx="6"/>
-      <path class="nose" d="M60 29 L66 37 L54 37 Z"/>
-      <rect class="arm" x="52" y="84" width="16" height="10" rx="2"/>
+      <rect class="wheel" x="33" y="66" width="7" height="18" rx="2"/><rect class="wheel" x="80" y="66" width="7" height="18" rx="2"/>
+      <rect class="body" x="40" y="40" width="40" height="44" rx="6"/>
+      <path class="arm" d="M44 31 H76 L80 40 H40 Z" opacity=".75"/>
+      <path class="nose" d="M60 22 L66 29 L54 29 Z"/>
+      <rect class="arm" x="56" y="70" width="8" height="12" rx="2"/>
     </g>
     <text x="60" y="115" text-anchor="middle">${Math.round(hdg)}°</text></svg>`;
 }

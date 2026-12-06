@@ -73,7 +73,7 @@ label.chk { display: inline-flex; align-items: center; gap: 8px; cursor: pointer
 .empty h2 { color: var(--fg); font-size: 22px; }
 
 /* ---------- shell */
-.app { display: grid; grid-template-rows: auto 1fr; height: 100vh; }
+.app { display: grid; grid-template-rows: auto 1fr; grid-template-columns: minmax(0, 1fr); height: 100vh; height: 100dvh; }
 .top { display: flex; align-items: center; gap: 12px; padding: 12px 20px; min-height: 64px; border-bottom: 1px solid transparent; }
 .top.sub { border-bottom-color: var(--line); background: #0e1014; }
 .logo { font-weight: 800; font-size: 21px; letter-spacing: -0.03em; color: var(--fg); text-decoration: none; display: flex; align-items: center; gap: 8px; }
@@ -389,18 +389,30 @@ pre.log { background: #07080a; border: 1px solid var(--line); border-radius: 12p
   .robot-row { grid-template-columns: 1fr; justify-items: center; }
   .doors { grid-template-columns: 1fr 1fr; gap: 12px; }
   .door { min-height: 128px; padding: 18px; } .door b { font-size: 22px; } .door span { font-size: 13px; }
-  .split, .setup-grid { grid-template-columns: 1fr; }
+  .split, .setup-grid { grid-template-columns: minmax(0, 1fr); }
+  .split > *, .setup-grid > * { min-width: 0; }
   .snav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
   .snav a { white-space: nowrap; }
   .content { padding: 20px 16px 40px; }
   .paths { grid-template-columns: 1fr; height: auto; }
-  .paths .plist { border-right: 0; max-height: 30vh; }
+  .paths .plist { border-right: 0; max-height: none; overflow: visible; }
   .paths .mapbox { flex: none; height: 96vw; padding: 8px; }
   .top .savedmsg { display: none; }
   .map-tools [data-el="speed"], .map-tools .tm, .map-tools .sep { display: none; }
   .result2 { grid-template-columns: 1fr; }
   .posrow { grid-template-columns: 7em minmax(0, 1fr) 4.5em auto; }
   .posrow .del { grid-column: 4; }
+  .stkpre { grid-template-columns: 1fr !important; }
+  .stkpre button { white-space: normal; text-align: left; }
+  /* settings: label on its own line, control below at full width */
+  .prm { grid-template-columns: minmax(0, 1fr); }
+  .prm .pc { flex-wrap: wrap; } .prm .pc input[type=range] { flex: 1 1 100%; width: auto; } .prm .pc input[type=number] { width: 6em; }
+  /* setup: the step list becomes a compact row of numbered chips */
+  .steps { flex-direction: row; overflow-x: auto; gap: 6px; padding-bottom: 4px; }
+  .stepbtn { flex: none; width: auto; min-height: 0; padding: 6px 12px 6px 6px; border-radius: 999px; gap: 8px; white-space: nowrap; }
+  .stepbtn small { display: none; }
+  .stepbtn:not(.on) .t { display: none; }
+  .top .crumb { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; font-size: 13px; }
 }
 
 /* two-choice switch in path steps: both choices shown, the current one lit */

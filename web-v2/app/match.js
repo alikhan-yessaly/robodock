@@ -7,6 +7,12 @@ import { h, icon, oops, toast, download } from "./ui.js";
 import { needRobot } from "./robotpage.js";
 import { stateName } from "./main.js";
 import { battPct } from "./home.js";
+import FIELD from "../../web/field-data.js";
+import RG from "../../web/robotgeo.js";
+import { stepsToPlan, splitPose } from "../../web/field.js";
+import { decodeSteps } from "../steps.js";
+
+const D = RG.dims(() => null);
 
 const AUTO = 28.5, BUF = 30, END = 150;
 const fmt = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`; };
@@ -15,6 +21,20 @@ export default function match(root) {
   const el = h("div", { class: "match" });
   root.append(el);
   let clock, phase, head, trace, kv, startBtn, prog, note, pts = [], lastT = 0;
+  // The selected program's path, when it is a path slot: where it starts on the
+  // field and its points, so the track is drawn on the real field.
+  let plan = null, planFor = null;
+  async function loadPlan() {
+    const n = RB.programs()[RB.program()], slot = (R.slots?.slots || []).find(x => x.name === n);
+    const key = slot ? slot.i + ":" + n + ":" + slot.n : null;
+    if (key === planFor) return;
+    planFor = key; plan = null;
+    if (!slot) { drawTrace(); return; }
+    try {
+      const r = await RB.json("/slot?i=" + slot.i), [start, steps] = splitPose(decodeSteps(r.d || ""));
+      if (start && planFor === key) { plan = stepsToPlan(steps, start); drawTrace(); }
+    } catch (e) { /* no plan: the track falls back to "from where it started" */ }
+  }
 
   function draw() {
     el.replaceChildren();
@@ -22,6 +42,7 @@ export default function match(root) {
     const autos = RB.programs();
     prog = h("select", { "aria-label": "Program", style: { minHeight: "52px", fontSize: "17px", fontWeight: 600, minWidth: "260px" }, onchange: () => RB.selectProgram(prog.value).catch(oops) },
       autos.map((a, i) => h("option", { value: i, selected: i === RB.program() }, a)));
+    planFor = undefined; loadPlan();
     startBtn = h("button", { class: "primary big", style: { minHeight: "64px", fontSize: "20px", padding: "0 32px" } });
     clock = h("div", { class: "clock", "aria-live": "off" }, "0:00.0");
     phase = h("div", { class: "phase" });
@@ -87,8 +108,28 @@ export default function match(root) {
     const p = pts[pts.length - 1];
     if (!p || Math.hypot(p.x - f.x, p.y - f.y) > 4) { pts.push({ x: f.x, y: f.y, h: f.h }); if (pts.length > 5000) pts.shift(); }
   }
+  function drawField() {   // the whole field, the planned path, and the track from the path's start
+    const g = trace.getContext("2d"), W = trace.width, F = FIELD.size, S = W / F;
+    g.setTransform(S, 0, 0, -S, 0, W);                       // metres, y up
+    g.fillStyle = "#2a2d33"; g.fillRect(0, 0, F, F);
+    for (const [x0, y0, x1, y1, w, col] of FIELD.tapes) { g.strokeStyle = col; g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); }
+    for (const d of FIELD.deco) if (d.type === "base") { g.fillStyle = d.color === "red" ? "rgba(229,72,77,.25)" : "rgba(59,130,246,.25)"; g.fillRect(d.v[0], d.v[1], d.v[2] - d.v[0], d.v[3] - d.v[1]); }
+    for (const [, x, y, hx, hy, a] of FIELD.statics) { g.save(); g.translate(x, y); g.rotate(a); g.fillStyle = "#8b93a0"; g.fillRect(-hx, -hy, 2 * hx, 2 * hy); g.restore(); }
+    const [sx, sy, sh] = plan.start, th = sh * Math.PI / 180, c = Math.cos(th), s = Math.sin(th);
+    const toF = p => [sx + (p.x * c - p.y * s) / 1000, sy + (p.x * s + p.y * c) / 1000];
+    g.setLineDash([0.025, 0.018]); g.strokeStyle = "rgba(125,211,252,.9)"; g.lineWidth = 0.01;
+    g.beginPath(); plan.pts.forEach((q, i) => i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y)); g.stroke(); g.setLineDash([]);
+    if (pts.length > 1) { g.strokeStyle = "#f5a524"; g.lineWidth = 0.012; g.lineJoin = "round"; g.beginPath(); pts.forEach((p, i) => { const [x, y] = toF(p); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); }
+    const f = R.frame, at = f && f.x != null ? toF(f) : [sx, sy], hh = th + (f?.h || 0) * Math.PI / 180;
+    g.save(); g.translate(at[0], at[1]); g.rotate(hh); RG.draw(g, D, { px: 1 / S, flag: sx + sy > F ? "#e5484d" : "#3b82f6" }); g.restore();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    const cap = "on the field, from the path's start · dashed blue: the plan";
+    g.font = "13px ui-monospace, monospace"; g.fillStyle = "rgba(15,18,22,.85)"; g.fillRect(6, W - 30, g.measureText(cap).width + 14, 22);
+    g.fillStyle = "#c4cad4"; g.fillText(cap, 13, W - 14);
+  }
   function drawTrace() {
     if (!trace) return;
+    if (plan) { drawField(); return; }
     const g = trace.getContext("2d"), W = trace.width;
     g.clearRect(0, 0, W, W);
     const span = Math.max(600, ...pts.map(p => Math.max(Math.abs(p.x), Math.abs(p.y)) * 2.3));
@@ -109,7 +150,8 @@ export default function match(root) {
     update(w) {
       if (w === "conn" || w === "params") { draw(); return; }
       if (w === "frame") { onFrame(); if (performance.now() - lastT > 100) { lastT = performance.now(); live(); drawTrace(); } }
-      if (w === "status") live();
+      if (w === "status") { live(); loadPlan(); }
+      if (w === "slots") { planFor = undefined; loadPlan(); }
     },
     unmount() {},
   };
