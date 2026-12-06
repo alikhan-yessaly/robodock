@@ -4,9 +4,18 @@
 #   v0.*  the old v1 firmware (firmware/robodock), as before.
 # No secrets needed: the built-in token is enough, so this works the same in a fork.
 name: robodock release
+# Or run it by hand (Actions > robodock release > Run workflow, or the API) with a tag name:
+# it then makes the tag on the chosen commit itself.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to create and release, e.g. v2.0.0-beta.1"
+        required: true
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 permissions:
   contents: write
 jobs:
@@ -20,10 +29,10 @@ jobs:
       - name: Board index
         run: arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
       - name: Build v2 (brain + io)
-        if: startsWith(github.ref_name, 'v2')
+        if: startsWith(env.TAG, 'v2')
         run: |
           tools/robodock2 build io
-          tools/robodock2 build brain --version "${GITHUB_REF_NAME#v}"
+          tools/robodock2 build brain --version "${TAG#v}"
           tools/robodock2 web-fw
           mkdir -p out
           cp web-v2/fw/brain.ino.bootloader.bin web-v2/fw/brain.ino.partitions.bin web-v2/fw/boot_app0.bin \
@@ -35,11 +44,11 @@ jobs:
           proto = int(re.search(r"#define PROTO_VERSION\s+(\d+)", open("../firmware/brain/config.h").read()).group(1))
           files = {n: {"size": os.path.getsize(n), "sha256": hashlib.sha256(open(n, "rb").read()).hexdigest()}
                    for n in sorted(os.listdir(".")) if n.endswith(".bin")}
-          json.dump({"version": os.environ["GITHUB_REF_NAME"], "proto": proto, "commit": os.environ["GITHUB_SHA"],
+          json.dump({"version": os.environ["TAG"], "proto": proto, "commit": os.environ["GITHUB_SHA"],
                      "repo": os.environ["GITHUB_REPOSITORY"], "files": files}, open("manifest.json", "w"), indent=1)
           PY
       - name: Build v1
-        if: "!startsWith(github.ref_name, 'v2')"
+        if: "!startsWith(env.TAG, 'v2')"
         run: |
           python3 tools/robodock build
           mkdir -p out && cp build/robodock.bin out/ && cd out
@@ -48,7 +57,7 @@ jobs:
           import hashlib, json, os, re
           proto = int(re.search(r"#define PROTO_VERSION\s+(\d+)", open("../firmware/robodock/config.h").read()).group(1))
           data = open("robodock.bin", "rb").read()
-          json.dump({"version": os.environ["GITHUB_REF_NAME"], "proto": proto, "commit": os.environ["GITHUB_SHA"],
+          json.dump({"version": os.environ["TAG"], "proto": proto, "commit": os.environ["GITHUB_SHA"],
                      "repo": os.environ["GITHUB_REPOSITORY"], "size": len(data),
                      "sha256": hashlib.sha256(data).hexdigest(), "file": "robodock.bin"}, open("manifest.json", "w"), indent=1)
           PY
@@ -56,6 +65,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" out/* \
-            --title "Robodock $GITHUB_REF_NAME" --generate-notes \
-            $([[ "$GITHUB_REF_NAME" == *-* ]] && echo --prerelease)
+          gh release create "$TAG" out/* --target "$GITHUB_SHA" \
+            --title "Robodock $TAG" --generate-notes \
+            $([[ "$TAG" == *-* ]] && echo --prerelease)
