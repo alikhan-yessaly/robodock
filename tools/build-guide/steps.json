@@ -21,7 +21,7 @@
   "j3d":     {"name":"Beam joiner, 3D right angle (blue)", "code":"03-0003", "kit":"MX120"},
   "tri":     {"name":"Triangle plate 6-8-10", "code":"17-0709", "kit":"MX120"},
   "ctrl":    {"name":"MATRIX R4 controller", "code":"MA-000V1-S", "kit":"MA321"},
-  "color":   {"name":"Colour sensor V3", "code":"MS-002V3-JST", "kit":"MA321"},
+  "color":   {"name":"Line Tracer 10CH V2", "code":"MS-018V2-JST", "kit":"MA321"},
   "tt":      {"name":"TT encoder motor", "code":"METT-MG001-BK", "kit":"MA321"},
   "ttbr":    {"name":"TT motor bracket (comes with motor)", "code":"METT-MG001-BK", "kit":"MA321"},
   "rim":     {"name":"TT wheel rim (blue)", "code":"TT-TIRE_B", "kit":"MA321"},

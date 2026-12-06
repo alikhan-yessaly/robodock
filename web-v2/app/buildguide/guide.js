@@ -33,7 +33,7 @@ export const PARTS = {
   j3d: { name: "Blue 3D corner joiner", code: "03-0003", kit: "MX120", have: { MX120: 2 } },
   tri: { name: "Triangle plate", code: "17-0709", kit: "MX120", have: { MX120: 4 } },
   ctrl: { name: "MATRIX R4 controller", code: "MA-000V1-S", kit: "MA321", have: { MA321: 1 } },
-  color: { name: "Colour sensor", code: "MS-002V3", kit: "MA321", have: { MA321: 1 } },
+  color: { name: "Line sensor, 10 channels", code: "MS-018V2", kit: "MA321", have: { MA321: 1 } },
   tt: { name: "TT encoder motor", code: "METT-MG001", kit: "MA321", have: { MA321: 2 } },
   ttbr: { name: "Motor bracket (comes with the motor)", code: "METT-MG001", kit: "MA321", have: { MA321: 2 } },
   rim: { name: "Wheel rim", code: "TT-TIRE_B", kit: "MA321", have: { MA321: 2 } },
@@ -49,7 +49,7 @@ export const PARTS = {
 };
 
 export const CHAPTERS = [
-  { title: "Base and controller", from: 1, to: 5, about: "big plate, controller, colour sensor" },
+  { title: "Base and controller", from: 1, to: 5, about: "big plate, controller, line sensor" },
   { title: "Side rails", from: 6, to: 10, about: "the beams that hold the frame together" },
   { title: "Motors and wheels", from: 11, to: 15, about: "two TT motors and two wheels" },
   { title: "Caster bridge", from: 16, to: 20, about: "built on the table, then two ball casters" },
@@ -64,8 +64,8 @@ export const STEPS = [
   ["Start the base", "Lay the big 9×21 plate flat. Stand a 13-hole C-beam along one long edge and fix it with 2 black connectors.", [["c5", 2], ["c13", 1], ["plate921", 1]]],
   ["Put on the controller", "Set the controller on the plate next to the C-beam. Push 4 white connectors through its corner holes into the plate.", [["c7", 4], ["ctrl", 1]]],
   ["Turn the base over", "The round arrows mean: turn the model over. Fix the small 3×5 plate where the red outline shows, with 2 white connectors.", [["c7", 2], ["gus35", 1]]],
-  ["Add the colour sensor", "Put a clear washer on each blue connector, push them through the sensor, then into the small plate. The washers keep the sensor at the right height.", [["washer", 2], ["c12", 2], ["color", 1]]],
-  ["Check the sensor", "This is how it should look: the sensor sits flat under the robot, facing the floor. Nothing new to add.", []],
+  ["Add the line sensor", "Put a clear washer on each blue connector, push them through the line sensor, then into the small plate. The washers keep the sensor at the right height above the floor.", [["washer", 2], ["c12", 2], ["color", 1]]],
+  ["Check the line sensor", "This is how it should look: the line sensor sits flat under the robot, facing the floor. Nothing new to add.", []],
   ["Second C-beam", "Turn the base back over. Join a second 13-hole C-beam to the end of the first one, where the arrows point.", [["c5", 2], ["c13", 1]]],
   ["Small L-beam", "Fix a 3-hole L-beam on the outside of the new C-beam, at the top.", [["c5", 2], ["l3", 1]]],
   ["Second small L-beam", "Fix the other 3-hole L-beam lower down, under the first one.", [["c5", 2], ["l3", 1]]],
