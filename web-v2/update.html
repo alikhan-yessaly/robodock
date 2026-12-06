@@ -44,7 +44,9 @@ const log = s => { $("log").textContent += s + "\n"; $("log").scrollTop = 1e9; }
 let link = null, image = null;
 
 async function hello() {
-  const h = JSON.parse((await link.req("/hello")).body);
+  const hb = (await link.req("/hello")).body;
+  let h;
+  try { h = JSON.parse(hb); } catch (e) { throw new Error(`/hello: bad JSON (${e.message}): ${JSON.stringify(hb.slice(0, 120))}`); }
   $("who").textContent = `${h.name}: ${h.ver || "?"} (${h.fw})`;
   return h;
 }
@@ -100,7 +102,7 @@ const preload = () => {
 $("target").onchange = preload;
 preload();
 
-async function status() { return JSON.parse((await link.req("/ota", 4000)).body); }
+async function status() { const b = (await link.req("/ota", 4000)).body; try { return JSON.parse(b); } catch (e) { throw new Error(`/ota: bad JSON (${e.message}): ${JSON.stringify(b.slice(0, 120))}`); } }
 
 $("go").onclick = async () => {
   $("go").disabled = true;

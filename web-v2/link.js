@@ -193,7 +193,9 @@ export const Keys = {
 // After connecting: prove the saved key. Returns "ok", or "pair" when the
 // robot needs the OLED code (first time, or the key was cleared on the robot).
 export async function login(link) {
-  const h = JSON.parse((await link.req("/hello")).body);
+  const hb = (await link.req("/hello")).body;
+  let h;
+  try { h = JSON.parse(hb); } catch (e) { throw new Error(`/hello: bad JSON (${e.message}): ${JSON.stringify(hb.slice(0, 120))}`); }
   link.hello = h;
   link.name = h.name;
   if (h.auth) return "ok";

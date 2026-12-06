@@ -40,7 +40,7 @@ const log = s => { $("out").textContent = s + "\n" + $("out").textContent; };
 let link = null, desc = null, plan = newPlan("redA"), steps = [];
 const hex = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
 async function rq(p, t) { const r = await link.req(p, t); if (r.code >= 400) throw new Error(`${p}: ${r.code} ${r.body}`); return r; }
-const rj = async p => JSON.parse((await rq(p)).body);
+const rj = async p => { const b = (await rq(p)).body; try { return JSON.parse(b); } catch (e) { throw new Error(`${p}: bad JSON (${e.message}): ${JSON.stringify(b.slice(0, 120))}`); } };
 
 function mount() {
   $("stage").replaceChildren(); $("tools").replaceChildren(); $("side").replaceChildren();

@@ -30,7 +30,12 @@ async function req(path, timeout) {
   if (r.code >= 400) throw new Error(`${path}: ${r.code} ${r.body.trim()}`);
   return r;
 }
-const json = async p => JSON.parse((await req(p)).body);
+// JSON with the request and the start of the reply in the error, so a bad reply can be traced
+export function parseJson(body, path) {
+  try { return JSON.parse(body); }
+  catch (e) { throw new Error(`${path}: bad JSON (${e.message}): ${JSON.stringify(body.slice(0, 120))}`); }
+}
+const json = async p => parseJson((await req(p)).body, p);
 function oops(e) { console.error(e); $("who").innerHTML = `<span class="err">${esc(e.message)}</span>`; }
 document.addEventListener("click", async e => {
   const p = e.target.dataset?.req;
