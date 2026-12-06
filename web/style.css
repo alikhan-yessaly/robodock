@@ -459,3 +459,17 @@ svg text { font-family: system-ui, sans-serif; }
 }
 .svsteps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 8px; }
 .bctl .chk { white-space: nowrap; }
+
+/* two-choice switch in path steps: both choices shown, the current one lit */
+.map .act .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; flex: none; }
+.map .act .seg button { padding: 0 7px; font-size: .78rem; border: 0; border-radius: 0; background: transparent; color: var(--mut); white-space: nowrap; }
+.map .act .seg button + button { border-left: 1px solid var(--line); }
+.map .act .seg button.on { background: var(--acc); color: var(--acc-fg); font-weight: 600; }
+.map .act { flex-wrap: wrap; }
+.map-zoom { position: absolute; right: 10px; bottom: 10px; display: flex; flex-direction: column; border-radius: 8px; overflow: hidden; background: var(--bg, #fff); box-shadow: 0 0 0 1px var(--line), 0 4px 14px rgba(0,0,0,.15); z-index: 2; }
+.map-zoom button { width: 36px; min-height: 32px; padding: 0; border: 0; border-radius: 0; background: transparent; font-weight: 600; font-size: 17px; }
+.map-zoom button + button { border-top: 1px solid var(--line); }
+.map-zoom button[data-z="fit"] { font-size: 10px; color: var(--mut); }
+.map-zoom button:disabled { opacity: .35; }
+.map-sideview { margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 6px; background: #0b0d10; }
+.map-sideview canvas { display: block; width: 100%; height: 170px; }

@@ -118,11 +118,41 @@ const BACK_COL = "rgba(251,146,60,0.95)", FWD_COL = "rgba(250,204,21,0.95)";
 const ALLY = { red: [229, 72, 77], blue: [59, 130, 246] };
 const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 
-const D = RG.dims(() => null);              // robot shape (robotgeo.js defaults)
+let D = RG.dims(() => null);                // robot shape (robotgeo.js defaults: the LOM 2027 demo robot)
+// The robot's own sizes (mm / deg by robotgeo.js key; missing keys keep the defaults).
+export function setRobotShape(mm) { D = RG.dims(k => mm?.[k]); }
+export const robotDims = () => D;
+
+// Field items in 3D: footprint boxes with a height range (metres above the mat).
+// Heights from the Season Rules and the field build guides (8 mm hole pitch);
+// the Trident's are scaled from Season Rules Fig. 12, about ±2 cm.
+const START_MAX = 0.32;                      // robot must fit 32 x 32 cm at the start (General Rules 3.1.1)
+const Z = { leg: [0, 0.082], bar: [0.058, 0.082], pillar: [0, 0.10] };
+const OBST = (() => {
+  const out = [];
+  for (const [kind, cx, cy, hx, hy, a] of FIELD.statics) {
+    if (kind === "trident") continue;
+    out.push({ kind, cx, cy, hx, hy, a, z: Z[kind] || [0, 0.3] });
+  }
+  for (const d of FIELD.deco) {
+    const v = d.v;
+    if (d.type === "beam" || d.type === "banner") {          // main beam halves / crossbars, overhead
+      const [x0, y0, x1, y1] = v, L = Math.hypot(x1 - x0, y1 - y0);
+      out.push({ kind: d.type === "beam" ? "beam" : "crossbar", cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, hx: L / 2, hy: 0.012,
+                 a: Math.atan2(y1 - y0, x1 - x0), z: d.type === "beam" ? [0.225, 0.258] : [0.258, 0.28] });
+    } else if (d.type === "core") {
+      out.push({ kind: "core", cx: v[0], cy: v[1], hx: 0.0435, hy: 0.0435, a: Math.PI / 4, z: [0.258, 0.32] });
+      // the column: two uprights in a C beam on the mat, along the Center Line
+      out.push({ kind: "trident", cx: v[0], cy: v[1], hx: 0.116, hy: 0.05, a: -Math.PI / 4, z: [0, 0.03] });
+      out.push({ kind: "trident", cx: v[0], cy: v[1], hx: 0.05, hy: 0.02, a: -Math.PI / 4, z: [0, 0.26] });
+    }
+  }
+  return out;
+})();
 const isRed = p => p.start[0] + p.start[1] > F;
 const poseName = p => Object.keys(POSES).find(k => Math.abs(POSES[k][0] - p.start[0]) < 1e-3 && Math.abs(POSES[k][1] - p.start[1]) < 1e-3);
 const isServo = a => ACTIONS[a.a]?.servo;
-const newPt = (x, y, rev = true) => ({ x: snap(x), y: snap(y), rev, speed: 0, acts: [] });
+const newPt = (x, y, rev = false) => ({ x: snap(x), y: snap(y), rev, speed: 0, acts: [] });
 
 // The field is symmetric by a 180 degree turn about its centre (Red A <-> Blue A,
 // Red B <-> Blue B; POSES above), not by a mirror line. So the copy for the other
@@ -271,7 +301,7 @@ export function stepsToPlan(steps, start = POSES.redA) {
 function robotBoxes(x, y, th, closed, arm = 1) {
   const c = Math.cos(th), s = Math.sin(th);
   return RG.boxes(D, arm, closed ? CUBE : 0.105, closed).map(b =>
-    ({ cx: x + b.c[0] * c - b.c[1] * s, cy: y + b.c[0] * s + b.c[1] * c, hx: b.hx, hy: b.hy, a: th, what: b.what }));
+    ({ cx: x + b.c[0] * c - b.c[1] * s, cy: y + b.c[0] * s + b.c[1] * c, hx: b.hx, hy: b.hy, a: th, z: b.z, what: b.what }));
 }
 function corners(b) {
   const c = Math.cos(b.a), s = Math.sin(b.a);
@@ -331,7 +361,7 @@ function simulate(p, geo = geometry(p)) {
     for (let k = 1; k <= n; k++) { h += d / DEG / n; push(leg, false, Math.abs(d / n) / W_TURN); }
     h = target; return d;
   };
-  push(0);
+  push(0); samples[0].first = true;
   p.pts.forEach((q, i) => {
     const g = geo[i], leg = { turn: 0, dist: 0, flow: flowing, from: [x, y], arm, sense: [] };
     if (i > 0) {
@@ -401,11 +431,16 @@ const crossesCentre = (boxes, red) => boxes.some(b => corners(b).some(([cx, cy])
 function sampleHits(s, red, note) {
   let bad = false;
   const boxes = robotBoxes(s.x, s.y, s.th, s.closed, s.arm);
-  for (const [kind, cx, cy, hx, hy, a] of FIELD.statics) {
-    const o = { cx, cy, hx, hy, a };
+  for (const o of OBST) {
     for (const b of boxes) {
-      if (b.what === "cube" && kind === "bar") continue;   // cubes pass under the base bars
-      if (overlap(b, o)) { bad = true; note?.(s.leg, t("map.ck.hit", { what: t("map.part." + b.what), kind: t("map.kind." + kind) })); }
+      if (b.z[1] <= o.z[0] || b.z[0] >= o.z[1]) continue;   // passes over or under it
+      if (overlap(b, o)) { bad = true; note?.(s.leg, t("map.ck.hit", { what: t("map.part." + b.what), kind: t("map.kind." + o.kind) })); }
+    }
+  }
+  if (s.first) {
+    const e = RG.extent(D, s.arm, s.closed ? CUBE : 0.105);
+    if (e[1] - e[0] > START_MAX + 1e-3 || e[3] - e[2] > START_MAX + 1e-3) {
+      bad = true; note?.(s.leg, t("map.ck.size", { l: Math.round((e[1] - e[0]) * 100), w: Math.round((e[3] - e[2]) * 100) }));
     }
   }
   if (crossesCentre(boxes, red)) { bad = true; note?.(s.leg, t("map.ck.centre")); }
@@ -430,6 +465,7 @@ function resolveRadii(p) {
   p.pts.forEach((q, i) => { if (over[i] != null) q.r = Math.round(over[i] * 1000); else delete q.r; });
 }
 
+export function checkPlan(p) { return check(p); }   // for tests: the map's footprint check
 function check(p) {
   const sim = simulate(p), red = isRed(p), issues = new Map();
   const note = (leg, msg) => { const k = `${leg}|${msg}`; if (!issues.has(k)) issues.set(k, { leg, msg }); };
@@ -455,7 +491,8 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   if (opts.ops) opsFn = opts.ops;
   const toolsEl = opts.tools || document.createElement("div"), sideEl = opts.side || document.createElement("div");
   root.classList.add("map"); sideEl.classList.add("map");
-  root.innerHTML = `<div class="map-stage"><canvas></canvas><div class="map-tip"></div></div>`;
+  root.innerHTML = `<div class="map-stage"><canvas></canvas><div class="map-tip"></div>
+    <div class="map-zoom" role="group" aria-label="${esc(t("map.zoom"))}"><button data-z="in" title="${esc(t("map.zoom.in"))} (+)" aria-label="${esc(t("map.zoom.in"))}">+</button><button data-z="fit" title="${esc(t("map.zoom.fit"))} (0)">100%</button><button data-z="out" title="${esc(t("map.zoom.out"))} (−)" aria-label="${esc(t("map.zoom.out"))}">−</button></div></div>`;
   toolsEl.innerHTML = `
       <button data-el="play" class="play">${ic("play")}<span>${t("map.play")}</span></button>
       <span class="seg" data-el="speed"><button data-s="1" class="on">1×</button><button data-s="2">2×</button><button data-s="4">4×</button></span>
@@ -469,7 +506,8 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
       </div>
       <div class="map-steps" data-el="steps"></div>
       <div class="map-check" data-el="check"></div>
-      <details class="small mut"><summary>${t("map.help")}</summary><ul>${[1, 2, 3, 4, 5, 6].map(i => `<li>${t("map.help." + i)}</li>`).join("")}</ul></details>`;
+      <div class="map-sideview"><div class="small mut" data-el="sidecap"></div><canvas data-el="side" height="170"></canvas></div>
+      <details class="small mut"><summary>${t("map.help")}</summary><ul>${[1, 2, 3, 4, 5, 7, 6].map(i => `<li>${t("map.help." + i)}</li>`).join("")}</ul></details>`;
   const hosts = [root, toolsEl, sideEl];
   const $ = s => { for (const h of hosts) { const e = h.querySelector(`[data-el="${s}"]`); if (e) return e; } return null; };
   const qa = s => hosts.flatMap(h => [...h.querySelectorAll(s)]);
@@ -477,19 +515,54 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   const tip = root.querySelector(".map-tip");
 
   // ---------------------------------------------------------------- view
-  const VIEW = { min: -0.12, max: F + 0.12 };
-  let scale = 300, dpr = 1, size = 0, staticLayer = null;
-  const W2S = (x, y) => [(x - VIEW.min) * scale, (VIEW.max - y) * scale];
-  const S2W = (px, py) => [px / scale + VIEW.min, VIEW.max - py / scale];
-  const worldT = c => c.setTransform(dpr * scale, 0, 0, -dpr * scale, -dpr * VIEW.min * scale, dpr * VIEW.max * scale);
+  // The view: the whole mat at zoom 1; zoomed in, a square window of it
+  // around (cx, cy), moved by dragging with the right button, Space + drag,
+  // two fingers or the wheel. x0 = left edge, yT = top edge (field metres).
+  const VIEW = { pad: 0.12, zoom: 1, cx: F / 2, cy: F / 2 };
+  const ZMAX = 6;
+  let scale = 300, dpr = 1, size = 0, staticLayer = null, x0 = -VIEW.pad, yT = F + VIEW.pad;
+  const span = () => (F + 2 * VIEW.pad) / VIEW.zoom;
+  function placeView() {
+    const half = span() / 2, lo = -VIEW.pad + half, hi = F + VIEW.pad - half;
+    VIEW.cx = Math.max(lo, Math.min(hi, VIEW.cx)); VIEW.cy = Math.max(lo, Math.min(hi, VIEW.cy));
+    x0 = VIEW.cx - half; yT = VIEW.cy + half;
+    if (size) scale = size / span();
+  }
+  const W2S = (x, y) => [(x - x0) * scale, (yT - y) * scale];
+  const S2W = (px, py) => [px / scale + x0, yT - py / scale];
+  const worldT = c => c.setTransform(dpr * scale, 0, 0, -dpr * scale, -dpr * x0 * scale, dpr * yT * scale);
+  // zoom by a factor, keeping the world point under screen point sp (default: the middle) still
+  function zoomBy(f, sp) {
+    const z = Math.max(1, Math.min(ZMAX, VIEW.zoom * f));
+    if (z === VIEW.zoom) return;
+    const at = sp || [size / 2, size / 2], w = S2W(...at);
+    VIEW.zoom = z; placeView();
+    const w2 = S2W(...at);
+    VIEW.cx += w[0] - w2[0]; VIEW.cy += w[1] - w2[1]; placeView();
+    drawStatic(); draw(); zoomUi();
+  }
+  function panBy(dxPx, dyPx) {
+    if (VIEW.zoom === 1) return;
+    VIEW.cx -= dxPx / scale; VIEW.cy += dyPx / scale; placeView(); drawStatic(); draw();
+  }
+  function zoomUi() {
+    const z = root.querySelector(".map-zoom");
+    if (!z) return;
+    // keep the buttons inside the map's bottom-right corner, wherever the square canvas sits
+    z.style.right = Math.max(0, (stage.clientWidth - size) / 2) + 10 + "px";
+    z.style.bottom = Math.max(0, (stage.clientHeight - size) / 2) + 10 + "px";
+    z.querySelector("[data-z=out]").disabled = VIEW.zoom <= 1;
+    z.querySelector("[data-z=in]").disabled = VIEW.zoom >= ZMAX;
+    z.querySelector("[data-z=fit]").textContent = Math.round(VIEW.zoom * 100) + "%";
+  }
   function resize() {
     const w = Math.floor(stage.clientHeight > 40 ? Math.min(stage.clientWidth, stage.clientHeight) : stage.clientWidth);
     if (!w || w === size) return;
     size = w; dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(w * dpr);
     canvas.style.height = w + "px"; canvas.style.width = w + "px";
-    scale = w / (VIEW.max - VIEW.min);
-    drawStatic(); draw();
+    placeView();
+    drawStatic(); draw(); zoomUi();
   }
   const ro = new ResizeObserver(resize); ro.observe(stage);
 
@@ -575,7 +648,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     RG.draw(ctx, D, { px, flag: isRed(p) ? "#e5484d" : "#3b82f6" }); ctx.restore();
     {                                         // start: an arrow out of the robot's front
       const th = p.start[2] / DEG, ux = Math.cos(th), uy = Math.sin(th), x = p.start[0], y = p.start[1];
-      const a = [x + ux * (D.fx + 0.015), y + uy * (D.fx + 0.015)], b = [x + ux * (D.fx + 0.10), y + uy * (D.fx + 0.10)];
+      const a = [x + ux * (D.rx + 0.015), y + uy * (D.rx + 0.015)], b = [x + ux * (D.rx + 0.10), y + uy * (D.rx + 0.10)];
       stroke([a, b], "rgba(255,255,255,0.85)", 2); arrowHead(b[0], b[1], ux, uy, "rgba(255,255,255,0.85)");
     }
     if (ck) {
@@ -615,6 +688,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
         ctx.beginPath(); ctx.moveTo(hx + d, hy); ctx.lineTo(hx, hy + d); ctx.lineTo(hx - d, hy); ctx.lineTo(hx, hy - d); ctx.fill();
       });
     }
+    if (pl) drawSideView(pl);
     if (pl) {                                 // Play: the trail so far and the robot, arm and gripper as they are
       stroke(ck.samples.slice(0, P.play.i + 1).map(s => [s.x, s.y]), "rgba(244,244,245,0.9)", 2.5);
       ctx.save(); ctx.translate(pl.x, pl.y); ctx.rotate(pl.th);
@@ -768,8 +842,52 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   const showTip = (sp, s) => { tip.textContent = s; tip.style.display = s ? "block" : "none"; tip.style.left = Math.min(sp[0] + 14, size - 160) + "px"; tip.style.top = sp[1] + 14 + "px"; };
   const hideTip = () => { tip.style.display = "none"; };
 
+  // panning and pinching (zoomed view)
+  const touches = new Map();
+  let spaceDown = false, pan = null, pinch = null;
+  canvas.addEventListener("contextmenu", e => { if (VIEW.zoom > 1) e.preventDefault(); });
   canvas.addEventListener("pointerdown", e => {
-    if (e.button !== 0) return;
+    if (e.pointerType === "touch") {
+      touches.set(e.pointerId, screenPos(e));
+      if (touches.size === 2) {             // two fingers: pinch to zoom, move to pan; drop any drag the first finger began
+        if (P.drag) { if (P.drag.moved && P.drag.before) { undo(); } P.drag = null; }
+        const [a, b] = [...touches.values()];
+        pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
+        e.stopImmediatePropagation(); return;
+      }
+    }
+    if (VIEW.zoom > 1 && (e.button === 1 || e.button === 2 || (e.button === 0 && spaceDown))) {
+      pan = { at: screenPos(e) }; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = "grabbing";
+      e.preventDefault(); e.stopImmediatePropagation();
+    }
+  });
+  canvas.addEventListener("pointermove", e => {
+    if (e.pointerType === "touch" && touches.has(e.pointerId)) touches.set(e.pointerId, screenPos(e));
+    if (pinch && touches.size === 2) {
+      const [a, b] = [...touches.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      panBy(mid[0] - pinch.mid[0], mid[1] - pinch.mid[1]);
+      if (pinch.d > 10) zoomBy(d / pinch.d, mid);
+      pinch = { d, mid }; e.stopImmediatePropagation(); return;
+    }
+    if (pan) { const sp = screenPos(e); panBy(sp[0] - pan.at[0], sp[1] - pan.at[1]); pan.at = sp; e.stopImmediatePropagation(); }
+  });
+  const endTouch = e => {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) pinch = null;
+    if (pan) { pan = null; canvas.style.cursor = spaceDown ? "grab" : "default"; e.stopImmediatePropagation(); }
+  };
+  canvas.addEventListener("pointerup", endTouch);
+  canvas.addEventListener("pointercancel", endTouch);
+  document.addEventListener("keyup", e => { if (e.key === " ") { spaceDown = false; if (!pan) canvas.style.cursor = "default"; } });
+  root.querySelector(".map-zoom").addEventListener("click", e => {
+    const z = e.target.closest("[data-z]")?.dataset.z; if (!z) return;
+    const sel = plan.pts[P.wp], at = z === "in" && sel && VIEW.zoom === 1 ? W2S(sel.x, sel.y) : null;   // first zoom: towards the selected point
+    if (z === "in") zoomBy(1.5, at); else if (z === "out") zoomBy(1 / 1.5);
+    else { VIEW.zoom = 1; placeView(); drawStatic(); draw(); zoomUi(); }
+  });
+
+  canvas.addEventListener("pointerdown", e => {
+    if (e.button !== 0 || touches.size > 1) return;
     stopPlay();
     const sp = screenPos(e), w = S2W(...sp), k = near(e);
     const i = nearestWp(sp, k), arc = i < 0 ? nearestArc(sp, k) : -1;
@@ -783,7 +901,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
       if (!onMat(w)) return;
       edit();
       const leg = nearestLeg(sp, k), at = leg > 0 ? leg : plan.pts.length;   // on a leg: insert there, else append
-      plan.pts.splice(at, 0, newPt(w[0], w[1], leg > 0 ? !!plan.pts[at].rev : true));
+      plan.pts.splice(at, 0, newPt(w[0], w[1], leg > 0 ? !!plan.pts[at].rev : plan.pts.length > 1 ? !!plan.pts[plan.pts.length - 1].rev : false));
       P.wp = at; P.drag = { i: at, before: null, moved: true };
       changed();
     }
@@ -838,7 +956,11 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   canvas.addEventListener("pointercancel", up);
   canvas.addEventListener("pointerleave", () => { if (!P.drag) { P.hover = null; hideTip(); draw(); } });
   canvas.addEventListener("wheel", e => {
-    if (nearestWp(screenPos(e)) !== 0) return;
+    if (nearestWp(screenPos(e)) !== 0) {
+      if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * 0.01), screenPos(e)); }   // trackpad pinch, Ctrl + wheel
+      else if (VIEW.zoom > 1) { e.preventDefault(); panBy(-e.deltaX, -e.deltaY); }
+      return;
+    }
     e.preventDefault();
     if (!P.wheelT || performance.now() - P.wheelT > 800) edit();
     P.wheelT = performance.now();
@@ -852,6 +974,10 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === "z" && !typing()) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if (typing() || mod) return;
+    if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomBy(1.5); return; }
+    if (e.key === "-" || e.key === "_") { e.preventDefault(); zoomBy(1 / 1.5); return; }
+    if (e.key === "0") { VIEW.zoom = 1; placeView(); drawStatic(); draw(); zoomUi(); return; }
+    if (e.key === " " && VIEW.zoom > 1 && canvas.matches(":hover")) { e.preventDefault(); spaceDown = true; if (!pan) canvas.style.cursor = "grab"; return; }
     if (e.key === " " && document.activeElement === document.body) { e.preventDefault(); P.play?.raf ? stopPlay() : startPlay(); return; }
     if (e.key === "Delete" || e.key === "Backspace") { if (P.wp > 0) { e.preventDefault(); deletePoint(P.wp); } }
     else if (e.key === "s" || e.key === "S") toggleSmooth(P.wp);
@@ -871,6 +997,38 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   document.addEventListener("keydown", onKey);
 
   // ---------------------------------------------------------- side panel
+  // Side view of the robot as it is at the selected point (or while playing),
+  // against the field's heights: what the claw clears and what it hits.
+  const SIDE_BANDS = [["map.h.bar", 0.058, 0.082, "190,196,206"], ["map.h.pillar", 0.05, 0.10, "125,115,98"],
+    ["map.h.hang", 0.15, 0.215, "229,72,77"], ["map.h.beam", 0.225, 0.258, "93,107,124"]];
+  function drawSideView(smp) {
+    const cv = $("side"); if (!cv || !cv.isConnected) return;
+    const w = cv.clientWidth; if (!w) return;
+    const r = window.devicePixelRatio || 1, H = 170;
+    if (cv.width !== Math.round(w * r)) { cv.width = Math.round(w * r); cv.height = H * r; }
+    const c = cv.getContext("2d"); c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, w, H);
+    const s = Math.min((w - 70) / 0.75, (H - 16) / 0.36), ox = 70 + 0.32 * s, oy = H - 8;
+    c.font = "10px ui-monospace, Menlo, monospace"; c.textBaseline = "middle";
+    for (const [k, z0, z1, col] of SIDE_BANDS) {
+      c.fillStyle = `rgba(${col},0.16)`; c.fillRect(64, oy - z1 * s, w - 64, (z1 - z0) * s);
+      c.fillStyle = `rgba(${col},0.9)`;
+      if (k === "map.h.pillar") { c.textAlign = "right"; c.fillText(t(k), w - 4, oy - (z0 + z1) / 2 * s); c.textAlign = "left"; }
+      else c.fillText(t(k), 2, oy - (z0 + z1) / 2 * s);
+    }
+    c.strokeStyle = "rgba(160,170,185,0.6)"; c.beginPath(); c.moveTo(64, oy); c.lineTo(w, oy); c.stroke();
+    const f = smp ? smp.arm : 1;
+    const a = RG.drawSide(c, D, f, s, ox, oy, { claw: smp?.bad ? "#f87171" : "#f5a524" });
+    if (smp?.closed) { c.fillStyle = "#e8e2d2"; const [cx, cz] = a.at(1 - CUBE / D.cl); c.fillRect(ox + cx * s - CUBE / 2 * s, oy - (cz + CUBE / 2) * s, CUBE * s, CUBE * s); }
+    $("sidecap").textContent = t("map.side", { h: Math.round(a.tipZ * 100), deg: Math.round(a.e * DEG) });
+  }
+  function sideSample() {
+    const ck = P.ck; if (!ck) return null;
+    if (P.play) return ck.samples[P.play.i];
+    let last = ck.samples[0];
+    for (const x of ck.samples) if (x.leg <= (P.wp ?? 0)) last = x;
+    return last;
+  }
+
   function renderSide() {
     const p = plan, ck = P.ck, n = p.pts.length, pn = poseName(p);
     qa("[data-pose]").forEach(b => b.classList.toggle("on", b.dataset.pose === pn));
@@ -887,20 +1045,24 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
         : !l || !l.dist ? t("map.stay")
         : `${!l.flow && Math.abs(l.turn) >= 1 ? t("map.turn", { d: `${l.turn > 0 ? "+" : ""}${l.turn.toFixed(0)}` }) + ", " : ""}${t(q.rev ? "map.back" : "map.drive")} ${(l.dist * 1000).toFixed(0)} mm${l.flow ? " " + t("map.rolling") : ""}`;
       const arcRow = g ? `<div class="act arc"><span class="ar">↷</span><span>${t("map.curve")} ${g.phi > 0 ? "+" : ""}${(g.phi * DEG).toFixed(0)}°</span><span class="mut">r ${Math.round(g.r * 1000)} mm</span></div>` : "";
+      // a two-choice switch: both choices are shown and the current one is lit,
+      // so the button text never has to mean "now" or "after you press"
+      const seg = (op, cur, opts, tip) => `<span class="seg" role="radiogroup" title="${esc(tip)}">` +
+        opts.map(([v, txt]) => `<button type="button" role="radio" aria-checked="${v === cur}" class="${v === cur ? "on" : ""}" data-op="${op}" data-v="${v}">${txt}</button>`).join("") + `</span>`;
       const acts = q.acts.map((a, k) => {
         let ctl = "";
         let label = `<span title="${actTip(a.a)}">${actLabel(a.a)}</span>`;
         if (a.a === "macro") label = macroPick(a);
         if (isServo(a)) {
           label = servoPick(a);
-          ctl = `<button class="wt ${a.wait === false ? "go" : ""}" data-op="wait" title="${esc(t("map.wait.tip"))}">${a.wait === false ? t(i + 1 < n ? "map.whilemoving" : "map.nowait") : t("map.waits")}</button>`;
+          ctl = seg("wait", a.wait === false ? "0" : "1", [["1", t("map.waits")], ["0", t(i + 1 < n ? "map.whilemoving" : "map.nowait")]], t("map.wait.tip"));
         }
         else if (isSense(a)) {
           label = a.a === "follow" ? `<span title="${actTip("follow")}">${actLabel("follow")}</span>` : untilPick(a);
           ctl = `<span class="mut">≤</span><input type="number" data-op="mm" value="${a.mm | 0}" min="0" max="5000" step="10" title="${esc(t("map.until.limit.tip"))}"> mm` +
             `<span class="mut">${t("map.power")}</span><input type="number" data-op="aspeed" value="${a.speed | 0}" min="0" max="100" style="width:3.6em" title="${esc(t("map.power.tip"))}">` +
             (a.a === "follow" ? `<input type="number" data-op="gain" value="${a.gain | 0}" min="0" max="500" step="5" style="width:3.8em" title="${esc(t("map.follow.gain.tip"))}">` :
-            `<button class="wt ${a.rev ? "go" : ""}" data-op="arev" title="${esc(t("map.until.rev.tip"))}">${a.rev ? t("map.back") : t("map.fwd")}</button>`);
+            seg("arev", a.rev ? "1" : "0", [["0", t("map.fwd")], ["1", t("map.back")]], t("map.until.rev.tip")));
         }
         else if (a.a === "wait") ctl = `<input type="number" data-op="ms" value="${+a.ms || 0}" min="0" max="30000" step="100" title="${esc(t("map.wait.ms.tip"))}"> ms`;
         else if (a.a === "face") ctl = `<input type="number" data-op="deg" value="${+a.deg || 0}" step="5" title="${esc(t("map.face.tip"))}"> °`;
@@ -934,6 +1096,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     $("check").innerHTML = !ck ? "" : ck.issues.map(x => `<div class="issue bad" data-leg="${x.leg}">${ic("x")} ${where(x)} ${esc(x.msg)}</div>`).join("") +
       warns.map(x => `<div class="issue warn" data-leg="${x.leg}">! ${where(x)} ${esc(x.msg)}</div>`).join("") +
       (!ck.issues.length ? `<div class="issue ok">${ic("check")} ${t("map.ck.ok")} · ${ck.total.toFixed(2)} m</div>` : "");
+    drawSideView(sideSample());
   }
 
   $("steps").addEventListener("click", e => {
@@ -957,8 +1120,12 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     if (op === "up") return movePoint(i, -1);
     if (op === "down") return movePoint(i, 1);
     if (op === "delact") { edit(); q.acts.splice(k, 1); changed(); return; }
-    if (op === "arev") { edit(); q.acts[k].rev = !q.acts[k].rev; changed(); return; }
-    if (op === "wait") { edit(); q.acts[k].wait = q.acts[k].wait === false; changed(); return; }
+    if (op === "arev" || op === "wait") {
+      const a = q.acts[k], v = e.target.closest("[data-v]")?.dataset.v === "1";
+      const now = op === "arev" ? !!a.rev : a.wait !== false;
+      if (v === now) return;
+      edit(); if (op === "arev") a.rev = v; else a.wait = v; changed(); return;
+    }
     if (P.wp !== i && !["INPUT", "SELECT", "BUTTON", "LABEL"].includes(e.target.tagName)) { P.wp = i; renderSide(); draw(); }
   });
   $("steps").addEventListener("change", e => {

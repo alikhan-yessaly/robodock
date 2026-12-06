@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robodock v2 alpha: wireless update</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+  button { font: inherit; padding: .4rem 1rem; margin: .2rem .4rem .2rem 0; }
+  progress { width: 100%; height: 1.4rem; }
+  pre { background: #f4f4f4; padding: .6rem; white-space: pre-wrap; font-size: 13px; max-height: 20rem; overflow: auto; }
+  .row { margin: .8rem 0; }
+</style>
+</head>
+<body>
+<h1>Wireless firmware update</h1>
+<p>Robodock v2 alpha test page. Chrome or Edge, Bluetooth on.</p>
+
+<div class="row">
+  <button id="connect">Connect</button>
+  <span id="who">not connected</span>
+</div>
+<div class="row">
+  Chip: <select id="target"><option value="brain">brain (ESP32-S3)</option><option value="io">io (RA4M1)</option></select>
+  Firmware: <input type="file" id="file" accept=".bin">
+  <span id="fileinfo"></span>
+</div>
+<div class="row">
+  <button id="go" disabled>Update</button>
+  <progress id="bar" max="1" value="0"></progress>
+  <div id="speed"></div>
+</div>
+<pre id="log"></pre>
+
+<script type="module">
+import { BleLink, SVC, login, startPairing, finishPairing } from "./link.js";
+import { md5 } from "./md5.js";
+
+const OTA = "6e400010-b5a3-f393-e0a9-e50e24dcca9e";
+const DATA = 176;                 // bytes per write (+4 offset) fits a 185-byte MTU
+const WINDOW = 24;                // writes between progress checks (~4 KB)
+const $ = id => document.getElementById(id);
+const log = s => { $("log").textContent += s + "\n"; $("log").scrollTop = 1e9; };
+let link = null, image = null;
+
+async function hello() {
+  const hb = (await link.req("/hello")).body;
+  let h;
+  try { h = JSON.parse(hb); } catch (e) { throw new Error(`/hello: bad JSON (${e.message}): ${JSON.stringify(hb.slice(0, 120))}`); }
+  $("who").textContent = `${h.name}: ${h.ver || "?"} (${h.fw})`;
+  return h;
+}
+
+$("connect").onclick = async () => {
+  try {
+    link = await BleLink.pick();
+    // one reconnect loop at a time (a restart can fire "disconnected" twice,
+    // and a second loop reopening the link invalidates the first one's handles)
+    { const orig = link.dropped.bind(link); let busy = null; link.dropped = () => busy ??= orig().finally(() => { busy = null; }); }
+    log("connected to " + link.name);
+    if (await login(link) === "pair") {
+      const r = await startPairing(link);
+      if (r.code !== 200) throw new Error("pairing refused: " + r.body + " (robot must be in READY)");
+      const code = prompt("Type the 6-digit code shown on the robot's OLED");
+      const f = await finishPairing(link, (code || "").trim());
+      if (f.code !== 200) throw new Error("pairing failed: " + f.body);
+      if (await login(link) !== "ok") throw new Error("login failed after pairing");
+      log("paired");
+    }
+    const h = await hello();
+    log(`running ${h.ver} build ${h.fw}`);
+    // After a restart the link reopens by itself; the first try can still hit
+    // characteristics from before, so retry a few times.
+    let back = false;
+    link.onBack = async () => {
+      if (back) return; back = true;
+      for (let i = 0; i < 5; i++) {
+        try { await login(link); const h = await hello(); log(`reconnected: now running ${h.ver} build ${h.fw}`); break; }
+        catch (e) { await new Promise(r => setTimeout(r, 1000)); }
+      }
+      back = false;
+    };
+    $("go").disabled = !image;
+  } catch (e) { log("error: " + e.message); }
+};
+
+async function loadImage(buf, name) {
+  image = new Uint8Array(buf);
+  if ($("target").value === "brain" && image[0] !== 0xE9) { log("warning: this does not look like an ESP32 app image"); }
+  image.md5 = md5(image);
+  $("fileinfo").textContent = `${name}: ${image.length} bytes, md5 ${image.md5.slice(0, 8)}…`;
+  $("go").disabled = !link;
+}
+$("file").onchange = async e => { const f = e.target.files[0]; if (f) await loadImage(await f.arrayBuffer(), f.name); };
+// served next to a build: pick it up without the file dialog
+const preload = () => {
+  const name = $("target").value + ".ino.bin";
+  image = null; $("fileinfo").textContent = ""; $("go").disabled = true;
+  const try1 = url => fetch(url).then(r => r.ok ? r.arrayBuffer() : null).catch(() => null);
+  try1("fw/" + name).then(b => b || try1(name)).then(b => b && loadImage(b, name));   // robodock2 web-fw puts builds in fw/
+};
+$("target").onchange = preload;
+preload();
+
+async function status() { const b = (await link.req("/ota", 4000)).body; try { return JSON.parse(b); } catch (e) { throw new Error(`/ota: bad JSON (${e.message}): ${JSON.stringify(b.slice(0, 120))}`); } }
+
+$("go").onclick = async () => {
+  $("go").disabled = true;
+  try {
+    const svc = await link.dev.gatt.getPrimaryService(SVC);
+    const ch = await svc.getCharacteristic(OTA);
+    const io = $("target").value === "io";
+    let r = await link.req(`/ota?begin=${image.length}&md5=${image.md5}` + (io ? "&target=io" : ""));
+    if (r.code !== 200) throw new Error("robot refused: " + r.body);
+    log(`sending ${image.length} bytes`);
+    const t0 = performance.now();
+    // Windows of WINDOW writes, then ask the robot how much it has: a write
+    // lost on the way (or a status request lost) just means resending from there.
+    let got = 0, stuck = 0;
+    while (got < image.length) {
+      for (let k = 0, off = got; k < WINDOW && off < image.length; k++, off += DATA) {
+        const part = image.subarray(off, Math.min(off + DATA, image.length));
+        const pkt = new Uint8Array(4 + part.length);
+        new DataView(pkt.buffer).setUint32(0, off, true);
+        pkt.set(part, 4);
+        await ch.writeValueWithoutResponse(pkt);
+      }
+      let s = null;
+      for (let t = 0; t < 4 && !s; t++) { try { s = await status(); } catch (e) { log("status retry: " + e.message); } }
+      if (!s) throw new Error("the robot stopped answering");
+      if (s.err) throw new Error("robot: " + s.err + " at " + s.got);
+      if (s.got === got) { if (++stuck >= 5) throw new Error("no progress at " + got); log("resending from " + got); }
+      else stuck = 0;
+      got = s.got;
+      $("bar").value = got / image.length;
+      const kbs = got / 1024 / ((performance.now() - t0) / 1000);
+      $("speed").textContent = `${(got / 1024).toFixed(0)} / ${(image.length / 1024).toFixed(0)} KB, ${kbs.toFixed(1)} KB/s`;
+    }
+    let s = await status();
+    for (let i = 0; i < 20 && s.got < image.length && !s.err; i++) { await new Promise(r => setTimeout(r, 100)); s = await status(); }
+    if (s.got !== image.length) throw new Error(`robot got ${s.got} of ${image.length} bytes ${s.err}`);
+    log(`sent in ${((performance.now() - t0) / 1000).toFixed(1)} s; ` + (io ? "writing it to the RA4M1 (~10 s)" : "checking and switching"));
+    r = await link.req("/ota?end=1", 60000);
+    if (r.code !== 200) throw new Error("robot rejected the image: " + r.body);
+    log(r.body.trim() + (io ? "" : " (reconnects by itself)"));
+    if (io) { await new Promise(r => setTimeout(r, 2500)); const st = JSON.parse((await link.req("/status")).body); log("io now: " + JSON.stringify(st.io)); }
+    $("bar").value = 1;
+  } catch (e) {
+    log("update failed: " + e.message + " (the old firmware keeps running)");
+    try { await link.req("/ota?abort=1"); } catch (_) {}
+    $("go").disabled = false;
+  }
+};
+</script>
+</body>
+</html>

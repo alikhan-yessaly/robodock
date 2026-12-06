@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""robodock2: bench tool for Robodock v2 (ESP32-S3 brain + RA4M1 I/O middleman).
+
+  robodock2 build io|brain|all      compile with arduino-cli (pinned profiles)
+  robodock2 test                    host tests (tests/run.sh)
+  robodock2 listen [--secs N]       decode link frames from a serial port
+  robodock2 io-bench [--secs N]     bench check of the RA4M1 firmware over USB
+
+Serial uses termios on macOS / Linux (no packages needed).
+"""
+import argparse
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import rdlink as L  # noqa: E402
+
+SKETCHES = {"io": "firmware/io", "brain": "firmware/brain"}
+
+
+def run(cmd, **kw):
+    print("+", " ".join(cmd), flush=True)
+    return subprocess.run(cmd, cwd=ROOT, **kw)
+
+
+def build(target, version=None):
+    out = os.path.join(ROOT, "build", target)
+    os.makedirs(out, exist_ok=True)
+    # the shared link library comes in through the profile (libraries: - dir:)
+    # --version: a throwaway fw_version.h (config.h picks it up), e.g. 2.0.0-alpha.2
+    vh = os.path.join(ROOT, SKETCHES["brain"], "fw_version.h")
+    if version and target == "brain":
+        with open(vh, "w") as f:
+            f.write(f'#define FW_VERSION "{version}"\n')
+    try:
+        r = run(["arduino-cli", "compile", "--profile", target, "--output-dir", out, "--clean", "--warnings", "default",
+                 os.path.join(ROOT, SKETCHES[target])])
+    finally:
+        if version and target == "brain" and os.path.exists(vh):
+            os.remove(vh)
+    if r.returncode:
+        sys.exit(f"build {target} failed")
+    return out
+
+
+def find_boot_app0(out):
+    """boot_app0.bin is not in the build output; profile builds keep the core under Arduino15/internal/."""
+    c = [os.path.join(out, "boot_app0_flashed.bin")] + sorted(
+        glob.glob(os.path.expanduser("~/Library/Arduino15/internal/esp32_esp32_*/tools/partitions/boot_app0.bin")) +
+        glob.glob(os.path.expanduser("~/.arduino15/internal/esp32_esp32_*/tools/partitions/boot_app0.bin")) +
+        glob.glob(os.path.expanduser("~/Library/Arduino15/packages/esp32/hardware/esp32/*/tools/partitions/boot_app0.bin")) +
+        glob.glob(os.path.expanduser("~/.arduino15/packages/esp32/hardware/esp32/*/tools/partitions/boot_app0.bin")))
+    c = [x for x in c if os.path.exists(x)]
+    return c[0] if c else None
+
+
+# Arduino's own ESP32-S3 firmware for the UNO R4 WiFi (its USB bridge), from the
+# index the Arduino IDE's Firmware Updater uses (plugin_firmware_index.json).
+# A merged image: written at 0x0 in one piece. The app's "Go back to the
+# original firmware" uses it by default.
+STOCK = ("0.6.1", "https://downloads.arduino.cc/arduino-fwuploader/firmwares/ESP32-S3/0.6.1/ESP32-S3.bin",
+         "dd38cf282990cef5794cb7b7a585d416058db488dea6942af806295fb7fc6148")
+
+
+def fetch_stock(dst):
+    import hashlib, json, urllib.request
+    ver, url, sha = STOCK
+    out = os.path.join(dst, "stock-bridge.bin")
+    have = open(out, "rb").read() if os.path.exists(out) else b""
+    if hashlib.sha256(have).hexdigest() != sha:
+        print(f"  downloading Arduino's UNO R4 WiFi firmware {ver}")
+        have = urllib.request.urlopen(url, timeout=60).read()
+        if hashlib.sha256(have).hexdigest() != sha:
+            sys.exit("the downloaded stock firmware does not match its checksum")
+        open(out, "wb").write(have)
+    json.dump({"version": ver, "sha256": sha, "url": url}, open(os.path.join(dst, "stock-bridge.json"), "w"))
+    print(f"  {'stock-bridge.bin':28} {len(have):8} bytes (Arduino {ver})")
+
+
+def cmd_web_fw(a):
+    """Copy the built firmware next to web-v2/install.html and update.html (web-v2/fw/, not tracked)."""
+    dst = os.path.join(ROOT, "web-v2", "fw")
+    os.makedirs(dst, exist_ok=True)
+    b, i = os.path.join(ROOT, "build", "brain"), os.path.join(ROOT, "build", "io")
+    files = [(os.path.join(b, n), n) for n in ("brain.ino.bootloader.bin", "brain.ino.partitions.bin", "brain.ino.bin")]
+    files += [(find_boot_app0(b) or os.path.join(b, "boot_app0.bin"), "boot_app0.bin"), (os.path.join(i, "io.ino.bin"), "io.ino.bin")]
+    for src, n in files:
+        if not os.path.exists(src):
+            sys.exit("missing " + src + " (run: robodock2 build all)")
+        shutil.copyfile(src, os.path.join(dst, n))
+        print(f"  {n:28} {os.path.getsize(src):8} bytes")
+    fetch_stock(dst)
+    print("copied to", dst)
+
+
+def cmd_build(a):
+    for t in (["io", "brain"] if a.target == "all" else [a.target]):
+        build(t, a.version)
+
+
+def cmd_flash_io(a):
+    """Flash the RA4M1 through the brain: /bridge, then SAM-BA (tools/samba.py)."""
+    import samba
+    img_path = a.image or os.path.join(ROOT, "build", "io", "io.ino.bin")
+    image = open(img_path, "rb").read()
+    port = find_port(a)
+    p = Port(port)
+    p.write(b"\n@@G /bridge\n")          # the bare newline clears a half line
+    deadline, got = time.time() + 10, b""   # the brain can be slow to answer while the io is down
+    while time.time() < deadline and b"OK bridge" not in got:
+        got += p.read(0.1)
+    if b"OK bridge" not in got:
+        p.close()
+        sys.exit("the brain did not enter bridge mode: " + got.decode(errors="replace")[-200:])
+    time.sleep(1.0)                       # RA4M1 double-tap reset into its bootloader
+    p.read(0.1)
+    s = samba.SamBa(p)
+    try:
+        print("bootloader:", s.hello())
+        t0 = time.time()
+        s.flash(image, lambda k, n: print(f"\r  page {k}/{n}", end="", flush=True))
+        print(f"\n  {len(image)} bytes written in {time.time() - t0:.1f} s")
+        s.run()
+    finally:
+        p.close()
+    print("io flashed; the brain restarts by itself ~5 s after the bridge goes quiet,")
+    print("then /status io.fw shows the new build time")
+
+
+def cmd_test(a):
+    sys.exit(subprocess.run([os.path.join(ROOT, "tests", "run.sh")]).returncode)
+
+
+# ----------------------------------------------------------------------- serial
+class Port:
+    """Raw serial at any baud (USB CDC ignores the baud)."""
+
+    def __init__(self, path, baud=115200):
+        import termios
+        self.fd = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        a = termios.tcgetattr(self.fd)
+        a[0] = a[1] = a[3] = 0
+        a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+        speed = getattr(termios, f"B{baud}", termios.B115200)
+        a[4] = a[5] = speed
+        a[6][termios.VMIN] = 0
+        a[6][termios.VTIME] = 0
+        termios.tcsetattr(self.fd, termios.TCSANOW, a)
+        termios.tcflush(self.fd, termios.TCIOFLUSH)
+
+    def read(self, timeout=0.05):
+        import select
+        r, _, _ = select.select([self.fd], [], [], timeout)
+        if not r:
+            return b""
+        try:
+            return os.read(self.fd, 4096)
+        except BlockingIOError:
+            return b""
+
+    def write(self, data):
+        import select
+        view = memoryview(data)
+        while view:                       # non-blocking fd: a big write can go out in parts
+            select.select([], [self.fd], [], 1.0)
+            try:
+                view = view[os.write(self.fd, view):]
+            except BlockingIOError:
+                pass
+
+    def close(self):
+        os.close(self.fd)
+
+
+def find_port(a):
+    if a.port:
+        return a.port
+    c = sorted(glob.glob("/dev/cu.usbmodem*") + glob.glob("/dev/ttyACM*"))
+    if not c:
+        sys.exit("no board found: plug it in, or pass --port")
+    return c[0]
+
+
+def cmd_listen(a):
+    p = Port(find_port(a))
+    d = L.Decoder()
+    end = time.time() + a.secs
+    counts = {}
+    while time.time() < end:
+        for f in d.feed(p.read()):
+            name = L.TYPE_NAMES.get(f.type, str(f.type))
+            counts[name] = counts.get(name, 0) + 1
+            if f.type == L.T_HELLO:
+                print("HELLO", L.unpack_hello(f.payload))
+            elif f.type == L.T_STATE and a.verbose:
+                print("STATE", L.unpack_state(f.payload))
+            elif f.type == L.T_LOG:
+                print("LOG", f.payload.decode("utf-8", "replace"))
+            elif f.type == L.T_EVT:
+                print("EVT", L.EVT.unpack(f.payload))
+    print("frames", counts, "errors", d.errors)
+
+
+def usb_req(p, line, timeout=5.0):
+    """One request over USB; returns (code, body)."""
+    p.write(("@@G " + line + "\n").encode())
+    got, t = b"", time.time() + timeout
+    while time.time() < t:
+        got += p.read(0.02)
+        i = got.find(b"@@R ")
+        if i >= 0 and b"\n@@E\n" in got[i:]:
+            r = got[i:got.index(b"\n@@E\n", i)].decode(errors="replace")
+            head, _, body = r.partition("\n")
+            parts = head.split()
+            if len(parts) < 2 or not parts[1].isdigit():   # a console line got into the header: skip this one
+                got = got[i + 4:]
+                continue
+            return int(parts[1]), body
+    raise TimeoutError("no reply to " + line[:60])
+
+
+def cmd_ota(a):
+    """Firmware update through /ota over USB: the same path as Bluetooth minus the radio."""
+    import hashlib
+    image = open(a.image, "rb").read()
+    md5 = hashlib.md5(image).hexdigest()
+    p = Port(find_port(a))
+    p.write(b"\n")
+    time.sleep(0.2)
+    p.read(0.2)
+    tgt = "&target=io" if a.target == "io" else ""
+    print("hello:", usb_req(p, "/hello")[1])
+    code, body = usb_req(p, f"/ota?begin={len(image)}&md5={md5}{tgt}", 15)
+    print("begin:", code, body)
+    if code != 200:
+        sys.exit(1)
+    t0, N = time.time(), 160
+    for off in range(0, len(image), N):
+        code, body = usb_req(p, f"/ota?put={off}&d={image[off:off + N].hex()}")
+        if code != 200 or '"err":""' not in body:
+            sys.exit(f"put at {off}: {code} {body}")
+        if (off // N) % 256 == 0:
+            print(f"\r  {off // 1024} / {len(image) // 1024} KB", end="", flush=True)
+    print(f"\n  sent in {time.time() - t0:.1f} s:", usb_req(p, "/ota")[1])
+    code, body = usb_req(p, "/ota?end=1", 60)
+    print("end:", code, body)
+    p.close()
+    sys.exit(0 if code == 200 else 1)
+
+
+def cmd_install(a):
+    """First install on a board with the stock Arduino bridge, no jumpers:
+    HID reboot into the ESP32 ROM loader, full flash backup, brain, then the io
+    through the brain's /bridge. Needs: pip install hidapi esptool."""
+    import hid
+    import esptool
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = a.backup or os.path.join(ROOT, "build", f"esp32s3-stock-{stamp}.bin")
+    if not a.skip_reboot:
+        ports = lambda: set(glob.glob("/dev/cu.usbmodem*") + glob.glob("/dev/ttyACM*"))
+        before = ports()                # the stock bridge's own port goes away; the loader's is new
+        d = hid.device()
+        d.open(0x2341, 0x1002)          # the stock bridge ("UNO WiFi R4 CMSIS-DAP")
+        d.send_feature_report([0x00, 0xAA] + [0] * 63)   # = Arduino's unor4wifi-reboot
+        d.close()
+        print("bridge rebooted into the ESP32 ROM loader; waiting for its port (up to 30 s)")
+        # usually 2 s, but right after a flash it can take longer, or drop off USB
+        # until the cable is replugged (seen on the bench 6 Dec)
+        port = None
+        for _ in range(30):
+            time.sleep(1)
+            new = sorted(ports() - before)
+            if new:
+                port = new[0]
+                break
+        if not port:
+            sys.exit("the ESP32 loader did not show up on USB: unplug the cable, plug it back in, and run install again")
+        a.port = port
+    port = find_port(a)
+    print("port", port)
+    # stay in the ROM loader for the write below (a reset here boots the stock bridge again)
+    esptool.main(["--chip", "esp32s3", "--port", port, "--after", "no-reset", "read-flash", "0", "0x800000", backup])
+    print("backup:", backup)
+    out = os.path.join(ROOT, "build", "brain")
+    flash = ["--chip", "esp32s3", "--port", port, "--after", "watchdog-reset", "write-flash", "-z"]
+    for off, name in (("0x0", "brain.ino.bootloader.bin"), ("0x8000", "brain.ino.partitions.bin"),
+                      ("0xe000", "boot_app0.bin"), ("0x10000", "brain.ino.bin")):
+        f = os.path.join(out, name)
+        if not os.path.exists(f) and name == "boot_app0.bin":
+            f = find_boot_app0(out) or f
+        if not os.path.exists(f):
+            sys.exit("missing " + f + " (build brain first); nothing was written")
+        flash += [off, f]
+    esptool.main(flash)
+    print("brain written; waiting for it to start (it waits 4 s for an io that may still be stock)")
+    time.sleep(10)
+    a.port = None
+    # the io goes through /ota, not /bridge: the brain then keeps the image and
+    # reflashes it by itself if the io ever stops answering (self-repair)
+    a.image = a.image or os.path.join(ROOT, "build", "io", "io.ino.bin")
+    a.target = "io"
+    cmd_ota(a)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--port")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build")
+    b.add_argument("target", choices=["io", "brain", "all"])
+    b.add_argument("--version", help="brain FW_VERSION, e.g. 2.0.0-alpha.2")
+    b.set_defaults(fn=cmd_build)
+    sub.add_parser("web-fw", help="copy built firmware (and Arduino's stock ESP32 firmware) into web-v2/fw/ for the app").set_defaults(fn=cmd_web_fw)
+    sub.add_parser("stock-fw", help="download Arduino's stock ESP32 firmware into web-v2/fw/ (checksum-checked)").set_defaults(
+        fn=lambda a: (os.makedirs(os.path.join(ROOT, "web-v2", "fw"), exist_ok=True), fetch_stock(os.path.join(ROOT, "web-v2", "fw"))))
+    fi = sub.add_parser("flash-io", help="flash the RA4M1 through the brain's USB bridge")
+    fi.add_argument("--image", help="io .bin (default build/io/io.ino.bin)")
+    fi.set_defaults(fn=cmd_flash_io)
+    ins = sub.add_parser("install", help="first install on a stock board (HID reboot, backup, brain, io)")
+    ins.add_argument("--backup", help="where to write the 8 MB stock flash backup")
+    ins.add_argument("--image", help="io .bin (default build/io/io.ino.bin)")
+    ins.add_argument("--skip-reboot", action="store_true", help="the ESP32 is already in its ROM loader")
+    ins.set_defaults(fn=cmd_install)
+    o = sub.add_parser("ota", help="update a chip through /ota over USB (tests the wireless path)")
+    o.add_argument("image")
+    o.add_argument("--target", choices=["brain", "io"], default="brain")
+    o.set_defaults(fn=cmd_ota)
+    sub.add_parser("test").set_defaults(fn=cmd_test)
+    li = sub.add_parser("listen")
+    li.add_argument("--secs", type=float, default=5)
+    li.add_argument("-v", "--verbose", action="store_true")
+    li.set_defaults(fn=cmd_listen)
+    a = ap.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robodock v2 alpha</title>
+<style>
+  /* Deliberately plain: this page tests the v2 foundation. The real UI comes later. */
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 0; }
+  header { display: flex; gap: .6rem; align-items: center; padding: .5rem 1rem; border-bottom: 1px solid #ccc; flex-wrap: wrap; }
+  nav button.on { font-weight: bold; text-decoration: underline; }
+  main { padding: 1rem; max-width: 70rem; }
+  button { font: inherit; padding: .25rem .7rem; margin: .1rem; }
+  input, select { font: inherit; }
+  input[type=number] { width: 6rem; }
+  table { border-collapse: collapse; }
+  td, th { border: 1px solid #ddd; padding: .15rem .4rem; text-align: left; vertical-align: top; }
+  pre { background: #f4f4f4; padding: .5rem; white-space: pre-wrap; font-size: 12px; max-height: 30rem; overflow: auto; }
+  .muted { color: #777; }
+  .err { color: #b00; }
+  section[hidden] { display: none; }
+  fieldset { margin: .6rem 0; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Robodock v2 alpha</strong>
+  <button id="ble">Bluetooth</button>
+  <button id="usb">USB</button>
+  <button id="demo">Demo robot</button>
+  <span id="who" class="muted">not connected</span>
+  <label class="muted">stream <select id="hz"></select></label> <span id="fps" class="muted"></span>
+  <nav id="tabs"></nav>
+</header>
+<main>
+  <section id="t-status">
+    <p><button data-req="/run">Run</button><button data-req="/stop">Stop</button><button data-req="/free">Free play</button>
+      Program: <select id="prog"></select>
+      <label title="Match mode: Bluetooth off from the next restart (hold UP at power-on also works)"><input type="checkbox" id="match"> match mode next restart</label></p>
+    <table id="summary"></table>
+    <details><summary>Raw /status</summary><pre id="raw"></pre></details>
+  </section>
+  <section id="t-live" hidden>
+    <p id="faults" class="muted"></p>
+    <div style="display:flex;gap:1rem;flex-wrap:wrap">
+      <div>
+        <p id="plotpick"></p>
+        <div id="plots"></div>
+      </div>
+      <div>
+        <canvas id="trace" width="360" height="360" style="border:1px solid #ddd"></canvas><br>
+        <button id="clearTrace">clear trace</button>
+      </div>
+    </div>
+    <fieldset><legend>Raw power (robot on a stand; READY only; stops 0.4 s after you let go)</legend>
+      power <input type="range" id="rawpow" min="10" max="100" value="30"> <span id="rawpowv">30</span><br>
+      drive pair: <button id="drv-fwd">forward</button><button id="drv-back">back</button><button id="drv-left">spin left</button><button id="drv-right">spin right</button><br>
+      one motor: <span id="motbtns"></span>
+    </fieldset>
+    <details><summary>All stream values</summary><table id="livenums"></table></details>
+  </section>
+  <section id="t-drive" hidden>
+    <p id="padnow" class="muted">no stream</p>
+    <canvas id="padcanvas" width="240" height="120"></canvas>
+    <canvas id="trace2" width="240" height="240" style="border:1px solid #ddd"></canvas>
+    <h3>Button bindings</h3>
+    <p><button id="bindssave">Save to the robot</button> <button id="bindsdef">Defaults</button></p>
+    <div id="binds"></div>
+    <h3>Macros</h3>
+    <div id="macros"></div>
+  </section>
+  <section id="t-match" hidden>
+    <p>Program <select id="mprog"></select> <button id="mstart">Start practice match</button> <button id="mstop">Stop</button>
+      <span class="muted">(or press triangle on the controller; circle is E-STOP during auto)</span></p>
+    <p style="font-size:3rem;margin:.3rem 0" id="mclock">-:--.-</p>
+    <p id="mphase"></p>
+    <p id="mwarn" class="muted"></p>
+    <p><button id="logdl">Download the log</button></p>
+  </section>
+  <section id="t-setup" hidden>
+    <p class="muted">Guided setup. Each step changes settings live; step 5 saves them and restarts the robot.</p>
+    <fieldset><legend>1 · Parts: what is fitted, and where</legend><div id="su-parts"></div>
+      <p><button id="su-partscheck">Check sensors</button> <span id="su-partsout"></span></p></fieldset>
+    <fieldset><legend>2 · Directions</legend>
+      <p>Lift the robot so the wheels are off the table. Each wheel turns forward briefly.</p>
+      <p><button id="su-pulse">Spin each wheel</button></p><div id="su-pulseout"></div>
+      <p>Flip: <button data-flip="cal_mot_l">left motor</button><button data-flip="cal_mot_r">right motor</button>
+        <button data-flip="cal_enc_l">left encoder</button><button data-flip="cal_enc_r">right encoder</button>
+        <button data-flip="cal_imu">gyro</button> <span id="su-flips" class="muted"></span></p></fieldset>
+    <fieldset><legend>3 · Servos</legend><div id="su-servos"></div></fieldset>
+    <fieldset><legend>4 · Measure</legend>
+      <p>a) Wheel size: mark the start; the robot drives 500 mm slowly. <button id="su-wheel">Drive 500 mm</button>
+        real distance <input id="su-real" type="number" placeholder="500"> mm <button id="su-wheelset">Use it</button> <span id="su-wheelout"></span></p>
+      <p>b) Track width: the robot spins three times on the spot. <button id="su-track">Spin</button> <span id="su-trackout"></span></p>
+      <p>c) Stopping: 500 mm at power 50 with a hard stop. <button id="su-stop">Drive</button> <span id="su-stopout"></span></p></fieldset>
+    <fieldset><legend>5 · Review and restart</legend><table id="su-review"></table>
+      <p><button id="su-finish">Save and restart</button> <span id="su-finishout"></span></p></fieldset>
+  </section>
+  <section id="t-settings" hidden>
+    <p><button id="save">Save to robot</button><button id="defaults">Defaults</button><button id="reboot">Restart robot</button>
+      <span class="muted">"setup" settings apply after a restart.</span></p>
+    <div id="params"></div>
+  </section>
+  <section id="t-servos" hidden><div id="servos"></div></section>
+  <section id="t-paths" hidden>
+    <p><a href="field.html" target="_blank">Draw a path on the field</a> (separate page; disconnect here first). Or edit raw steps:</p>
+    <p>Slots on the robot: <span id="slotlist"></span></p>
+    <p>Slot <select id="slot"></select> name <input id="slotname" maxlength="15">
+      <button id="slotread">Read</button><button id="slotwrite">Write</button><button id="slotclear">Clear</button>
+      <button id="addstep">+ step</button></p>
+    <table id="steps"></table>
+    <p class="muted">Coordinates in mm from where the robot starts: x forward, y left. Flags: 1 backwards, 2 don't wait for servo, 4 flow, 8 servo angle.</p>
+  </section>
+  <section id="t-tests" hidden>
+    <p>Robot tests (the robot moves!):
+      <select id="test"><option>straight</option><option>spin</option><option>turn</option></select>
+      a <input id="ta" type="number" value="500"> b <input id="tb" type="number" value="0">
+      <button id="runtest">Run test</button></p>
+    <p>Line sensor: <button data-req="/line?cal=1">Start calibration</button><button data-req="/line?cal=0">Finish calibration</button></p>
+    <pre id="testout"></pre>
+  </section>
+  <section id="t-log" hidden>
+    <p><button id="logclear">Clear</button> <label><input type="checkbox" id="logfollow" checked> follow</label></p>
+    <pre id="log"></pre>
+  </section>
+  <section id="t-update" hidden>
+    <p>Firmware updates over Bluetooth: <a href="update.html" target="_blank">open the update page</a>
+      (it connects on its own; disconnect here first).</p>
+  </section>
+  <section id="t-raw" hidden>
+    <p>Request: <input id="rq" size="50" value="/hello"> <button id="rqgo">Send</button></p>
+    <pre id="rqout"></pre>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

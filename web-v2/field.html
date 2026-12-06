@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robodock v2 alpha: path on the field</title>
+<!-- Alpha: borrows the v0.2 field editor and its styles to test paths end to end on v2 firmware. -->
+<link rel="stylesheet" href="../web/style.css">
+<style>
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 0; }
+  .bar { display: flex; gap: .5rem; align-items: center; padding: .4rem .8rem; flex-wrap: wrap; border-bottom: 1px solid #ccc; }
+  .wrap { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; gap: .5rem; height: calc(100vh - 7rem); }
+  #stage { height: calc(100vh - 8rem); min-height: 30rem; position: relative; }
+  #stage .map-stage { width: 100%; height: 100%; }
+  #side { overflow: auto; }
+  pre { font-size: 12px; background: #f4f4f4; padding: .4rem; max-height: 8rem; overflow: auto; margin: 0 .8rem; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <strong>Path on the field</strong>
+  <button id="ble">Bluetooth</button><button id="usb">USB</button><button id="demo">Demo robot</button>
+  <span id="who">not connected</span>
+  | slot <select id="slot"></select> name <input id="name" value="Path" maxlength="15" size="10">
+  <button id="send">Send to robot</button><button id="load">Load from robot</button><button id="run">Select + run</button>
+  <span id="n"></span>
+</div>
+<div class="bar" id="tools"></div>
+<div class="wrap"><div id="stage"></div><div id="side"></div></div>
+<pre id="out"></pre>
+<script type="module">
+import { BleLink, UsbLink, DemoLink, login } from "./link.js";
+import { DemoRobot } from "./demo.js";
+import { fieldEditor, planSteps, newPlan, stepsToPlan, poseStep, splitPose } from "../web/field.js";
+import * as SV from "../web/servos.js";
+import { crc32, encodeSteps, decodeSteps } from "./steps.js";
+
+const $ = id => document.getElementById(id);
+const log = s => { $("out").textContent = s + "\n" + $("out").textContent; };
+let link = null, desc = null, plan = newPlan("redA"), steps = [];
+const hex = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
+async function rq(p, t) { const r = await link.req(p, t); if (r.code >= 400) throw new Error(`${p}: ${r.code} ${r.body}`); return r; }
+const rj = async p => { const b = (await rq(p)).body; try { return JSON.parse(b); } catch (e) { throw new Error(`${p}: bad JSON (${e.message}): ${JSON.stringify(b.slice(0, 120))}`); } };
+
+function mount() {
+  $("stage").replaceChildren(); $("tools").replaceChildren(); $("side").replaceChildren();
+  fieldEditor($("stage"), plan, p => { plan = p; steps = planSteps(p); $("n").textContent = `${steps.length} / 40 steps`; },
+    { tools: $("tools"), side: $("side"), ops: () => desc?.slots?.ops || null });
+}
+mount();
+for (let i = 0; i < 8; i++) $("slot").insertAdjacentHTML("beforeend", `<option>${i}</option>`);
+
+const connect = how => async () => {
+  try {
+    link = await how();
+    if (link.kind === "demo") await link.req("/auth?slot=0&mac=00");
+    if (await login(link) !== "ok") throw new Error("pair this robot in the main alpha page first");
+    desc = await rj("/describe");
+    SV.setCat((await rj("/servos")).servos);
+    SV.setMacros(await rj("/binds"));
+    $("who").textContent = `${link.hello.name} (${link.kind})`;
+    mount();
+  } catch (e) { log("error: " + e.message); }
+};
+$("ble").onclick = connect(() => BleLink.pick());
+$("usb").onclick = connect(() => UsbLink.pick());
+$("demo").onclick = connect(async () => new DemoLink(new DemoRobot()));
+
+$("send").onclick = async () => {
+  try {
+    const all = (desc?.slots?.ops || []).includes("pose") && steps.length < 40 ? [poseStep(plan.start), ...steps] : steps;
+    const data = encodeSteps(all), h = hex(data), i = $("slot").value;
+    for (let k = 0; k < all.length; k += 20) await rq(`/slot?i=${i}&at=${k}&d=${h.slice(k * 14, (k + 20) * 14)}`);
+    await rq(`/slot?i=${i}&n=${all.length}&crc=${crc32(data).toString(16).padStart(8, "0")}&name=${encodeURIComponent($("name").value || "Path")}`);
+    log(`sent ${all.length} steps to slot ${i}`);
+  } catch (e) { log("error: " + e.message); }
+};
+$("load").onclick = async () => {
+  try {
+    const s = await rj("/slot?i=" + $("slot").value);
+    const [start, st] = splitPose(decodeSteps(s.d || ""));
+    plan = stepsToPlan(st, start || undefined); $("name").value = s.name || "Path"; mount();
+    log(`loaded slot ${s.i}: ${s.name}, ${s.n} steps`);
+  } catch (e) { log("error: " + e.message); }
+};
+$("run").onclick = async () => {
+  try {
+    const p = await rj("/params"), name = $("name").value;
+    const i = p.autos.findIndex(a => a === name);
+    if (i < 0) throw new Error("program not in the robot's list yet: " + p.autos.join(", "));
+    await rq("/select?i=" + i); await rq("/run"); log("running " + name);
+  } catch (e) { log("error: " + e.message); }
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,41 @@
+# Robodock v2 alpha: host tests and both firmwares, on every push that touches them.
+# Builds only: nothing here publishes, tags or releases.
+name: robodock v2 alpha
+on:
+  push:
+    paths: ["firmware/io/**", "firmware/brain/**", "firmware/shared/**", "tests/**",
+            "tools/robodock2", "tools/rdlink.py", "web-v2/**", ".github/workflows/v2.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host tests
+        run: tests/run.sh
+  firmware:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [io, brain]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Cache board cores and libraries
+        uses: actions/cache@v4
+        with:
+          path: ~/.arduino15
+          key: arduino-v2-${{ matrix.target }}-${{ hashFiles(format('firmware/{0}/sketch.yaml', matrix.target)) }}
+      - name: Board index
+        run: arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+      - name: Build
+        run: tools/robodock2 build ${{ matrix.target }}
+      - name: Sizes
+        run: ls -la build/${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: robodock-v2-${{ matrix.target }}
+          path: build/${{ matrix.target }}/*.bin
