@@ -78,7 +78,7 @@ void Ota::chunk(const uint8_t* p, size_t n) {
 }
 
 void Ota::idleWait() {               // all queued data written (before end / status)
-  for (int i = 0; i < 300 && q && uxQueueMessagesWaiting(q); i++) { esp_task_wdt_reset(); delay(10); }
+  for (int i = 0; i < 300 && q && uxQueueMessagesWaiting(q); i++) { if (esp_task_wdt_status(NULL) == ESP_OK) esp_task_wdt_reset(); delay(10); }
   delay(5);
 }
 

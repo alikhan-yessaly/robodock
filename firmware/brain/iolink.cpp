@@ -8,6 +8,10 @@ static const int PIN_LINK_RX = 6, PIN_LINK_TX = 5;   // RA4M1 Serial2 (P501/P502
 static const int PIN_IO_RESET = 4, PIN_IO_BOOT = 9;
 
 namespace {
+  // Only a task the watchdog watches may kick it: from setup() (io self-repair at
+  // boot) esp_task_wdt_reset() logs "task not found" every call, and those log
+  // lines can land on UART0, the very wire to the RA4M1 bootloader.
+  void wdtKick() { if (esp_task_wdt_status(NULL) == ESP_OK) esp_task_wdt_reset(); }
   portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;   // guards the small shared structs below
   SemaphoreHandle_t txLock;                           // one frame on the wire at a time
   SemaphoreHandle_t reqLock;                          // one request in flight
@@ -285,7 +289,7 @@ void Io::bridge() {
     }
     uint32_t now = millis();
     if ((lastHost && now - lastHost > 5000) || (!lastHost && now - start > 60000)) break;
-    esp_task_wdt_reset();
+    wdtKick();
     vTaskDelay(1);
   }
   Serial.flush();
@@ -313,7 +317,7 @@ namespace {
         b[n] = 0;
         if (n >= el && memcmp(b + n - el, end, el) == 0) { if (got) strlcpy(got, b, cap); return true; }
       }
-      esp_task_wdt_reset();
+      wdtKick();
       vTaskDelay(1);
     }
     return false;
@@ -330,12 +334,15 @@ bool Io::flashIo(File& f, char* err, size_t errCap) {
   delay(150);
   Serial0.setRxBufferSize(1024);
   Serial0.begin(230400, SERIAL_8N1, 44, 43);
-  resetIo(true);
-  delay(600);
-  while (Serial0.available()) Serial0.read();
-  Serial0.write('#'); delay(10);
-  while (Serial0.available()) Serial0.read();
-  bool ok = cmd("N#", "\n\r") && cmd("V#", "\n\r");
+  bool ok = false;
+  for (int attempt = 0; attempt < 3 && !ok; attempt++) {   // a crashed or blank io can need a second try
+    resetIo(true);
+    delay(600 + 500 * attempt);
+    while (Serial0.available()) Serial0.read();
+    Serial0.write('#'); delay(10);
+    while (Serial0.available()) Serial0.read();
+    ok = cmd("N#", "\n\r", 1000) && cmd("V#", "\n\r");
+  }
   if (!ok) { fail("io bootloader did not answer"); }
   static uint8_t page[4096];
   char line[40];
@@ -366,7 +373,7 @@ bool Io::flashIo(File& f, char* err, size_t errCap) {
   for (int i = 0; i < 40; i++) {               // up to 4 s for the new io to say hello
     bool h; taskENTER_CRITICAL(&mux); h = gotHello; taskEXIT_CRITICAL(&mux);
     if (h) return true;
-    esp_task_wdt_reset();
+    wdtKick();
     delay(100);
   }
   strlcpy(err, "io written but does not start", errCap);
