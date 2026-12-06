@@ -60,19 +60,39 @@ export async function knownEspPort() { return (await navigator.serial.getPorts()
 
 // 2. An esptool session. reset: "default_reset" (USB-JTAG resets the chip
 //    into its loader itself) or "no_reset" (already in the loader).
+let session = null;              // the open esptool session, so a stuck one never keeps the port
+export async function closeEsp() { const s = session; session = null; if (s) await s.close(); }
+const ANSWER = "The ESP32 stopped answering. Unplug the USB cable, plug it back in, and try again.";
+// run job(), but give up when tick() (time of the last progress) is older than ms
+async function watched(job, tick, ms, transport) {
+  let timer, stalled = false;
+  const dog = new Promise((_, no) => { timer = setInterval(() => { if (Date.now() - tick() > ms) { stalled = true; no(new Error(ANSWER)); } }, 500); });
+  try { return await Promise.race([job, dog]); }
+  catch (e) { if (stalled) { try { await transport.disconnect(); } catch (x) {} } throw stalled ? new Error(ANSWER) : e; }
+  finally { clearInterval(timer); job.catch(() => {}); }
+}
 export async function esp(port, log = () => {}) {
+  await closeEsp();
   const { ESPLoader, Transport } = await import("./vendor/esptool-js-0.7.1.js");
   const transport = new Transport(port, false);
   const loader = new ESPLoader({ transport, baudrate: 115200, terminal: { clean() {}, writeLine: log, write: log } });
-  const chip = await loader.main("default_reset");
+  const t0 = Date.now();
+  let chip;
+  try { chip = await watched(loader.main("default_reset"), () => t0, 25000, transport); }
+  catch (e) { try { await transport.disconnect(); } catch (x) {} throw /open/i.test(String(e)) ? new Error("The USB port is busy. Close other tabs or apps that use the robot (Arduino IDE, a serial monitor), then try again.") : e; }
   let mac = "";
   try { mac = await loader.chip.readMac(loader); } catch (e) { /* not needed */ }
-  return {
+  let last = Date.now();
+  const me = session = {
     chip, mac,
-    read: (size, progress) => loader.readFlash(0, size, (_, got, total) => progress?.(got, total)),
+    read(size, progress) {
+      last = Date.now();
+      return watched(loader.readFlash(0, size, (_, got, total) => { last = Date.now(); progress?.(got, total); }), () => last, 15000, transport);
+    },
     async write(files, progress) {
-      await loader.writeFlash({ fileArray: files.map(([address, data]) => ({ address, data })), flashSize: "keep", flashMode: "keep", flashFreq: "keep",
-        eraseAll: false, compress: true, calculateMD5Hash: md5, reportProgress: (i, w, t) => progress?.(i + w / t, files.length) });
+      last = Date.now();
+      await watched(loader.writeFlash({ fileArray: files.map(([address, data]) => ({ address, data })), flashSize: "keep", flashMode: "keep", flashFreq: "keep",
+        eraseAll: false, compress: true, calculateMD5Hash: md5, reportProgress: (i, w, t) => { last = Date.now(); progress?.(i + w / t, files.length); } }), () => last, 45000, transport);
     },
     // Restart into the new firmware. An RTS reset can leave a USB-JTAG chip
     // in its loader; esptool's watchdog reset (ESP32-S3 RTC registers) boots the app.
@@ -84,10 +104,11 @@ export async function esp(port, log = () => {}) {
         await loader.writeReg(CONFIG0, ((1 << 31) | (5 << 28) | (1 << 8) | 2) >>> 0);
         await loader.writeReg(WPROTECT, 0);
       } catch (e) { /* the chip resets mid-reply */ }
-      try { await transport.disconnect(); } catch (e) {}
+      await me.close();
     },
-    async close() { try { await transport.disconnect(); } catch (e) {} },
+    async close() { if (session === me) session = null; try { await transport.disconnect(); } catch (e) {} },
   };
+  return me;
 }
 
 // 3. The io firmware through the brain's /ota over USB (same path as a wireless
@@ -121,6 +142,7 @@ export async function ioViaOta(port, image, progress, log = () => {}) {
 
 // The io firmware through the brain: /bridge, then SAM-BA.
 export async function ioViaBridge(port, image, progress, log = () => {}) {
+  await closeEsp();
   await port.open({ baudRate: 115200, bufferSize: 65536 });
   const w = port.writable.getWriter(), r = port.readable.getReader();
   let reading = null;

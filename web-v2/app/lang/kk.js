@@ -305,6 +305,15 @@ export default {
     "Back to step 1": "1-қадамға оралу",
     
     "Already did this? Skip to step 2. No “UNO WiFi R4 CMSIS-DAP” in the list? Then the board already runs Robodock (it shows as “USB JTAG/serial debug unit”): use Update Robodock instead.": "Мұны істеп қойдыңыз ба? 2-қадамға өтіңіз. Тізімде «UNO WiFi R4 CMSIS-DAP» жоқ па? Онда платада Robodock бар («USB JTAG/serial debug unit» болып көрінеді): «Robodock-ты жаңарту» бөлімін қолданыңыз.",
+    "Write the brain": "Миды жазу",
+    "The browser asks for a port: pick “USB JTAG/serial debug unit”. Robodock's brain is written to the ESP32. You can always go back: Arduino's original firmware comes with this site.": "Браузер портты сұрайды: «USB JTAG/serial debug unit» таңдаңыз. Robodock миы ESP32-ге жазылады. Кез келген уақытта қайтаруға болады: Arduino-ның зауыттық микробағдарламасы осы сайтта бар.",
+    "Also keep a copy of this board's own firmware (optional, adds about a minute)": "Осы платаның өз микробағдарламасының көшірмесін де сақтау (міндетті емес, шамамен бір минут қосылады)",
+    "Keeping a copy of this board's firmware (8 MB, about a minute)…": "Плата микробағдарламасының көшірмесі сақталуда (8 МБ, шамамен бір минут)…",
+    "Couldn't keep a copy of the old firmware. Going on without it.": "Ескі микробағдарламаның көшірмесін сақтау мүмкін болмады. Онсыз жалғастырамыз.",
+    "Connecting to the ESP32 again…": "ESP32-ге қайта қосылуда…",
+    "The ESP32 stopped answering. Unplug the USB cable, plug it back in, and try again.": "ESP32 жауап беруді тоқтатты. USB кабелін ажыратып, қайта қосыңыз да, тағы көріңіз.",
+    "The USB port is busy. Close other tabs or apps that use the robot (Arduino IDE, a serial monitor), then try again.": "USB порты бос емес. Роботпен жұмыс істейтін басқа қойындылар мен бағдарламаларды (Arduino IDE, порт мониторы) жауып, қайта көріңіз.",
+    "No board picked. Plug in the USB cable and pick “USB JTAG/serial debug unit”. If the list only shows “UNO WiFi R4 CMSIS-DAP”, the board already has its original firmware.": "Плата таңдалмады. USB кабелін қосып, «USB JTAG/serial debug unit» таңдаңыз. Тізімде тек «UNO WiFi R4 CMSIS-DAP» болса, платада зауыттық микробағдарлама бар.",
     "Language": "Тіл",
 
     // параметрлер

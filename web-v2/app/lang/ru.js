@@ -337,6 +337,15 @@ export default {
     "Back to step 1": "Назад к шагу 1",
     
     "Already did this? Skip to step 2. No “UNO WiFi R4 CMSIS-DAP” in the list? Then the board already runs Robodock (it shows as “USB JTAG/serial debug unit”): use Update Robodock instead.": "Уже сделали это? Переходите к шагу 2. В списке нет «UNO WiFi R4 CMSIS-DAP»? Значит, на плате уже Robodock (она видна как «USB JTAG/serial debug unit»): используйте «Обновить Robodock».",
+    "Write the brain": "Записать мозг",
+    "The browser asks for a port: pick “USB JTAG/serial debug unit”. Robodock's brain is written to the ESP32. You can always go back: Arduino's original firmware comes with this site.": "Браузер попросит выбрать порт: выберите «USB JTAG/serial debug unit». Мозг Robodock записывается в ESP32. Вернуться можно всегда: заводская прошивка Arduino есть на этом сайте.",
+    "Also keep a copy of this board's own firmware (optional, adds about a minute)": "Ещё сохранить копию прошивки этой платы (необязательно, примерно на минуту дольше)",
+    "Keeping a copy of this board's firmware (8 MB, about a minute)…": "Сохраняется копия прошивки платы (8 МБ, около минуты)…",
+    "Couldn't keep a copy of the old firmware. Going on without it.": "Не удалось сохранить копию старой прошивки. Продолжаем без неё.",
+    "Connecting to the ESP32 again…": "Снова подключаемся к ESP32…",
+    "The ESP32 stopped answering. Unplug the USB cable, plug it back in, and try again.": "ESP32 перестал отвечать. Отключите USB-кабель, подключите снова и попробуйте ещё раз.",
+    "The USB port is busy. Close other tabs or apps that use the robot (Arduino IDE, a serial monitor), then try again.": "USB-порт занят. Закройте другие вкладки и программы, которые работают с роботом (Arduino IDE, монитор порта), и попробуйте снова.",
+    "No board picked. Plug in the USB cable and pick “USB JTAG/serial debug unit”. If the list only shows “UNO WiFi R4 CMSIS-DAP”, the board already has its original firmware.": "Плата не выбрана. Подключите USB-кабель и выберите «USB JTAG/serial debug unit». Если в списке только «UNO WiFi R4 CMSIS-DAP», на плате уже заводская прошивка.",
     "Language": "Язык",
     // Build tutorial (build.js)
     "Build": "Сборка",
