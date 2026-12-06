@@ -1,15 +1,17 @@
 # Robodock v2 alpha web app
 
-A plain test UI for the v2 firmware (ESP32 brain + RA4M1 io). Not published; the polished UI comes later.
+The v2 firmware (ESP32 brain + RA4M1 io) and its browser pages. Not published yet. `app/` is the new app; the other pages are plain test tools.
 
 Serve the repo root, then open the pages in Chrome (Web Bluetooth, Web Serial and WebHID need Chrome or Edge):
 
     python3 -m http.server 8772
-    open http://localhost:8772/web-v2/
+    open http://localhost:8772/web-v2/app/     # the new app
+    open http://localhost:8772/web-v2/         # the plain test app
 
 | Page | What it does |
 |---|---|
-| `index.html` | the alpha app: status, guided setup, settings, servos, paths, tests, log, raw requests. Has a demo robot. |
+| `app/` | **the new Robodock app** (in progress): live robot home with four doors (Paths, Drive, Match, Robot), the full-screen field editor, Guided Setup, servos, settings built from `/describe`, firmware and diagnostics. Try it with the demo robot. |
+| `index.html` | the plain alpha test app: status, guided setup, settings, servos, paths, tests, log, raw requests. Has a demo robot. |
 | `field.html` | the field map and path editor; sends paths to a slot. |
 | `update.html` | wireless (BLE) update of the brain or the io firmware. |
 | `install.html` | first install on a stock MATRIX Mini R4 over USB, no jumpers: reboots the stock ESP32 bridge into its ROM loader (WebHID), backs it up and writes the brain (esptool-js), then flashes the io through the brain's `/bridge` (SAM-BA). |
