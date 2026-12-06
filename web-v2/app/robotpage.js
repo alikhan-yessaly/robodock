@@ -68,6 +68,8 @@ export default function robotPage(root, { rest }) {
       sec = s; subRest = r.slice(1); draw();
     },
     update(w) {
+      // a firmware write drops and remakes the link on purpose: keep its progress on screen
+      if (w === "conn" && sec === "firmware" && document.body.classList.contains("fw-busy")) return;
       if (w === "conn") { draw(); return; }
       cur?.update?.(w);
       if (w === "dirty") drawNav();
