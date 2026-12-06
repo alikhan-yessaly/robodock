@@ -2,6 +2,7 @@
 // browser. Middle: the map (web/field.js). Right: the start pose and the
 // points with their actions. Send to robot writes a slot (CRC-checked).
 import * as RB from "./robot.js";
+import { BUILTIN } from "./lang.js";
 import { R, online } from "./robot.js";
 import { h, ic, icon, oops, toast, ask, promptText, popover, download, pickFile, store } from "./ui.js";
 import { fieldEditor, planSteps, newPlan, stepsToPlan, POSES, mirrorPlan, planSide, setMotion, poseStep, splitPose } from "../../web/field.js";
@@ -77,7 +78,7 @@ export default function paths(root) {
   function drawList() {
     const slots = R.slots?.slots || [], max = R.slots?.max || 8, autos = RB.programs(), sel = RB.program();
     const item = (on, side, name, meta, onclick, extra) => h("button", { class: "pitem" + (on ? " on" : ""), onclick },
-      h("span", { class: "side " + (side === "red" ? "r" : "b") }, side === "red" ? "R" : "B"), h("span", {}, name), extra || null, h("span", { class: "meta" }, meta));
+      h("span", { class: "side " + (side === "red" ? "r" : "b") }, side === "red" ? "R" : "B"), h("span", { translate: "no" }, name), extra || null, h("span", { class: "meta" }, meta));
     const robotPart = online() ? [h("h3", {}, `On the robot · ${slots.length} of ${max}`),
       ...(slots.length ? slots.map(s => {
         const mine = lib.find(p => p.slot === s.i && p.name === s.name);
@@ -96,7 +97,7 @@ export default function paths(root) {
   }
   function runBox(autos, sel) {
     const s = h("select", { "aria-label": "Program at the match", style: { width: "100%" }, onchange: () => RB.selectProgram(s.value).then(drawList).catch(oops) },
-      autos.map((a, i) => h("option", { value: i, selected: i === sel }, a)));
+      autos.map((a, i) => h("option", { value: i, selected: i === sel, translate: BUILTIN.has(a) ? null : "no" }, a)));
     return h("div", { class: "runbox col", style: { gap: "6px" } }, h("span", { class: "mut small" }, "At the match, run"), s);
   }
   function openPath(p) {

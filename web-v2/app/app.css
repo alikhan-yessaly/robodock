@@ -437,3 +437,6 @@ pre.log { background: #07080a; border: 1px solid var(--line); border-radius: 12p
 /* robot shape */
 .shape-side { display: block; width: 100%; height: 260px; background: #0f1216; border-radius: 12px; }
 .bad-t { color: var(--bad); }
+.pop .seg.lang { margin: 6px 8px; display: flex; }
+.pop .seg.lang button { flex: 1; font-size: 13px; padding: 0 8px; min-height: 32px; justify-content: center; }
+.card > .seg.lang { align-self: flex-start; }

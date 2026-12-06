@@ -106,6 +106,7 @@ export function popover(anchor, items) {
   for (const it of items) {
     if (!it) continue;
     if (it === "-") { p.append(h("div", { class: "sep" })); continue; }
+    if (it.el) { p.append(it.el); continue; }
     if (it.head) { p.append(h("div", { class: "head" }, h("b", {}, it.head), it.sub ? h("span", { class: "mut small" }, it.sub) : null)); continue; }
     p.append(h("button", { role: "menuitem", class: it.danger ? "danger" : "", disabled: !!it.disabled, onclick: () => { closePop(); it.run(); } },
       it.icon ? icon(it.icon) : null, it.label));

@@ -5,6 +5,7 @@ import { R } from "./robot.js";
 import { h, store, toast } from "./ui.js";
 import RG from "../../web/robotgeo.js";
 import { setRobotShape } from "../../web/field.js";
+import { tr } from "./lang.js";
 
 const key = () => "shape." + (R.hello?.name || "any");
 export const loadShape = () => store.get(key(), {}) || {};
@@ -52,15 +53,15 @@ export function shapePage(box) {
     for (const [n, z0, z1] of BANDS) {
       c.fillStyle = "rgba(148,163,184,0.12)"; c.fillRect(96, oy - z1 / 1000 * s, w - 96, (z1 - z0) / 1000 * s);
       c.fillStyle = "#94a3b8"; c.textAlign = n === "pillars" ? "right" : "left";
-      c.fillText(n, n === "pillars" ? w - 6 : 4, oy - (z0 + z1) / 2000 * s); c.textAlign = "left";
+      c.fillText(tr(n), n === "pillars" ? w - 6 : 4, oy - (z0 + z1) / 2000 * s); c.textAlign = "left";
     }
     c.strokeStyle = "#64748b"; c.beginPath(); c.moveTo(96, oy); c.lineTo(w, oy); c.stroke();
     // the 32 cm start box
     const e = RG.extent(d, 1);
     c.setLineDash([4, 4]); c.strokeStyle = "rgba(245,165,36,.5)"; c.strokeRect(ox + e[0] * s, 8, 0.32 * s, oy - 8); c.setLineDash([]);
-    c.fillStyle = "rgba(245,165,36,.8)"; c.fillText("32 cm at the start", ox + e[0] * s + 4, 16);
+    c.fillStyle = "rgba(245,165,36,.8)"; c.fillText(tr("32 cm at the start"), ox + e[0] * s + 4, 16);
     const a = RG.drawSide(c, d, pose, s, ox, oy);
-    c.fillStyle = "#e7eaee"; c.fillText(`tip ${Math.round(a.tipZ * 1000)} mm up`, ox + a.tipX * s + 8, oy - a.tipZ * s);
+    c.fillStyle = "#e7eaee"; c.fillText(tr(`tip ${Math.round(a.tipZ * 1000)} mm up`), ox + a.tipX * s + 8, oy - a.tipZ * s);
     const up = RG.extent(d, 1), len = Math.round((up[1] - up[0]) * 1000), wid = Math.round((up[3] - up[2]) * 1000);
     fit.textContent = `At the start (claw UP) the robot is ${len} × ${wid} mm from above${len > 320 || wid > 320 ? ": over the 320 × 320 limit." : ", inside the 320 × 320 limit."}`;
     fit.className = "hint" + (len > 320 || wid > 320 ? " bad-t" : "");

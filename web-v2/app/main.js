@@ -10,6 +10,9 @@ import drive from "./drive.js";
 import match from "./match.js";
 import robot from "./robotpage.js";
 import { applyShape } from "./shape.js";
+import { startLang, langSwitch } from "./lang.js";
+
+startLang();
 
 const PAGES = {
   "": { title: "", page: home },
@@ -83,7 +86,7 @@ function chip() {
   if (s === "lost") return h("button", { class: "chip", onclick: e => robotMenu(e.currentTarget) }, h("span", { class: "dot bad" }), "Reconnecting…");
   const v = RB.battery(), low = R.status?.low;
   return h("button", { class: "chip", onclick: e => robotMenu(e.currentTarget), "aria-label": "Robot menu" },
-    h("span", { class: "dot " + (low ? "bad" : "ok") }), h("span", { class: "nm" }, R.hello?.name || "robot"),
+    h("span", { class: "dot " + (low ? "bad" : "ok") }), h("span", { class: "nm", translate: "no" }, R.hello?.name || "robot"),
     h("span", { class: "mut small via" }, { ble: "Bluetooth", usb: "USB", demo: "Demo" }[R.link?.kind] || ""),
     v != null ? h("span", { class: "bat" + (low ? " bad-t" : "") }, (+v).toFixed(1) + " V") : null,
     h("span", { class: "pill " + (RB.robotState() === "READY" ? "ok" : "acc") }, stateName(RB.robotState())));
@@ -96,6 +99,7 @@ export function connectMenu(anchor) {
     { label: "Demo robot", icon: "bot", run: () => doConnect("demo") },
     "-",
     { label: "Install Robodock on a new board", icon: "download", run: () => open("../install.html", "_blank") },
+    "-", { el: langSwitch() },
   ]);
 }
 function robotMenu(anchor) {
@@ -105,6 +109,7 @@ function robotMenu(anchor) {
     { label: "Restart the robot", icon: "power", run: async () => { try { await RB.req("/reboot"); toast("Restarting. The app reconnects by itself."); } catch (e) { oops(e); } } },
     "-",
     { label: "Disconnect", icon: "x", run: () => RB.disconnect() },
+    "-", { el: langSwitch() },
   ]);
 }
 export async function doConnect(kind) {

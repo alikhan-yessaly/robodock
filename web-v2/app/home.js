@@ -1,5 +1,6 @@
 // Home: the live robot card (or how to connect one) and the four doors.
 import * as RB from "./robot.js";
+import { BUILTIN } from "./lang.js";
 import { R, online } from "./robot.js";
 import { h, ic, icon, oops } from "./ui.js";
 import { doConnect, connectMenu, stateName, go } from "./main.js";
@@ -53,12 +54,12 @@ export default function home(root) {
   function robotCard() {
     const progs = RB.programs(), sel = RB.program();
     const pick = h("select", { "aria-label": "Program at the match", onchange: () => RB.selectProgram(pick.value).catch(oops) },
-      progs.map((p, i) => h("option", { value: i, selected: i === sel }, p)));
+      progs.map((p, i) => h("option", { value: i, selected: i === sel, translate: BUILTIN.has(p) ? null : "no" }, p)));
     picEl = h("div", { html: robotSvg(0) });
     factsEl = h("dl", { class: "facts" });
     return h("section", { class: "hero", "aria-label": "Your robot" },
       h("div", { class: "hero-top" },
-        h("div", {}, h("div", { class: "kicker" }, "Your robot"), h("h1", {}, R.hello?.name || "robot")),
+        h("div", {}, h("div", { class: "kicker" }, "Your robot"), h("h1", { translate: "no" }, R.hello?.name || "robot")),
         h("span", { class: "state pill", "data-el": "state" })),
       h("div", { class: "robot-row" }, picEl, factsEl),
       h("div", { class: "grow" }),

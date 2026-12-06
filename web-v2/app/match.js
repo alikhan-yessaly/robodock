@@ -2,6 +2,7 @@
 // phases (auto 28.5 s, buffer to 0:30, driver period to 2:30), the robot's
 // track on the field and its sensors live.
 import * as RB from "./robot.js";
+import { BUILTIN } from "./lang.js";
 import { R, online } from "./robot.js";
 import { h, icon, oops, toast, download } from "./ui.js";
 import { needRobot } from "./robotpage.js";
@@ -11,6 +12,7 @@ import FIELD from "../../web/field-data.js";
 import RG from "../../web/robotgeo.js";
 import { stepsToPlan, splitPose, robotDims } from "../../web/field.js";
 import { decodeSteps } from "../steps.js";
+import { tr } from "./lang.js";
 
 
 const AUTO = 28.5, BUF = 30, END = 150;
@@ -40,7 +42,7 @@ export default function match(root) {
     if (!online()) { const b = h("div", { style: { gridColumn: "1 / -1" } }); el.append(b); needRobot(b, "Practice matches run on the robot."); return; }
     const autos = RB.programs();
     prog = h("select", { "aria-label": "Program", style: { minHeight: "52px", fontSize: "17px", fontWeight: 600, minWidth: "260px" }, onchange: () => RB.selectProgram(prog.value).catch(oops) },
-      autos.map((a, i) => h("option", { value: i, selected: i === RB.program() }, a)));
+      autos.map((a, i) => h("option", { value: i, selected: i === RB.program(), translate: BUILTIN.has(a) ? null : "no" }, a)));
     planFor = undefined; loadPlan();
     startBtn = h("button", { class: "primary big", style: { minHeight: "64px", fontSize: "20px", padding: "0 32px" } });
     clock = h("div", { class: "clock", "aria-live": "off" }, "0:00.0");
@@ -122,7 +124,7 @@ export default function match(root) {
     const f = R.frame, at = f && f.x != null ? toF(f) : [sx, sy], hh = th + (f?.h || 0) * Math.PI / 180;
     g.save(); g.translate(at[0], at[1]); g.rotate(hh); RG.draw(g, robotDims(), { px: 1 / S, flag: sx + sy > F ? "#e5484d" : "#3b82f6" }); g.restore();
     g.setTransform(1, 0, 0, 1, 0, 0);
-    const cap = "on the field, from the path's start · dashed blue: the plan";
+    const cap = tr("on the field, from the path's start · dashed blue: the plan");
     g.font = "13px ui-monospace, monospace"; g.fillStyle = "rgba(15,18,22,.85)"; g.fillRect(6, W - 30, g.measureText(cap).width + 14, 22);
     g.fillStyle = "#c4cad4"; g.fillText(cap, 13, W - 14);
   }
@@ -142,7 +144,7 @@ export default function match(root) {
       g.fillStyle = "#1d2229"; g.strokeStyle = "#eef0f3"; g.lineWidth = 2; g.beginPath(); g.rect(-14, -16, 28, 32); g.fill(); g.stroke();
       g.fillStyle = "#f5a524"; g.beginPath(); g.moveTo(0, -24); g.lineTo(6, -16); g.lineTo(-6, -16); g.fill(); g.restore();
     }
-    g.fillStyle = "#9aa2ae"; g.font = "12px ui-monospace, monospace"; g.fillText(`grid ${100 * Math.ceil(span / 1000)} mm · from where it started`, 12, W - 12);
+    g.fillStyle = "#9aa2ae"; g.font = "12px ui-monospace, monospace"; g.fillText(tr(`grid ${100 * Math.ceil(span / 1000)} mm · from where it started`), 12, W - 12);
   }
   draw();
   return {

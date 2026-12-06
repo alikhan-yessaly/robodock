@@ -8,6 +8,7 @@ import { PARAM_INFO, GROUPS } from "../../web/params-info.js";
 import { setupPage, setupProgress } from "./setup.js";
 import { servoEditor } from "./servos.js";
 import { shapePage } from "./shape.js";
+import { langSwitch } from "./lang.js";
 import { doConnect, connectMenu, go } from "./main.js";
 
 const SECTIONS = [
@@ -129,7 +130,8 @@ function settings(box) {
       h("button", { class: "danger", onclick: async () => {
         if (!await ask("Put every setting back to its default?", "Ports, directions and calibration too. Nothing is saved until you press Save to robot.", "Use defaults", { danger: true })) return;
         try { await RB.req("/defaults"); R.params = await RB.json("/params"); RB.changed("defaults"); box.replaceChildren(); settings(box); } catch (e) { oops(e); }
-      } }, "Factory defaults"))));
+      } }, "Factory defaults"))),
+    h("section", { class: "card col" }, h("h2", {}, "Language"), h("p", { class: "mut small" }, "For this app in this browser. The robot's own screen stays in English."), langSwitch()));
   return { update(w) { if (w === "params" && !box.contains(document.activeElement)) { box.replaceChildren(); settings(box); } } };
 }
 async function backup() {
