@@ -102,7 +102,7 @@ static bool dipGrab() {
   return waitMs(Arm::moveMs());
 }
 
-static bool grab() { return dipGrab(); }
+[[maybe_unused]] static bool grab() { return dipGrab(); }
 
 // A controller macro as a path step: same steps, but each one waits.
 static bool runMacro(int i) {
@@ -125,14 +125,14 @@ static bool runMacro(int i) {
   return left <= 0 || waitMs(left);
 }
 
-static bool release() {
+[[maybe_unused]] static bool release() {
   Gripper::open(false);
   return waitMs(Gripper::moveMs());
 }
 
 // Creep forward until the distance sensor sees something (or maxDegs).
 // Returns false on abort; `found` tells whether an object was reached.
-static bool driveUntilNear(int speed, long maxDegs, bool& found) {
+[[maybe_unused]] static bool driveUntilNear(int speed, long maxDegs, bool& found) {
   Drive::resetCounter();
   found = false;
   while (labs(Drive::encoderDegs()) < maxDegs) {
@@ -146,7 +146,7 @@ static bool driveUntilNear(int speed, long maxDegs, bool& found) {
 }
 
 // Drive until the color sensor reads `colorId` (e.g. 10 = white tape).
-static bool driveUntilColor(int colorId, int speed, long maxDegs, bool& found) {
+[[maybe_unused]] static bool driveUntilColor(int colorId, int speed, long maxDegs, bool& found) {
   Drive::resetCounter();
   found = false;
   while (labs(Drive::encoderDegs()) < maxDegs) {
