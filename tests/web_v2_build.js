@@ -50,7 +50,8 @@ const { chromium } = require('playwright');
           if (/[a-z]{2}/.test(s) && !/[А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі]/.test(s) && !n.parentElement.closest('[translate="no"], script, style, svg')) out.push(s);
         }
         return out;
-      })) if (!/^(Robodock|robodock|Servo)$/.test(s)) left.add(r + ': ' + s);
+      })) if (!/^(Robodock|robodock|Servo|(\d+ · )?(Arm|Gripper|Claw)( servo)?)$/.test(s))   // part names stay English (Alikhan, 6 Dec)
+        left.add(r + ': ' + s);
     }
     if (left.size) fail(L + ' English left: ' + [...left].join(' | '));
     await p.close();
