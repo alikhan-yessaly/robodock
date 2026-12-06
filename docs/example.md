@@ -34,9 +34,9 @@ Blue**: it makes a copy turned 180° about the field centre, start zone included
 
 | Path | Start | What it shows |
 | --- | --- | --- |
-| Drive square | Red A | Plain points: the robot turns and drives backwards to each one |
+| Drive square | Red A | Plain points: the robot turns and drives to each one |
 | Smooth S | Red B | Smooth corners: the robot drives arcs without stopping |
-| Fetch cube | Red A | Servo actions and Grab: picks up the centre cube and puts it down in the Red A zone |
+| Fetch cube | Red A | Servo actions: drives the centre cube onto its ramp, takes it with the claw and puts it down in the Red A zone |
 
 **Servos**: ARM on RC3 (UP 90°, DOWN 45°, DIP 35°, ASCEND 160°) and
 GRIPPER on RC4 (OPEN 90°, CLOSED 20°), the kit's defaults.
