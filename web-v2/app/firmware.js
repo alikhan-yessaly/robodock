@@ -29,6 +29,7 @@ function runner() {
       if (busy) return; busy = true;
       document.body.classList.add("fw-busy");
       try { await f(); } catch (e) {
+        await FW.closeEsp();
         if (/cancel|No port|No device|not selected|chose/i.test(String(e))) { el.hidden = true; return; }
         say.className = "fw-say msg bad"; say.textContent = e.message || String(e); bar.hidden = true; this.log("error: " + (e.message || e));
       } finally { busy = false; document.body.classList.remove("fw-busy"); }
@@ -161,20 +162,22 @@ function installPage(box) {
     h("p", { class: "lead" }, "For a MATRIX Mini R4 (UNO R4 WiFi) that still has its original firmware. You need Chrome or Edge on a computer and a USB-C data cable. It takes about two minutes, nothing on the robot moves, and no jumpers are needed."),
     h("div", { class: "msg" }, "Before you start: plug the robot into the computer with the USB cable and switch it on. Don't unplug it until the last step says Done."), needChrome());
   const run = runner();
-  const st = { at: 0, keep: true };
+  const st = { at: 0, keep: false };
   const STEPS = [
     { title: "Open the board for writing", text: "The browser asks for a device: pick “UNO WiFi R4 CMSIS-DAP”. The board restarts into its update mode." ,
       skip: "Already did this? Skip to step 2. No “UNO WiFi R4 CMSIS-DAP” in the list? Then the board already runs Robodock (it shows as “USB JTAG/serial debug unit”): use Update Robodock instead." },
-    { title: "Save the original firmware, then write the brain", text: "The browser asks for a port: pick “USB JTAG/serial debug unit”. First the original firmware is saved (about 40 seconds) so you can always go back, then Robodock's brain is written." },
+    { title: "Write the brain", text: "The browser asks for a port: pick “USB JTAG/serial debug unit”. Robodock's brain is written to the ESP32. You can always go back: Arduino's original firmware comes with this site." },
     { title: "Write the io board", text: "Pick the same port again if the browser asks. The brain passes the io firmware on to the RA4M1." },
   ];
   const list = h("div", { class: "col", style: { gap: "12px" } });
-  const keep = h("input", { type: "checkbox", checked: true, onchange: e => { st.keep = e.target.checked; } });
+  const keep = h("input", { type: "checkbox", checked: false, onchange: e => { st.keep = e.target.checked; } });
+  // without Arduino's firmware on this site, a copy of the board's own is the only way back
+  FW.stockFirmware().then(x => { if (!x) { st.keep = keep.checked = true; } }).catch(() => {});
   function draw() {
     list.replaceChildren(...STEPS.map((s, i) => h("section", { class: "card fwstep" + (i === st.at ? " on" : i < st.at ? " done" : "") },
       h("span", { class: "n" }, i < st.at ? "✓" : String(i + 1)),
       h("div", { class: "col grow", style: { gap: "8px" } }, h("b", {}, s.title), h("p", { class: "mut" }, s.text),
-        i === 1 && i === st.at ? h("label", { class: "chk small" }, keep, "Save the original firmware first (recommended: you need it to go back)") : null,
+        i === 1 && i === st.at ? h("label", { class: "chk small" }, keep, "Also keep a copy of this board's own firmware (optional, adds about a minute)") : null,
         i === st.at ? h("div", { class: "row" }, h("button", { class: "primary", disabled: !FW.can.serial, onclick: () => go(i) }, i === 0 ? "Open the board" : i === 1 ? "Save and write the brain" : "Write the io board"),
           s.skip ? h("button", { class: "quiet", onclick: () => { st.at = 1; draw(); } }, "Skip") : null) : null,
         i === st.at && s.skip ? h("span", { class: "hint" }, s.skip) : null,
@@ -196,14 +199,25 @@ function installPage(box) {
       const files = [];
       run.step("Loading the firmware files…");
       for (const [a, n] of FW.BRAIN_FILES) { const b = await FW.siteFile(n); if (!b) throw new Error("This site has no " + n + ". Ask whoever runs it to add the firmware files."); files.push([a, b]); }
-      const e = await FW.esp(await FW.pickEspPort(), run.log);
+      const port = await FW.pickEspPort();
+      run.step("Connecting to the ESP32…");
+      let e = await FW.esp(port, run.log);
       if (st.keep) {
-        run.step("Saving the original firmware (8 MB, about 40 seconds)…");
-        const img = await e.read(0x800000, run.pct);
-        await FW.backups.save(e.mac, img).catch(x => run.log("not kept in the browser: " + x.message));
-        const a = h("a", { href: URL.createObjectURL(new Blob([img])), download: `original-firmware-${(e.mac || "board").replace(/:/g, "")}.bin` });
-        document.body.append(a); a.click(); a.remove();
-        run.log("saved to Downloads and kept in this browser");
+        run.step("Keeping a copy of this board's firmware (8 MB, about a minute)…");
+        run.pct(0, 1);
+        try {
+          const img = await e.read(0x800000, run.pct);
+          await FW.backups.save(e.mac, img).catch(x => run.log("not kept in the browser: " + x.message));
+          const a = h("a", { href: URL.createObjectURL(new Blob([img])), download: `original-firmware-${(e.mac || "board").replace(/:/g, "")}.bin` });
+          document.body.append(a); a.click(); a.remove();
+          run.log("saved to Downloads and kept in this browser");
+        } catch (x) {
+          // the copy is a nice-to-have: carry on with a fresh session
+          run.log("copy not made: " + (x.message || x));
+          toast("Couldn't keep a copy of the old firmware. Going on without it.", true);
+          run.step("Connecting to the ESP32 again…");
+          e = await FW.esp(port, run.log);
+        }
       }
       run.step("Writing the brain…");
       await e.write(files, run.pct);
@@ -269,11 +283,16 @@ function stockPage(box) {
   const goBtn = h("button", { class: "danger", disabled: !FW.can.serial, onclick: () => start() }, icon("rotL"), "Put the original firmware back");
   async function start() {
     if (!pick) return toast("Pick the firmware to put back first.", true);
+    // pick the port while the click still counts as a user gesture, then ask
+    let port = R.link?.kind === "usb" && R.link.port?.getInfo().usbVendorId === 0x303a ? R.link.port : await FW.knownEspPort();
+    if (!port) {
+      try { port = await FW.pickEspPort(); }
+      catch (e) { return toast("No board picked. Plug in the USB cable and pick “USB JTAG/serial debug unit”. If the list only shows “UNO WiFi R4 CMSIS-DAP”, the board already has its original firmware.", true); }
+    }
     if (!await ask("Erase Robodock from this board?", "Settings, servos, buttons and paths on the robot are erased, and the ESP32 gets its original firmware back. This takes about a minute.", "Erase and put back", { danger: true })) return;
     run.run(async () => {
       const img = pick.kind === "kept" ? await FW.backups.load(pick.id) : pick.data;
       if (!FW.isFlashImage(img)) throw new Error("That firmware image is damaged.");
-      const port = R.link?.kind === "usb" ? R.link.port : await FW.knownEspPort() || await FW.pickEspPort();
       if (R.link) await RB.disconnect();
       run.step("Connecting to the ESP32…");
       const e = await FW.esp(port, run.log);
