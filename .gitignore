@@ -4,3 +4,4 @@ web/firmware/
 __pycache__/
 .DS_Store
 firmware/brain/fw_version.h
+web-v2/fw/

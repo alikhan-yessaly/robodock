@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robodock v2 alpha: install</title>
+<style>
+  body { font: 16px/1.4 system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+  button { font: inherit; padding: .4rem 1rem; margin: .2rem 0; }
+  progress { width: 100%; height: 1.2rem; }
+  pre { background: #f4f4f4; padding: .6rem; white-space: pre-wrap; font-size: 12px; max-height: 22rem; overflow: auto; }
+  ol li { margin: .5rem 0; }
+</style>
+</head>
+<body>
+<h1>Install Robodock v2 (alpha)</h1>
+<p>For a MATRIX Mini R4 / UNO R4 WiFi with Arduino's stock firmware, over the USB cable. Chrome or Edge.
+No jumpers. Nothing moves. Takes about two minutes.</p>
+<ol>
+  <li><button id="s1">1. Switch the ESP32 to flashing mode</button> (pick "UNO WiFi R4 CMSIS-DAP")
+    <br><small>Already in flashing mode, or already on v2? Skip to step 2.</small></li>
+  <li><button id="s2">2. Back up and install the brain</button> (pick the "USB JTAG/serial debug unit" port)
+    <br><label><input type="checkbox" id="dobackup" checked> save a backup of the stock flash first (8 MB, ~40 s)</label></li>
+  <li><button id="s3">3. Install the io firmware</button> (pick the robot's port again)</li>
+</ol>
+<progress id="bar" max="1" value="0"></progress>
+<pre id="log"></pre>
+<script type="module">
+import { ESPLoader, Transport } from "./vendor/esptool-js-0.7.1.js";
+import { SamBa } from "./samba.js";
+import { md5 } from "./md5.js";
+
+// Firmware files next to this page (fw/), as tools/robodock2 build writes them.
+const FW = "fw/";
+const $ = id => document.getElementById(id);
+const log = s => { $("log").textContent += s + "\n"; $("log").scrollTop = 1e9; };
+const bar = (a, b) => { $("bar").value = b ? a / b : 0; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const get = async name => { const r = await fetch(FW + name); if (!r.ok) throw new Error("missing " + FW + name); return new Uint8Array(await r.arrayBuffer()); };
+const step = f => async () => { try { await f(); } catch (e) { log("error: " + (e.message || e)); } };
+
+// 1: Arduino's bridge reboots the ESP32 into its ROM loader on this HID report
+//    (what Arduino's unor4wifi-reboot sends: report 0, first byte 0xAA).
+$("s1").onclick = step(async () => {
+  const [d] = await navigator.hid.requestDevice({ filters: [{ vendorId: 0x2341, productId: 0x1002 }] });
+  if (!d) throw new Error("no board picked");
+  await d.open();
+  const b = new Uint8Array(64); b[0] = 0xAA;
+  await d.sendFeatureReport(0, b);
+  try { await d.close(); } catch (e) { /* it is gone already */ }
+  log("ESP32 rebooted into flashing mode. Wait 3 s, then step 2.");
+});
+
+// 2: backup (optional), then bootloader + partitions + boot_app0 + brain.
+$("s2").onclick = step(async () => {
+  const files = [[0x0, "brain.ino.bootloader.bin"], [0x8000, "brain.ino.partitions.bin"], [0xe000, "boot_app0.bin"], [0x10000, "brain.ino.bin"]];
+  const data = [];
+  for (const [address, name] of files) data.push({ address, data: await get(name) });   // all there before touching the chip
+  const port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] });
+  const transport = new Transport(port, false);
+  const esp = new ESPLoader({ transport, baudrate: 115200, terminal: { clean() {}, writeLine: log, write: s => log(s) } });
+  log("chip: " + await esp.main("default_reset"));
+  if ($("dobackup").checked) {
+    log("reading the stock flash (8 MB)...");
+    const img = await esp.readFlash(0, 0x800000, (_, got, total) => bar(got, total));
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([img])); a.download = `esp32s3-stock-${Date.now()}.bin`; a.click();
+    log("backup saved to your downloads");
+  }
+  await esp.writeFlash({ fileArray: data, flashSize: "keep", flashMode: "keep", flashFreq: "keep", eraseAll: false, compress: true, calculateMD5Hash: md5,
+    reportProgress: (i, w, t) => bar(i + w / t, data.length) });
+  log("brain written; restarting it");
+  // An RTS reset can leave a USB-JTAG chip in its loader; esptool's watchdog
+  // reset (ESP32-S3 RTC watchdog registers) always boots the app.
+  const RTC = 0x60008000, WPROTECT = RTC + 0xB0, CONFIG0 = RTC + 0x98, CONFIG1 = RTC + 0x9C;
+  try {
+    await esp.writeReg(WPROTECT, 0x50D83AA1);
+    await esp.writeReg(CONFIG1, 5000);
+    await esp.writeReg(CONFIG0, ((1 << 31) | (5 << 28) | (1 << 8) | 2) >>> 0);
+    await esp.writeReg(WPROTECT, 0);
+  } catch (e) { /* the chip resets mid-reply */ }
+  try { await transport.disconnect(); } catch (e) {}
+  log("Wait ~6 s for the brain to start, then step 3.");
+});
+
+// 3: the io firmware through the brain: /bridge, then SAM-BA.
+$("s3").onclick = step(async () => {
+  const image = await get("io.ino.bin");
+  const port = (await navigator.serial.getPorts()).find(p => p.getInfo().usbVendorId === 0x303a)
+    || await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] });
+  await port.open({ baudRate: 115200, bufferSize: 65536 });
+  const w = port.writable.getWriter(), r = port.readable.getReader();
+  let reading = null;
+  const read = async ms => {                       // whatever arrives within ms
+    reading ??= r.read();
+    const t = await Promise.race([reading, sleep(ms).then(() => null)]);
+    if (!t) return new Uint8Array(0);
+    reading = null;
+    return t.value || new Uint8Array(0);
+  };
+  const io = { write: d => w.write(d), read };
+  try {
+    await w.write(new TextEncoder().encode("\n@@G /bridge\n"));
+    let got = "";
+    for (let t = Date.now() + 10000; Date.now() < t && !got.includes("OK bridge");) got += new TextDecoder().decode(await read(100));
+    if (!got.includes("OK bridge")) throw new Error("the brain did not answer /bridge: " + got.slice(-120));
+    await sleep(1000); await read(100);
+    const s = new SamBa(io);
+    log("io bootloader: " + await s.hello());
+    await s.flash(image, (k, n) => bar(k, n));
+    await s.run();
+    log(`io written (${image.length} bytes). The brain restarts in ~5 s: done. Open index.html to set the robot up.`);
+  } finally {
+    try { await r.cancel(); } catch (e) {}
+    try { r.releaseLock(); w.releaseLock(); await port.close(); } catch (e) {}
+  }
+});
+if (!navigator.hid || !navigator.serial) log("This browser has no WebHID / Web Serial: use Chrome or Edge on a computer.");
+</script>
+</body>
+</html>

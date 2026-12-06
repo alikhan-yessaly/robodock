@@ -11,6 +11,7 @@ Serial uses termios on macOS / Linux (no packages needed).
 import argparse
 import glob
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -37,7 +38,7 @@ def build(target, version=None):
         with open(vh, "w") as f:
             f.write(f'#define FW_VERSION "{version}"\n')
     try:
-        r = run(["arduino-cli", "compile", "--profile", target, "--output-dir", out, "--warnings", "default",
+        r = run(["arduino-cli", "compile", "--profile", target, "--output-dir", out, "--clean", "--warnings", "default",
                  os.path.join(ROOT, SKETCHES[target])])
     finally:
         if version and target == "brain" and os.path.exists(vh):
@@ -45,6 +46,32 @@ def build(target, version=None):
     if r.returncode:
         sys.exit(f"build {target} failed")
     return out
+
+
+def find_boot_app0(out):
+    """boot_app0.bin is not in the build output; profile builds keep the core under Arduino15/internal/."""
+    c = [os.path.join(out, "boot_app0_flashed.bin")] + sorted(
+        glob.glob(os.path.expanduser("~/Library/Arduino15/internal/esp32_esp32_*/tools/partitions/boot_app0.bin")) +
+        glob.glob(os.path.expanduser("~/.arduino15/internal/esp32_esp32_*/tools/partitions/boot_app0.bin")) +
+        glob.glob(os.path.expanduser("~/Library/Arduino15/packages/esp32/hardware/esp32/*/tools/partitions/boot_app0.bin")) +
+        glob.glob(os.path.expanduser("~/.arduino15/packages/esp32/hardware/esp32/*/tools/partitions/boot_app0.bin")))
+    c = [x for x in c if os.path.exists(x)]
+    return c[0] if c else None
+
+
+def cmd_web_fw(a):
+    """Copy the built firmware next to web-v2/install.html and update.html (web-v2/fw/, not tracked)."""
+    dst = os.path.join(ROOT, "web-v2", "fw")
+    os.makedirs(dst, exist_ok=True)
+    b, i = os.path.join(ROOT, "build", "brain"), os.path.join(ROOT, "build", "io")
+    files = [(os.path.join(b, n), n) for n in ("brain.ino.bootloader.bin", "brain.ino.partitions.bin", "brain.ino.bin")]
+    files += [(find_boot_app0(b) or os.path.join(b, "boot_app0.bin"), "boot_app0.bin"), (os.path.join(i, "io.ino.bin"), "io.ino.bin")]
+    for src, n in files:
+        if not os.path.exists(src):
+            sys.exit("missing " + src + " (run: robodock2 build all)")
+        shutil.copyfile(src, os.path.join(dst, n))
+        print(f"  {n:28} {os.path.getsize(src):8} bytes")
+    print("copied to", dst)
 
 
 def cmd_build(a):
@@ -73,7 +100,7 @@ def cmd_flash_io(a):
         print("bootloader:", s.hello())
         t0 = time.time()
         s.flash(image, lambda k, n: print(f"\r  page {k}/{n}", end="", flush=True))
-        print(f"\n  {len(image)} bytes written and verified in {time.time() - t0:.1f} s")
+        print(f"\n  {len(image)} bytes written in {time.time() - t0:.1f} s")
         s.run()
     finally:
         p.close()
@@ -224,14 +251,7 @@ def cmd_install(a):
                       ("0xe000", "boot_app0.bin"), ("0x10000", "brain.ino.bin")):
         f = os.path.join(out, name)
         if not os.path.exists(f) and name == "boot_app0.bin":
-            # not in the build output; profile builds keep the core under Arduino15/internal/
-            c = [os.path.join(out, "boot_app0_flashed.bin")] + sorted(
-                glob.glob(os.path.expanduser("~/Library/Arduino15/internal/esp32_esp32_*/tools/partitions/boot_app0.bin")) +
-                glob.glob(os.path.expanduser("~/.arduino15/internal/esp32_esp32_*/tools/partitions/boot_app0.bin")) +
-                glob.glob(os.path.expanduser("~/Library/Arduino15/packages/esp32/hardware/esp32/*/tools/partitions/boot_app0.bin")) +
-                glob.glob(os.path.expanduser("~/.arduino15/packages/esp32/hardware/esp32/*/tools/partitions/boot_app0.bin")))
-            c = [x for x in c if os.path.exists(x)]
-            f = c[0] if c else f
+            f = find_boot_app0(out) or f
         if not os.path.exists(f):
             sys.exit("missing " + f + " (build brain first); nothing was written")
         flash += [off, f]
@@ -250,6 +270,7 @@ def main():
     b.add_argument("target", choices=["io", "brain", "all"])
     b.add_argument("--version", help="brain FW_VERSION, e.g. 2.0.0-alpha.2")
     b.set_defaults(fn=cmd_build)
+    sub.add_parser("web-fw", help="copy built firmware into web-v2/fw/ for install.html").set_defaults(fn=cmd_web_fw)
     fi = sub.add_parser("flash-io", help="flash the RA4M1 through the brain's USB bridge")
     fi.add_argument("--image", help="io .bin (default build/io/io.ino.bin)")
     fi.set_defaults(fn=cmd_flash_io)

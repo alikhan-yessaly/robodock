@@ -555,14 +555,16 @@ void setup() {
 void loop() {
   static uint32_t nextUs = micros();
   static uint32_t lastHelloMs = 0, lastStepUs = micros();
+  static uint32_t pollUs = 0;             // poll time summed over the loop() calls of one cycle
 
   uint32_t p0 = micros();
   pollPort(&usb);
   pollPort(&brain);
-  prAdd(PR_POLL, micros() - p0);
+  pollUs += micros() - p0;
 
   uint32_t now = micros();
   if ((int32_t)(now - nextUs) < 0) return;
+  prAdd(PR_POLL, pollUs); pollUs = 0;
   nextUs += rdl::CYCLE_MS * 1000UL;
   if ((int32_t)(now - nextUs) > (int32_t)(rdl::CYCLE_MS * 1000UL)) nextUs = now + rdl::CYCLE_MS * 1000UL;  // fell behind: resync
   uint32_t nowMs = millis();

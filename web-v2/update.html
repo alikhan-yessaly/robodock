@@ -94,7 +94,8 @@ $("file").onchange = async e => { const f = e.target.files[0]; if (f) await load
 const preload = () => {
   const name = $("target").value + ".ino.bin";
   image = null; $("fileinfo").textContent = ""; $("go").disabled = true;
-  fetch(name).then(r => r.ok ? r.arrayBuffer() : null).then(b => b && loadImage(b, name)).catch(() => {});
+  const try1 = url => fetch(url).then(r => r.ok ? r.arrayBuffer() : null).catch(() => null);
+  try1("fw/" + name).then(b => b || try1(name)).then(b => b && loadImage(b, name));   // robodock2 web-fw puts builds in fw/
 };
 $("target").onchange = preload;
 preload();

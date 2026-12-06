@@ -11,4 +11,5 @@ for t in tests/*_test.cpp; do
   $CXX -std=c++17 -Wall -Wextra -Werror -O1 $SAN -I firmware/shared/RobodockLink/src -I firmware/brain "$t" -o "build/$name"
   "build/$name"
 done
+command -v node >/dev/null && node tests/test_samba_js.mjs
 python3 -m unittest discover -s tests -p 'test_*.py' -v
