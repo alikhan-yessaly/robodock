@@ -118,7 +118,10 @@ const BACK_COL = "rgba(251,146,60,0.95)", FWD_COL = "rgba(250,204,21,0.95)";
 const ALLY = { red: [229, 72, 77], blue: [59, 130, 246] };
 const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 
-const D = RG.dims(() => null);              // robot shape (robotgeo.js defaults: the LOM 2027 demo robot)
+let D = RG.dims(() => null);                // robot shape (robotgeo.js defaults: the LOM 2027 demo robot)
+// The robot's own sizes (mm / deg by robotgeo.js key; missing keys keep the defaults).
+export function setRobotShape(mm) { D = RG.dims(k => mm?.[k]); }
+export const robotDims = () => D;
 
 // Field items in 3D: footprint boxes with a height range (metres above the mat).
 // Heights from the Season Rules and the field build guides (8 mm hole pitch);
@@ -149,7 +152,7 @@ const OBST = (() => {
 const isRed = p => p.start[0] + p.start[1] > F;
 const poseName = p => Object.keys(POSES).find(k => Math.abs(POSES[k][0] - p.start[0]) < 1e-3 && Math.abs(POSES[k][1] - p.start[1]) < 1e-3);
 const isServo = a => ACTIONS[a.a]?.servo;
-const newPt = (x, y, rev = true) => ({ x: snap(x), y: snap(y), rev, speed: 0, acts: [] });
+const newPt = (x, y, rev = false) => ({ x: snap(x), y: snap(y), rev, speed: 0, acts: [] });
 
 // The field is symmetric by a 180 degree turn about its centre (Red A <-> Blue A,
 // Red B <-> Blue B; POSES above), not by a mirror line. So the copy for the other
@@ -898,7 +901,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
       if (!onMat(w)) return;
       edit();
       const leg = nearestLeg(sp, k), at = leg > 0 ? leg : plan.pts.length;   // on a leg: insert there, else append
-      plan.pts.splice(at, 0, newPt(w[0], w[1], leg > 0 ? !!plan.pts[at].rev : true));
+      plan.pts.splice(at, 0, newPt(w[0], w[1], leg > 0 ? !!plan.pts[at].rev : plan.pts.length > 1 ? !!plan.pts[plan.pts.length - 1].rev : false));
       P.wp = at; P.drag = { i: at, before: null, moved: true };
       changed();
     }

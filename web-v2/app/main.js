@@ -9,6 +9,7 @@ import paths from "./paths.js";
 import drive from "./drive.js";
 import match from "./match.js";
 import robot from "./robotpage.js";
+import { applyShape } from "./shape.js";
 
 const PAGES = {
   "": { title: "", page: home },
@@ -30,6 +31,7 @@ function parse() {
 function route() {
   const { key, rest } = parse();
   if (key !== curKey) {
+    applyShape();                              // this robot's sizes for the map
     cur?.unmount?.();
     view.replaceChildren();
     view.scrollTop = 0;
@@ -140,6 +142,7 @@ function pairDialog() {
 let lastTop = 0;
 on(w => {
   if (w === "conn") {
+    applyShape();
     if (R.state === "pair") pairDialog();
     if (R.state === "on" && pairing) { pairing.close(true); }
     drawTop();

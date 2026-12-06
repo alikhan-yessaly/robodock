@@ -7,11 +7,13 @@ import { t } from "../../web/i18n.js";
 import { PARAM_INFO, GROUPS } from "../../web/params-info.js";
 import { setupPage, setupProgress } from "./setup.js";
 import { servoEditor } from "./servos.js";
+import { shapePage } from "./shape.js";
 import { doConnect, connectMenu, go } from "./main.js";
 
 const SECTIONS = [
   { id: "setup", name: "Setup", icon: "wrench" },
   { id: "servos", name: "Servos", icon: "servo" },
+  { id: "shape", name: "Shape", icon: "bot" },
   { id: "settings", name: "Settings", icon: "sliders" },
   { id: "firmware", name: "Firmware", icon: "chip" },
   { id: "diag", name: "Diagnostics", icon: "pulse" },
@@ -44,13 +46,14 @@ export default function robotPage(root, { rest }) {
     cur?.unmount?.();
     content.replaceChildren();
     cur = null;
-    if (!online() && sec !== "firmware") { needRobot(content); return; }
+    if (!online() && sec !== "firmware" && sec !== "shape") { needRobot(content); return; }
     if (sec === "setup") { content.append(h("h1", {}, "Guided setup")); cur = setupPage(content, subRest); }
     if (sec === "servos") {
       content.append(h("h1", {}, "Servos"), h("p", { class: "lead" }, "Each servo port with its name, limits and the positions paths and buttons use. Sliders move the real servo."));
       const b = h("div", { class: "col", style: { gap: "14px" } }); content.append(b); cur = servoEditor(b);
     }
     if (sec === "settings") cur = settings(content);
+    if (sec === "shape") cur = shapePage(content);
     if (sec === "firmware") cur = firmware(content);
     if (sec === "diag") cur = diag(content);
   }

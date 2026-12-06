@@ -9,10 +9,9 @@ import { stateName } from "./main.js";
 import { battPct } from "./home.js";
 import FIELD from "../../web/field-data.js";
 import RG from "../../web/robotgeo.js";
-import { stepsToPlan, splitPose } from "../../web/field.js";
+import { stepsToPlan, splitPose, robotDims } from "../../web/field.js";
 import { decodeSteps } from "../steps.js";
 
-const D = RG.dims(() => null);
 
 const AUTO = 28.5, BUF = 30, END = 150;
 const fmt = s => { s = Math.max(0, s); const m = Math.floor(s / 60); return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`; };
@@ -121,7 +120,7 @@ export default function match(root) {
     g.beginPath(); plan.pts.forEach((q, i) => i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y)); g.stroke(); g.setLineDash([]);
     if (pts.length > 1) { g.strokeStyle = "#f5a524"; g.lineWidth = 0.012; g.lineJoin = "round"; g.beginPath(); pts.forEach((p, i) => { const [x, y] = toF(p); i ? g.lineTo(x, y) : g.moveTo(x, y); }); g.stroke(); }
     const f = R.frame, at = f && f.x != null ? toF(f) : [sx, sy], hh = th + (f?.h || 0) * Math.PI / 180;
-    g.save(); g.translate(at[0], at[1]); g.rotate(hh); RG.draw(g, D, { px: 1 / S, flag: sx + sy > F ? "#e5484d" : "#3b82f6" }); g.restore();
+    g.save(); g.translate(at[0], at[1]); g.rotate(hh); RG.draw(g, robotDims(), { px: 1 / S, flag: sx + sy > F ? "#e5484d" : "#3b82f6" }); g.restore();
     g.setTransform(1, 0, 0, 1, 0, 0);
     const cap = "on the field, from the path's start · dashed blue: the plan";
     g.font = "13px ui-monospace, monospace"; g.fillStyle = "rgba(15,18,22,.85)"; g.fillRect(6, W - 30, g.measureText(cap).width + 14, 22);
