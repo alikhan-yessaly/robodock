@@ -256,10 +256,14 @@ def cmd_install(a):
             sys.exit("missing " + f + " (build brain first); nothing was written")
         flash += [off, f]
     esptool.main(flash)
-    print("brain written; waiting for it to start")
-    time.sleep(6)
+    print("brain written; waiting for it to start (it waits 4 s for an io that may still be stock)")
+    time.sleep(10)
     a.port = None
-    cmd_flash_io(a)
+    # the io goes through /ota, not /bridge: the brain then keeps the image and
+    # reflashes it by itself if the io ever stops answering (self-repair)
+    a.image = a.image or os.path.join(ROOT, "build", "io", "io.ino.bin")
+    a.target = "io"
+    cmd_ota(a)
 
 
 def main():

@@ -19,6 +19,8 @@ namespace {
   char want[33] = "";
   char why[48] = "";
   const char* IO_TMP = "/io.bin.tmp";
+  const char* IO_KEEP = "/io.bin";    // the last io image that flashed and answered: repairs a silent io at boot
+  int32_t keptSize = -1;              // size of IO_KEEP, cached (/status asks every poll); -1 = look again
   const uint32_t IO_MAX = 240 * 1024; // RA4M1: 256 KB code flash minus the 16 KB bootloader
   void fail(const char* s) { strlcpy(why, s, sizeof why); }
   void drop() {
@@ -113,7 +115,31 @@ bool Ota::end() {
   File f = LittleFS.open(IO_TMP, "r");
   bool ok = f && Io::flashIo(f, why, sizeof why);
   f.close();
-  LittleFS.remove(IO_TMP);
+  if (ok) { LittleFS.remove(IO_KEEP); LittleFS.rename(IO_TMP, IO_KEEP); keptSize = -1; }   // keep it for repairs
+  else LittleFS.remove(IO_TMP);
+  return ok;
+}
+
+uint32_t Ota::ioKept() {
+  if (keptSize >= 0) return keptSize;
+  keptSize = 0;
+  if (!LittleFS.begin(true) || !LittleFS.exists(IO_KEEP)) return 0;
+  File f = LittleFS.open(IO_KEEP, "r");
+  keptSize = f ? f.size() : 0;
+  f.close();
+  return keptSize;
+}
+
+bool Ota::repairIo(uint32_t waitMs) {
+  for (uint32_t t0 = millis(); millis() - t0 < waitMs; delay(50))
+    if (Io::linked() || Io::helloSeen()) return false;        // the io is fine
+  if (!ioKept()) { Serial.println("io silent, and no kept io image to repair it with"); return false; }
+  Serial.println("io silent: flashing the kept io image");
+  File f = LittleFS.open(IO_KEEP, "r");
+  char e[48] = "";
+  bool ok = f && Io::flashIo(f, e, sizeof e);
+  f.close();
+  Serial.println(ok ? "io repaired" : (String("io repair failed: ") + e).c_str());
   return ok;
 }
 

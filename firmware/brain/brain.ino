@@ -205,7 +205,8 @@ static void statusJson(Net::Out& o) {
     o.raw(",\"rate\":"); o.num(Io::statesPerSec());
     o.raw(",\"faults\":"); o.num(s.faults);
     o.raw(",\"loop_us\":"); o.num(s.loopUs);
-    o.raw(",\"errors\":"); o.num(Io::linkErrors()); o.raw(",\"io_errors\":"); o.num(s.rxErrors); }
+    o.raw(",\"errors\":"); o.num(Io::linkErrors()); o.raw(",\"io_errors\":"); o.num(s.rxErrors);
+    o.raw(",\"kept\":"); o.num((long)Ota::ioKept()); }   // io image kept for self-repair, bytes
   o.ch('}');
   o.raw(",\"enc\":");    o.num(Drive::encoderDegs());
   o.raw(",\"encL\":");   o.num(Drive::leftDegs());
@@ -412,6 +413,7 @@ void setup() {
   Serial.setRxBufferSize(4096);   // /bridge pipes 4 KB bootloader pages through USB
   Serial.begin(115200);
   Io::begin();                 // start the RA4M1 link task before anything talks to hardware
+  if (Ota::repairIo(4000)) Log.println("io firmware was silent: reflashed the kept image");
   UI::show("Robodock v2", FW_VERSION, "starting...");
   bool sensorsOk = Robot::init();
 

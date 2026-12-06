@@ -34,4 +34,8 @@ namespace Ota {
   uint32_t size();
   const char* err();                               ///< "" when fine
   void markGood();                                 ///< boot reached READY: keep this slot
+  /// io self-repair: an io image that flashed fine is kept in LittleFS (/io.bin).
+  /// At boot, if the io sends nothing for waitMs, the brain flashes the kept image.
+  bool repairIo(uint32_t waitMs);                  ///< true: it was silent and is now repaired
+  uint32_t ioKept();                               ///< size of the kept io image, 0 = none
 }
