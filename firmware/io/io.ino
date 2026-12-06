@@ -281,8 +281,17 @@ static void readOne(uint8_t r) {
         }
       }
       break;
-    case R_PAD:
-      MiniR4.I2C1.MJ5.update();
+    case R_PAD: {
+      bool answered = MiniR4.I2C1.MJ5.update() || MiniR4.I2C1.MJ5.isConnected();
+      { // what the receiver says, as a LOG line when it changes (at most ~3 a second):
+        // to tell "receiver only, pad off" from "pad on" (MJ5 status bit 0 alone doesn't)
+        static char last[48] = ""; static uint32_t lastMs = 0;
+        char now[48];
+        snprintf(now, sizeof now, "mj5 %s %u %u %u %u %04x", answered ? "on" : "off",
+                 MiniR4.I2C1.MJ5.getLX(), MiniR4.I2C1.MJ5.getLY(), MiniR4.I2C1.MJ5.getRX(),
+                 MiniR4.I2C1.MJ5.getRY(), MiniR4.I2C1.MJ5.getButtons());
+        if (strcmp(now, last) && millis() - lastMs > 300) { strcpy(last, now); lastMs = millis(); logLine(now); }
+      }
       if (MiniR4.I2C1.MJ5.isConnected()) {
         st.present |= rdl::P_PAD;
         st.padLx = MiniR4.I2C1.MJ5.getLX(); st.padLy = MiniR4.I2C1.MJ5.getLY();
@@ -292,6 +301,7 @@ static void readOne(uint8_t r) {
         st.present &= ~rdl::P_PAD;
       }
       break;
+    }
     case R_ENC_OTHER:
       if (stmLive()) {
         uint8_t p = otherPort(otherIdx); otherIdx ^= 1;
