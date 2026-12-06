@@ -55,6 +55,13 @@ export async function hidToLoader() {
   await sleep(3000);
 }
 
+// Which firmware is on the board, from the USB device the person picks:
+// "stock" = Arduino's bridge (2341, shows as "UNO WiFi R4 CMSIS-DAP"),
+// "esp" = ESP32 USB-JTAG (303a, "USB JTAG/serial debug unit": Robodock, or the loader).
+export async function findBoard() {
+  const port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x2341 }, { usbVendorId: 0x303a }] });
+  return { port, kind: port.getInfo().usbVendorId === 0x303a ? "esp" : "stock" };
+}
 export const pickEspPort = () => navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] });
 export async function knownEspPort() { return (await navigator.serial.getPorts()).find(p => p.getInfo().usbVendorId === 0x303a) || null; }
 

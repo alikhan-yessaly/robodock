@@ -450,6 +450,8 @@ pre.log { background: #07080a; border: 1px solid var(--line); border-radius: 12p
 .fwtile .fwico svg { width: 22px; height: 22px; }
 .fwtile .go { margin-left: auto; color: var(--mut); font-size: 24px; }
 .backlink { align-self: flex-start; padding-left: 4px; margin-bottom: -6px; }
+.fwjobs { align-self: flex-start; flex-wrap: wrap; max-width: 100%; }
+.fwjobs button { font-size: 13px; }
 .fwchip { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
 .fwchip .grow { min-width: 200px; }
 .fwrun { gap: 10px; }
