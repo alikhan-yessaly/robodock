@@ -366,6 +366,9 @@ export default {
     "Writing again helps when the board acts strangely. The browser asks twice: first “UNO WiFi R4 CMSIS-DAP”, then “USB JTAG/serial debug unit”.": "Повторная запись помогает, если плата ведёт себя странно. Браузер спросит дважды: сначала «UNO WiFi R4 CMSIS-DAP», потом «USB JTAG/serial debug unit».",
     "The board is ready for writing. Pick “USB JTAG/serial debug unit” if the browser asks.": "Плата готова к записи. Если браузер спросит, выберите «USB JTAG/serial debug unit».",
     "Plug in the USB cable and switch the robot on. The browser shows the board; the app sees what it runs now.": "Подключите USB-кабель и включите робота. Браузер покажет плату, а приложение увидит, что на ней сейчас.",
+    "The robot restarts with the new firmware. Reconnecting…": "Робот перезапускается с новой прошивкой. Подключаемся снова…",
+    "The firmware was sent, but the robot didn't come back within a minute. Switch it off and on, then connect again.": "Прошивка отправлена, но робот не вернулся за минуту. Выключите и включите его, затем подключитесь снова.",
+    "The firmware was written, but the robot didn't come back over USB. Unplug the cable, plug it back in, and connect again.": "Прошивка записана, но робот не вернулся по USB. Отключите кабель, подключите снова и подключитесь заново.",
     "Language": "Язык",
     // Build tutorial (build.js)
     "Build": "Сборка",
@@ -538,6 +541,8 @@ export default {
     "Battery box, 2×18650": "Батарейный отсек, 2×18650",
   },
   patterns: [
+    ["Done\\. The (.+) now runs (.+)\\.", "Готово. На $1 теперь версия $2."],
+    ["Done\\. The (.+) runs (.+) \\(the same version as before\\)\\.", "Готово. На $1 версия $2 (та же, что была)."],
     ["Writes Arduino's original firmware ?(.*), which comes with this site\\. Nothing to download or pick\\.", "Будет записана заводская прошивка Arduino $1, она идёт вместе с этим сайтом. Ничего скачивать или выбирать не нужно."],
     ["Writes the copy saved when Robodock was installed, (.+)\\.", "Будет записана копия, сохранённая при установке Robodock, $1."],
     ["Writes (.+)\\.", "Будет записан $1."],

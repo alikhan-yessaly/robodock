@@ -334,6 +334,9 @@ export default {
     "Writing again helps when the board acts strangely. The browser asks twice: first “UNO WiFi R4 CMSIS-DAP”, then “USB JTAG/serial debug unit”.": "Плата оғаш әрекет етсе, қайта жазу көмектеседі. Браузер екі рет сұрайды: алдымен «UNO WiFi R4 CMSIS-DAP», содан кейін «USB JTAG/serial debug unit».",
     "The board is ready for writing. Pick “USB JTAG/serial debug unit” if the browser asks.": "Плата жазуға дайын. Браузер сұраса, «USB JTAG/serial debug unit» таңдаңыз.",
     "Plug in the USB cable and switch the robot on. The browser shows the board; the app sees what it runs now.": "USB кабелін қосып, роботты іске қосыңыз. Браузер платаны көрсетеді, қолданба онда қазір не барын көреді.",
+    "The robot restarts with the new firmware. Reconnecting…": "Робот жаңа микробағдарламамен қайта қосылуда. Қайта жалғануда…",
+    "The firmware was sent, but the robot didn't come back within a minute. Switch it off and on, then connect again.": "Микробағдарлама жіберілді, бірақ робот бір минутта оралмады. Оны өшіріп-қосып, қайта жалғаңыз.",
+    "The firmware was written, but the robot didn't come back over USB. Unplug the cable, plug it back in, and connect again.": "Микробағдарлама жазылды, бірақ робот USB арқылы оралмады. Кабельді ажыратып, қайта қосыңыз да, қайта жалғаңыз.",
     "Language": "Тіл",
 
     // параметрлер
@@ -537,6 +540,8 @@ export default {
     "Battery box, 2×18650": "Батарея қорабы, 2×18650",
   },
   patterns: [
+    ["Done\\. The (.+) now runs (.+)\\.", "Дайын. $1 енді $2 нұсқасында."],
+    ["Done\\. The (.+) runs (.+) \\(the same version as before\\)\\.", "Дайын. $1 нұсқасы: $2 (бұрынғымен бірдей)."],
     ["Writes Arduino's original firmware ?(.*), which comes with this site\\. Nothing to download or pick\\.", "Arduino-ның зауыттық микробағдарламасы $1 жазылады, ол осы сайтпен бірге келеді. Ештеңе жүктеудің не таңдаудың керегі жоқ."],
     ["Writes the copy saved when Robodock was installed, (.+)\\.", "Robodock орнатылғанда сақталған көшірме жазылады, $1."],
     ["Writes (.+)\\.", "$1 жазылады."],
