@@ -402,3 +402,20 @@ pre.log { background: #07080a; border: 1px solid var(--line); border-radius: 12p
   .posrow { grid-template-columns: 7em minmax(0, 1fr) 4.5em auto; }
   .posrow .del { grid-column: 4; }
 }
+
+/* two-choice switch in path steps: both choices shown, the current one lit */
+.map .act .seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 7px; overflow: hidden; flex: none; }
+.map .act .seg button { min-height: 26px; padding: 0 8px; font-size: 12px; border: 0; border-radius: 0; background: transparent; color: var(--mut); white-space: nowrap; }
+.map .act .seg button + button { border-left: 1px solid var(--line2); }
+.map .act .seg button.on { background: var(--acc); color: #111; font-weight: 650; }
+.map .act .seg button:not(.on):hover { color: var(--fg); background: var(--s2, rgba(255,255,255,.05)); }
+.map .act { flex-wrap: wrap; }
+
+/* map zoom buttons */
+.map-zoom { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; border-radius: 10px; overflow: hidden; background: rgba(20,23,28,.92); box-shadow: 0 0 0 1px var(--line2), 0 6px 20px rgba(0,0,0,.45); z-index: 2; }
+.map-zoom button { width: 40px; min-height: 36px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--fg); font: 600 18px/1 var(--mono); }
+.map-zoom button + button { border-top: 1px solid var(--line2); }
+.map-zoom button[data-z="fit"] { font-size: 10px; color: var(--mut); }
+.map-zoom button:hover:not(:disabled) { background: rgba(255,255,255,.07); }
+.map-zoom button:disabled { opacity: .35; cursor: default; }
+.map-stage.panning canvas { cursor: grabbing; }

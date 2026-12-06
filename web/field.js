@@ -455,7 +455,8 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   if (opts.ops) opsFn = opts.ops;
   const toolsEl = opts.tools || document.createElement("div"), sideEl = opts.side || document.createElement("div");
   root.classList.add("map"); sideEl.classList.add("map");
-  root.innerHTML = `<div class="map-stage"><canvas></canvas><div class="map-tip"></div></div>`;
+  root.innerHTML = `<div class="map-stage"><canvas></canvas><div class="map-tip"></div>
+    <div class="map-zoom" role="group" aria-label="${esc(t("map.zoom"))}"><button data-z="in" title="${esc(t("map.zoom.in"))} (+)" aria-label="${esc(t("map.zoom.in"))}">+</button><button data-z="fit" title="${esc(t("map.zoom.fit"))} (0)">100%</button><button data-z="out" title="${esc(t("map.zoom.out"))} (−)" aria-label="${esc(t("map.zoom.out"))}">−</button></div></div>`;
   toolsEl.innerHTML = `
       <button data-el="play" class="play">${ic("play")}<span>${t("map.play")}</span></button>
       <span class="seg" data-el="speed"><button data-s="1" class="on">1×</button><button data-s="2">2×</button><button data-s="4">4×</button></span>
@@ -469,7 +470,7 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
       </div>
       <div class="map-steps" data-el="steps"></div>
       <div class="map-check" data-el="check"></div>
-      <details class="small mut"><summary>${t("map.help")}</summary><ul>${[1, 2, 3, 4, 5, 6].map(i => `<li>${t("map.help." + i)}</li>`).join("")}</ul></details>`;
+      <details class="small mut"><summary>${t("map.help")}</summary><ul>${[1, 2, 3, 4, 5, 7, 6].map(i => `<li>${t("map.help." + i)}</li>`).join("")}</ul></details>`;
   const hosts = [root, toolsEl, sideEl];
   const $ = s => { for (const h of hosts) { const e = h.querySelector(`[data-el="${s}"]`); if (e) return e; } return null; };
   const qa = s => hosts.flatMap(h => [...h.querySelectorAll(s)]);
@@ -477,19 +478,54 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   const tip = root.querySelector(".map-tip");
 
   // ---------------------------------------------------------------- view
-  const VIEW = { min: -0.12, max: F + 0.12 };
-  let scale = 300, dpr = 1, size = 0, staticLayer = null;
-  const W2S = (x, y) => [(x - VIEW.min) * scale, (VIEW.max - y) * scale];
-  const S2W = (px, py) => [px / scale + VIEW.min, VIEW.max - py / scale];
-  const worldT = c => c.setTransform(dpr * scale, 0, 0, -dpr * scale, -dpr * VIEW.min * scale, dpr * VIEW.max * scale);
+  // The view: the whole mat at zoom 1; zoomed in, a square window of it
+  // around (cx, cy), moved by dragging with the right button, Space + drag,
+  // two fingers or the wheel. x0 = left edge, yT = top edge (field metres).
+  const VIEW = { pad: 0.12, zoom: 1, cx: F / 2, cy: F / 2 };
+  const ZMAX = 6;
+  let scale = 300, dpr = 1, size = 0, staticLayer = null, x0 = -VIEW.pad, yT = F + VIEW.pad;
+  const span = () => (F + 2 * VIEW.pad) / VIEW.zoom;
+  function placeView() {
+    const half = span() / 2, lo = -VIEW.pad + half, hi = F + VIEW.pad - half;
+    VIEW.cx = Math.max(lo, Math.min(hi, VIEW.cx)); VIEW.cy = Math.max(lo, Math.min(hi, VIEW.cy));
+    x0 = VIEW.cx - half; yT = VIEW.cy + half;
+    if (size) scale = size / span();
+  }
+  const W2S = (x, y) => [(x - x0) * scale, (yT - y) * scale];
+  const S2W = (px, py) => [px / scale + x0, yT - py / scale];
+  const worldT = c => c.setTransform(dpr * scale, 0, 0, -dpr * scale, -dpr * x0 * scale, dpr * yT * scale);
+  // zoom by a factor, keeping the world point under screen point sp (default: the middle) still
+  function zoomBy(f, sp) {
+    const z = Math.max(1, Math.min(ZMAX, VIEW.zoom * f));
+    if (z === VIEW.zoom) return;
+    const at = sp || [size / 2, size / 2], w = S2W(...at);
+    VIEW.zoom = z; placeView();
+    const w2 = S2W(...at);
+    VIEW.cx += w[0] - w2[0]; VIEW.cy += w[1] - w2[1]; placeView();
+    drawStatic(); draw(); zoomUi();
+  }
+  function panBy(dxPx, dyPx) {
+    if (VIEW.zoom === 1) return;
+    VIEW.cx -= dxPx / scale; VIEW.cy += dyPx / scale; placeView(); drawStatic(); draw();
+  }
+  function zoomUi() {
+    const z = root.querySelector(".map-zoom");
+    if (!z) return;
+    // keep the buttons inside the map's bottom-right corner, wherever the square canvas sits
+    z.style.right = Math.max(0, (stage.clientWidth - size) / 2) + 10 + "px";
+    z.style.bottom = Math.max(0, (stage.clientHeight - size) / 2) + 10 + "px";
+    z.querySelector("[data-z=out]").disabled = VIEW.zoom <= 1;
+    z.querySelector("[data-z=in]").disabled = VIEW.zoom >= ZMAX;
+    z.querySelector("[data-z=fit]").textContent = Math.round(VIEW.zoom * 100) + "%";
+  }
   function resize() {
     const w = Math.floor(stage.clientHeight > 40 ? Math.min(stage.clientWidth, stage.clientHeight) : stage.clientWidth);
     if (!w || w === size) return;
     size = w; dpr = window.devicePixelRatio || 1;
     canvas.width = Math.round(w * dpr); canvas.height = Math.round(w * dpr);
     canvas.style.height = w + "px"; canvas.style.width = w + "px";
-    scale = w / (VIEW.max - VIEW.min);
-    drawStatic(); draw();
+    placeView();
+    drawStatic(); draw(); zoomUi();
   }
   const ro = new ResizeObserver(resize); ro.observe(stage);
 
@@ -768,8 +804,52 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   const showTip = (sp, s) => { tip.textContent = s; tip.style.display = s ? "block" : "none"; tip.style.left = Math.min(sp[0] + 14, size - 160) + "px"; tip.style.top = sp[1] + 14 + "px"; };
   const hideTip = () => { tip.style.display = "none"; };
 
+  // panning and pinching (zoomed view)
+  const touches = new Map();
+  let spaceDown = false, pan = null, pinch = null;
+  canvas.addEventListener("contextmenu", e => { if (VIEW.zoom > 1) e.preventDefault(); });
   canvas.addEventListener("pointerdown", e => {
-    if (e.button !== 0) return;
+    if (e.pointerType === "touch") {
+      touches.set(e.pointerId, screenPos(e));
+      if (touches.size === 2) {             // two fingers: pinch to zoom, move to pan; drop any drag the first finger began
+        if (P.drag) { if (P.drag.moved && P.drag.before) { undo(); } P.drag = null; }
+        const [a, b] = [...touches.values()];
+        pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
+        e.stopImmediatePropagation(); return;
+      }
+    }
+    if (VIEW.zoom > 1 && (e.button === 1 || e.button === 2 || (e.button === 0 && spaceDown))) {
+      pan = { at: screenPos(e) }; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = "grabbing";
+      e.preventDefault(); e.stopImmediatePropagation();
+    }
+  });
+  canvas.addEventListener("pointermove", e => {
+    if (e.pointerType === "touch" && touches.has(e.pointerId)) touches.set(e.pointerId, screenPos(e));
+    if (pinch && touches.size === 2) {
+      const [a, b] = [...touches.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      panBy(mid[0] - pinch.mid[0], mid[1] - pinch.mid[1]);
+      if (pinch.d > 10) zoomBy(d / pinch.d, mid);
+      pinch = { d, mid }; e.stopImmediatePropagation(); return;
+    }
+    if (pan) { const sp = screenPos(e); panBy(sp[0] - pan.at[0], sp[1] - pan.at[1]); pan.at = sp; e.stopImmediatePropagation(); }
+  });
+  const endTouch = e => {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) pinch = null;
+    if (pan) { pan = null; canvas.style.cursor = spaceDown ? "grab" : "default"; e.stopImmediatePropagation(); }
+  };
+  canvas.addEventListener("pointerup", endTouch);
+  canvas.addEventListener("pointercancel", endTouch);
+  document.addEventListener("keyup", e => { if (e.key === " ") { spaceDown = false; if (!pan) canvas.style.cursor = "default"; } });
+  root.querySelector(".map-zoom").addEventListener("click", e => {
+    const z = e.target.closest("[data-z]")?.dataset.z; if (!z) return;
+    const sel = plan.pts[P.wp], at = z === "in" && sel && VIEW.zoom === 1 ? W2S(sel.x, sel.y) : null;   // first zoom: towards the selected point
+    if (z === "in") zoomBy(1.5, at); else if (z === "out") zoomBy(1 / 1.5);
+    else { VIEW.zoom = 1; placeView(); drawStatic(); draw(); zoomUi(); }
+  });
+
+  canvas.addEventListener("pointerdown", e => {
+    if (e.button !== 0 || touches.size > 1) return;
     stopPlay();
     const sp = screenPos(e), w = S2W(...sp), k = near(e);
     const i = nearestWp(sp, k), arc = i < 0 ? nearestArc(sp, k) : -1;
@@ -838,7 +918,11 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
   canvas.addEventListener("pointercancel", up);
   canvas.addEventListener("pointerleave", () => { if (!P.drag) { P.hover = null; hideTip(); draw(); } });
   canvas.addEventListener("wheel", e => {
-    if (nearestWp(screenPos(e)) !== 0) return;
+    if (nearestWp(screenPos(e)) !== 0) {
+      if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomBy(Math.exp(-e.deltaY * 0.01), screenPos(e)); }   // trackpad pinch, Ctrl + wheel
+      else if (VIEW.zoom > 1) { e.preventDefault(); panBy(-e.deltaX, -e.deltaY); }
+      return;
+    }
     e.preventDefault();
     if (!P.wheelT || performance.now() - P.wheelT > 800) edit();
     P.wheelT = performance.now();
@@ -852,6 +936,10 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === "z" && !typing()) { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if (typing() || mod) return;
+    if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomBy(1.5); return; }
+    if (e.key === "-" || e.key === "_") { e.preventDefault(); zoomBy(1 / 1.5); return; }
+    if (e.key === "0") { VIEW.zoom = 1; placeView(); drawStatic(); draw(); zoomUi(); return; }
+    if (e.key === " " && VIEW.zoom > 1 && canvas.matches(":hover")) { e.preventDefault(); spaceDown = true; if (!pan) canvas.style.cursor = "grab"; return; }
     if (e.key === " " && document.activeElement === document.body) { e.preventDefault(); P.play?.raf ? stopPlay() : startPlay(); return; }
     if (e.key === "Delete" || e.key === "Backspace") { if (P.wp > 0) { e.preventDefault(); deletePoint(P.wp); } }
     else if (e.key === "s" || e.key === "S") toggleSmooth(P.wp);
@@ -887,20 +975,24 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
         : !l || !l.dist ? t("map.stay")
         : `${!l.flow && Math.abs(l.turn) >= 1 ? t("map.turn", { d: `${l.turn > 0 ? "+" : ""}${l.turn.toFixed(0)}` }) + ", " : ""}${t(q.rev ? "map.back" : "map.drive")} ${(l.dist * 1000).toFixed(0)} mm${l.flow ? " " + t("map.rolling") : ""}`;
       const arcRow = g ? `<div class="act arc"><span class="ar">↷</span><span>${t("map.curve")} ${g.phi > 0 ? "+" : ""}${(g.phi * DEG).toFixed(0)}°</span><span class="mut">r ${Math.round(g.r * 1000)} mm</span></div>` : "";
+      // a two-choice switch: both choices are shown and the current one is lit,
+      // so the button text never has to mean "now" or "after you press"
+      const seg = (op, cur, opts, tip) => `<span class="seg" role="radiogroup" title="${esc(tip)}">` +
+        opts.map(([v, txt]) => `<button type="button" role="radio" aria-checked="${v === cur}" class="${v === cur ? "on" : ""}" data-op="${op}" data-v="${v}">${txt}</button>`).join("") + `</span>`;
       const acts = q.acts.map((a, k) => {
         let ctl = "";
         let label = `<span title="${actTip(a.a)}">${actLabel(a.a)}</span>`;
         if (a.a === "macro") label = macroPick(a);
         if (isServo(a)) {
           label = servoPick(a);
-          ctl = `<button class="wt ${a.wait === false ? "go" : ""}" data-op="wait" title="${esc(t("map.wait.tip"))}">${a.wait === false ? t(i + 1 < n ? "map.whilemoving" : "map.nowait") : t("map.waits")}</button>`;
+          ctl = seg("wait", a.wait === false ? "0" : "1", [["1", t("map.waits")], ["0", t(i + 1 < n ? "map.whilemoving" : "map.nowait")]], t("map.wait.tip"));
         }
         else if (isSense(a)) {
           label = a.a === "follow" ? `<span title="${actTip("follow")}">${actLabel("follow")}</span>` : untilPick(a);
           ctl = `<span class="mut">≤</span><input type="number" data-op="mm" value="${a.mm | 0}" min="0" max="5000" step="10" title="${esc(t("map.until.limit.tip"))}"> mm` +
             `<span class="mut">${t("map.power")}</span><input type="number" data-op="aspeed" value="${a.speed | 0}" min="0" max="100" style="width:3.6em" title="${esc(t("map.power.tip"))}">` +
             (a.a === "follow" ? `<input type="number" data-op="gain" value="${a.gain | 0}" min="0" max="500" step="5" style="width:3.8em" title="${esc(t("map.follow.gain.tip"))}">` :
-            `<button class="wt ${a.rev ? "go" : ""}" data-op="arev" title="${esc(t("map.until.rev.tip"))}">${a.rev ? t("map.back") : t("map.fwd")}</button>`);
+            seg("arev", a.rev ? "1" : "0", [["0", t("map.fwd")], ["1", t("map.back")]], t("map.until.rev.tip")));
         }
         else if (a.a === "wait") ctl = `<input type="number" data-op="ms" value="${+a.ms || 0}" min="0" max="30000" step="100" title="${esc(t("map.wait.ms.tip"))}"> ms`;
         else if (a.a === "face") ctl = `<input type="number" data-op="deg" value="${+a.deg || 0}" step="5" title="${esc(t("map.face.tip"))}"> °`;
@@ -957,8 +1049,12 @@ export function fieldEditor(root, plan, onChange, opts = {}) {
     if (op === "up") return movePoint(i, -1);
     if (op === "down") return movePoint(i, 1);
     if (op === "delact") { edit(); q.acts.splice(k, 1); changed(); return; }
-    if (op === "arev") { edit(); q.acts[k].rev = !q.acts[k].rev; changed(); return; }
-    if (op === "wait") { edit(); q.acts[k].wait = q.acts[k].wait === false; changed(); return; }
+    if (op === "arev" || op === "wait") {
+      const a = q.acts[k], v = e.target.closest("[data-v]")?.dataset.v === "1";
+      const now = op === "arev" ? !!a.rev : a.wait !== false;
+      if (v === now) return;
+      edit(); if (op === "arev") a.rev = v; else a.wait = v; changed(); return;
+    }
     if (P.wp !== i && !["INPUT", "SELECT", "BUTTON", "LABEL"].includes(e.target.tagName)) { P.wp = i; renderSide(); draw(); }
   });
   $("steps").addEventListener("change", e => {
