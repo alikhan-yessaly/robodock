@@ -164,7 +164,7 @@ function installPage(box) {
   const st = { at: 0, keep: true };
   const STEPS = [
     { title: "Open the board for writing", text: "The browser asks for a device: pick “UNO WiFi R4 CMSIS-DAP”. The board restarts into its update mode." ,
-      skip: "Already did this, or the board already runs Robodock? Skip to step 2." },
+      skip: "Already did this? Skip to step 2. No “UNO WiFi R4 CMSIS-DAP” in the list? Then the board already runs Robodock (it shows as “USB JTAG/serial debug unit”): use Update Robodock instead." },
     { title: "Save the original firmware, then write the brain", text: "The browser asks for a port: pick “USB JTAG/serial debug unit”. First the original firmware is saved (about 40 seconds) so you can always go back, then Robodock's brain is written." },
     { title: "Write the io board", text: "Pick the same port again if the browser asks. The brain passes the io firmware on to the RA4M1." },
   ];

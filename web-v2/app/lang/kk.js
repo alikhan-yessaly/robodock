@@ -302,6 +302,8 @@ export default {
     "The board is ready for writing. Go on to step 2.": "Плата жазуға дайын. 2-қадамға өтіңіз.",
     "No “USB JTAG/serial debug unit” in the list after about 10 seconds? Unplug the USB cable, plug it back in, and start again from step 1.": "10 секундтан кейін тізімде «USB JTAG/serial debug unit» жоқ па? USB кабелін суырып, қайта жалғаңыз да, 1-қадамнан бастаңыз.",
     "Back to step 1": "1-қадамға оралу",
+    
+    "Already did this? Skip to step 2. No “UNO WiFi R4 CMSIS-DAP” in the list? Then the board already runs Robodock (it shows as “USB JTAG/serial debug unit”): use Update Robodock instead.": "Мұны істеп қойдыңыз ба? 2-қадамға өтіңіз. Тізімде «UNO WiFi R4 CMSIS-DAP» жоқ па? Онда платада Robodock бар («USB JTAG/serial debug unit» болып көрінеді): «Robodock-ты жаңарту» бөлімін қолданыңыз.",
     "Language": "Тіл",
 
     // параметрлер
