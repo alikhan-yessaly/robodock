@@ -98,7 +98,7 @@ export function connectMenu(anchor) {
     RB.can.usb && { label: "USB cable", icon: "usb", run: () => doConnect("usb") },
     { label: "Demo robot", icon: "bot", run: () => doConnect("demo") },
     "-",
-    { label: "Install Robodock on a new board", icon: "download", run: () => open("../install.html", "_blank") },
+    { label: "Install Robodock on a new board", icon: "download", run: () => go("robot/firmware/install") },
     "-", { el: langSwitch() },
   ]);
 }

@@ -54,6 +54,7 @@ export default function match(root) {
     el.append(
       h("section", { class: "hero" },
         h("div", { class: "row" }, h("div", { class: "col grow", style: { gap: "6px" } }, h("span", { class: "mut small" }, "Program"), prog), startBtn),
+        h("p", { class: "hint" }, "Start runs the program exactly like a match: autonomous, then the driver period with the MJ5. Put the robot on its start spot first."),
         note,
         h("div", { class: "col", style: { gap: "10px", marginTop: "10px" } }, phase, clock,
           h("div", { class: "tl", "aria-hidden": "true" }, h("i", { class: "auto", style: { width: AUTO / END * 100 + "%" } }), h("i", { class: "buf", style: { width: (BUF - AUTO) / END * 100 + "%" } }), h("i", { class: "tele", style: { flex: "1" } }), head),

@@ -13,19 +13,19 @@ Serve the repo root, then open the pages in Chrome (Web Bluetooth, Web Serial an
 | `app/` | **the new Robodock app** (in progress): live robot home with four doors (Paths, Drive, Match, Robot), the full-screen field editor, Guided Setup, servos, settings built from `/describe`, firmware and diagnostics. Try it with the demo robot. |
 | `index.html` | the plain alpha test app: status, guided setup, settings, servos, paths, tests, log, raw requests. Has a demo robot. |
 | `field.html` | the field map and path editor; sends paths to a slot. |
-| `update.html` | wireless (BLE) update of the brain or the io firmware. |
+| `update.html` | wireless (BLE) update of the brain or the io firmware (developer tool; the app has the same under Robot › Firmware › Update Robodock, over BLE or USB). |
 | `install.html` | first install on a stock MATRIX Mini R4 over USB, no jumpers: reboots the stock ESP32 bridge into its ROM loader (WebHID), backs it up and writes the brain (esptool-js), then flashes the io through the brain's `/bridge` (SAM-BA). |
 
 ## Firmware files
 
-`install.html` and `update.html` look for firmware in `web-v2/fw/` (not tracked):
+`install.html`, `update.html` and the app's Firmware pages (`fwtools.js`) look for firmware in `web-v2/fw/` (not tracked):
 
     tools/robodock2 build all
     tools/robodock2 web-fw
 
 ## Going back to stock
 
-`install.html` downloads the 8 MB ESP32 backup in step 2. To restore it:
+In the app: Robot › Firmware › Go back to the original firmware. It writes the 8 MB backup the installer saved (the app's installer also keeps a copy in the browser's IndexedDB), or Arduino's UNOR4-WIFI-S3 .bin, at 0x0 over the ESP32's USB, then restarts it. By hand:
 
     esptool --chip esp32s3 write-flash 0 esp32s3-stock-....bin
 

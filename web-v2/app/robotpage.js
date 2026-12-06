@@ -9,6 +9,7 @@ import { setupPage, setupProgress } from "./setup.js";
 import { servoEditor } from "./servos.js";
 import { shapePage } from "./shape.js";
 import { langSwitch } from "./lang.js";
+import { firmwarePage } from "./firmware.js";
 import { doConnect, connectMenu, go } from "./main.js";
 
 const SECTIONS = [
@@ -55,7 +56,7 @@ export default function robotPage(root, { rest }) {
     }
     if (sec === "settings") cur = settings(content);
     if (sec === "shape") cur = shapePage(content);
-    if (sec === "firmware") cur = firmware(content);
+    if (sec === "firmware") cur = firmwarePage(content, subRest);
     if (sec === "diag") cur = diag(content);
   }
   draw();
@@ -102,7 +103,9 @@ function paramRow(k) {
 }
 const GROUP_NAME = { drive: "Driving", sense: "Sensors", batt: "Battery", motion: "Smooth paths", pid: "Motor control (PID)" };
 function settings(box) {
-  box.append(h("h1", {}, "Settings"), h("p", { class: "lead" }, "Changes act at once. Save to robot keeps them after a restart."));
+  box.append(h("h1", {}, "Settings"), h("p", { class: "lead" }, "Changes act at once. Save to robot keeps them after a restart."),
+    h("div", { class: "msg row" }, h("span", { class: "grow" }, "Ports, motor directions and wheel size are in Guided setup. Stick axes and buttons are on the Drive page."),
+      h("a", { class: "btn quiet", href: "#/robot/setup/1" }, "Guided setup"), h("a", { class: "btn quiet", href: "#/drive" }, "Drive")));
   const all = (R.desc?.params || []).map(p => p.k);
   const shown = new Set();
   const groups = [];
@@ -115,7 +118,8 @@ function settings(box) {
   const elsewhere = new Set([...GROUPS.ports, ...GROUPS.sensors, ...GROUPS.dirs, ...GROUPS.size, ...GROUPS.controller]);
   const other = all.filter(k => !shown.has(k) && !elsewhere.has(k) && !(R.desc.params.find(p => p.k === k)?.kind === "setup"));
   if (other.length) groups.push({ name: "Other", keys: other, advanced: true });
-  for (const g of groups.filter(g => !g.advanced)) box.append(h("section", { class: "card" }, h("h2", {}, g.name), ...g.keys.map(paramRow)));
+  for (const g of groups.filter(g => !g.advanced)) box.append(h("section", { class: "card" }, h("h2", {}, g.name), ...g.keys.map(paramRow),
+    g.keys.includes("line_thr") && pv("has_line") ? lineCal() : null));
   const adv = groups.filter(g => g.advanced);
   if (adv.length) box.append(h("details", { class: "adv" }, h("summary", {}, "Advanced tuning"), h("div", { class: "col", style: { gap: "14px" } },
     ...adv.map(g => h("section", { class: "card" }, h("h2", {}, g.name), ...g.keys.map(paramRow))))));
@@ -134,7 +138,20 @@ function settings(box) {
     h("section", { class: "card col" }, h("h2", {}, "Language"), h("p", { class: "mut small" }, "For this app in this browser. The robot's own screen stays in English."), langSwitch()));
   return { update(w) { if (w === "params" && !box.contains(document.activeElement)) { box.replaceChildren(); settings(box); } } };
 }
-async function backup() {
+// line sensor calibration: start, sweep, finish
+function lineCal() {
+  const box = h("div", { class: "prm col", style: { gap: "8px" } });
+  const idle = () => box.replaceChildren(h("div", { class: "row" }, h("div", { class: "grow" }, h("span", { class: "pn" }, "Line sensor calibration"),
+      h("div", { class: "ph" }, "Teaches the sensor what black and white look like on your mat. Do it on the real field, in its light.")),
+    h("button", { onclick: () => RB.req("/line?cal=1").then(sweep).catch(oops) }, "Calibrate")));
+  const sweep = () => box.replaceChildren(h("p", { class: "msg warn" }, "Slide the robot by hand so the sensor passes over the black line and the white mat a few times, then press Finish."),
+    h("div", { class: "row" }, h("button", { class: "primary", onclick: () => RB.req("/line?cal=0").then(() => { toast("Line sensor calibrated"); idle(); }).catch(oops) }, "Finish"),
+      h("button", { class: "quiet", onclick: () => RB.req("/line?cal=0").then(idle).catch(oops) }, "Cancel")));
+  idle();
+  return box;
+}
+
+export async function backup() {
   try {
     const slots = [];
     for (const s of R.slots?.slots || []) slots.push(await RB.json("/slot?i=" + s.i));
@@ -167,23 +184,6 @@ async function restore() {
     RB.changed("restore");
     toast("Backup restored. Press Save to robot to keep it.");
   } catch (e) { oops(e); }
-}
-
-// ---------------------------------------------------------------- firmware
-function firmware(box) {
-  box.append(h("h1", {}, "Firmware"));
-  const hi = R.hello || {};
-  if (online()) box.append(h("section", { class: "card" }, h("h2", {}, "On this robot"),
-    h("dl", { class: "kv", style: { marginTop: "12px" } }, h("dt", {}, "Brain (ESP32)"), h("dd", {}, hi.ver || hi.fw || "?"), h("dt", {}, "io board (RA4M1)"), h("dd", {}, hi.io || "?"),
-      h("dt", {}, "Protocol"), h("dd", {}, String(hi.proto ?? "?")), h("dt", {}, "Connected over"), h("dd", {}, R.link?.kind || ""))));
-  box.append(
-    h("section", { class: "card col" }, h("h2", {}, "Update over Bluetooth"),
-      h("p", { class: "mut" }, "Writes new brain or io firmware without a cable, about 20 seconds. Settings, servos and paths stay. The update page connects on its own, so this app disconnects first."),
-      h("div", {}, h("button", { class: "primary", onclick: async () => { await RB.disconnect(); open("../update.html", "_blank"); } }, icon("upload"), "Open the update page"))),
-    h("section", { class: "card col" }, h("h2", {}, "Install on a new board"),
-      h("p", { class: "mut" }, "For a MATRIX Mini R4 that still runs the stock firmware: USB cable, Chrome or Edge on a computer, no jumpers. The stock firmware is backed up first."),
-      h("div", {}, h("a", { class: "btn", href: "../install.html", target: "_blank" }, icon("download"), "Open the installer"))));
-  return {};
 }
 
 // ---------------------------------------------------------------- diagnostics

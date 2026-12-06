@@ -45,12 +45,13 @@ export async function json(path, timeout) {
 }
 
 // ---------------------------------------------------------------- connect
-export async function connect(kind) {
+export async function connect(kind, port) {
   const old = R.link;
   let l;
   R.state = "connecting"; emit("conn");
   try {
     if (kind === "demo") l = new DemoLink(new DemoRobot());
+    else if (kind === "usb" && port) { l = new UsbLink(port); await l.open(); }   // the same cable again (after a firmware write)
     else if (kind === "usb") l = await UsbLink.pick();
     else l = await BleLink.pick();
   } catch (e) {

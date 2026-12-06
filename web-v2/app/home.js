@@ -1,6 +1,6 @@
 // Home: the live robot card (or how to connect one) and the four doors.
 import * as RB from "./robot.js";
-import { BUILTIN } from "./lang.js";
+import { BUILTIN, langSwitch } from "./lang.js";
 import { R, online } from "./robot.js";
 import { h, ic, icon, oops } from "./ui.js";
 import { doConnect, connectMenu, stateName, go } from "./main.js";
@@ -43,11 +43,14 @@ export default function home(root) {
       h("p", { class: "mut", style: { maxWidth: "520px" } }, "Switch the robot on and pick it in the list. It shows as robodock-XXXX, the same name as on its screen."),
       h("div", { class: "connect-big" },
         h("button", { class: RB.can.ble ? "primary" : "", disabled: !RB.can.ble || R.state === "connecting", onclick: () => doConnect("ble") }, icon("ble"), "Bluetooth", h("small", {}, RB.can.ble ? "no cable needed" : "not in this browser")),
-        h("button", { disabled: !RB.can.usb || R.state === "connecting", onclick: () => doConnect("usb") }, icon("usb"), "USB cable", h("small", {}, RB.can.usb ? "fastest, always trusted" : "not in this browser")),
+        h("button", { disabled: !RB.can.usb || R.state === "connecting", onclick: () => doConnect("usb") }, icon("usb"), "USB cable", h("small", {}, RB.can.usb ? "no pairing code needed" : "not in this browser")),
         h("button", { onclick: () => doConnect("demo") }, icon("bot"), "Try the demo robot", h("small", {}, "nothing to plug in"))),
       known.length ? h("p", { class: "mut small" }, "This browser knows " + known.map(k => k.name).join(", ") + ".") : null,
       h("div", { class: "grow" }),
-      h("p", { class: "mut small" }, "New board, or still on the stock firmware? ", h("a", { href: "../install.html", target: "_blank" }, "Install Robodock over USB"), " (Chrome or Edge on a computer)."));
+      h("div", { class: "firsttime" }, h("b", {}, "First time?"),
+        h("ol", {}, h("li", {}, h("a", { href: "#/robot/firmware/install" }, "Put Robodock on the board"), " once, with the USB cable (Chrome or Edge on a computer)."),
+          h("li", {}, "Connect to the robot here."), h("li", {}, "Go through Robot › Guided setup: five short steps."))),
+      h("div", { class: "row" }, h("span", { class: "mut small" }, "Language"), langSwitch()));
     return box;
   }
 
@@ -63,6 +66,8 @@ export default function home(root) {
         h("span", { class: "state pill", "data-el": "state" })),
       h("div", { class: "robot-row" }, picEl, factsEl),
       h("div", { class: "grow" }),
+      setupProgress().done === 0 ? h("a", { class: "setup-nudge", href: "#/robot/setup/1" }, icon("wrench"),
+        h("span", { class: "col" }, h("b", {}, "New robot? Start with Guided setup"), h("span", { class: "mut small" }, "Five short steps: parts, directions, servos, measuring, restart.")), h("span", { class: "go" }, "›")) : null,
       h("div", { class: "matchbar" },
         h("div", { class: "grow" }, h("div", { class: "mut small" }, "At the match, run"), h("div", { style: { marginTop: "6px" } }, pick)),
         h("button", { class: "primary go", onclick: () => go("match") }, icon("play2"), "Practice match")));

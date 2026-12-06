@@ -14,7 +14,7 @@ const KEEP = /^(Robodock|robodock(-DEMO)?|Bluetooth|USB|Servo|Path\d*|Red [AB]|B
     await p.evaluate(() => import('./main.js').then(m => m.doConnect('demo'))); await p.waitForTimeout(1500);
     const left = new Set(), over = [];
     for (const r of ['', 'paths', 'drive', 'match', 'robot/setup/1', 'robot/setup/2', 'robot/setup/3', 'robot/setup/4', 'robot/setup/5',
-      'robot/servos', 'robot/shape', 'robot/settings', 'robot/firmware', 'robot/diag']) {
+      'robot/servos', 'robot/shape', 'robot/settings', 'robot/firmware', 'robot/firmware/update', 'robot/firmware/install', 'robot/firmware/stock', 'robot/diag']) {
       await p.evaluate(h => { location.hash = '#/' + h; }, r); await p.waitForTimeout(700);
       if (await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)) over.push(r);
       for (const s of await p.evaluate(() => {
