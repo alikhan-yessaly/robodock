@@ -75,7 +75,7 @@ if (!UsbLink.available()) $("usb").disabled = true;
 
 // ---------------------------------------------------------------- status
 const fmt = v => Array.isArray(v) ? v.map(fmt).join(", ") : typeof v === "object" && v ? JSON.stringify(v) : String(v);
-const KEYS = ["state", "batt", "sel", "pad", "btns", "yaw", "odom", "enc", "dist", "color", "line", "lerr", "ljn", "servos", "ok", "io", "oled", "psaved", "match", "loop", "heap"];
+const KEYS = ["state", "batt", "sel", "pad", "rcv", "btns", "yaw", "odom", "enc", "dist", "color", "line", "lerr", "ljn", "servos", "ok", "io", "oled", "psaved", "match", "loop", "heap"];
 async function pollStatus() {
   if (!link || document.hidden) return;
   try {

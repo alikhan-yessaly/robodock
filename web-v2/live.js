@@ -130,7 +130,8 @@ export function setupLive(ctx) {
     if ($("t-drive").hidden || !last) return;
     const [lx, ly, rx, ry] = last.pad || [0, 0, 0, 0];
     const held = BUTTONS.filter((_, i) => last.b & (1 << i));
-    $("padnow").innerHTML = `left stick ${lx}, ${ly} &nbsp; right stick ${rx}, ${ry} &nbsp; held: ${held.join(", ") || "none"}`;
+    const pa = last.pa == null ? "" : last.pa > 0 ? "pad on" : last.pa == 0 ? "receiver only (pad off? touch a stick)" : "no receiver";
+    $("padnow").innerHTML = `${pa ? pa + " &nbsp; " : ""}left stick ${lx}, ${ly} &nbsp; right stick ${rx}, ${ry} &nbsp; held: ${held.join(", ") || "none"}`;
     const c = $("padcanvas"), g = c.getContext("2d");
     g.clearRect(0, 0, c.width, c.height);
     [[60, lx, ly], [180, rx, ry]].forEach(([cx, x, y]) => {
@@ -202,7 +203,7 @@ export function setupLive(ctx) {
   $("logdl").onclick = async () => {
     try {
       let since = 0, text = "";
-      for (let i = 0; i < 40; i++) {           // the robot keeps the last 512 bytes; take it all
+      for (let i = 0; i < 40; i++) {           // the robot keeps the last 16 KB, 4 KB per reply; take it all
         const r = (await ctx.req("/log?since=" + since)).body, nl = r.indexOf("\n");
         const next = +r.slice(0, nl), chunk = r.slice(nl + 1);
         text += chunk;
