@@ -376,6 +376,11 @@ static uint16_t padBtn = 0, padPrev = 0;
 static const uint16_t GUARDED = PSB_START;
 static uint16_t padIgnored = GUARDED;   // guarded bits not yet seen released
 static bool     padSeen = false;
+// The MJ5 receiver says "connected" (status bit 0) with the pad switched off too,
+// and then reports exactly centred sticks (128) and no buttons. A pad that is on
+// almost never rests at exactly that, so "live" = some other reading within LIVE_MS.
+static const uint32_t LIVE_MS = 15000;
+static uint32_t lastInputMs = 0;
 
 void Gamepad::setup() {
   // The RA4M1 reads the MJ5 on port_mj5 (Sensors::setup sends the ports).
@@ -400,6 +405,7 @@ bool Gamepad::update() {
     padBtn = 0;
     padSeen = false;
   } else {
+    if (rawLX != 128 || rawLY != 128 || rawRX != 128 || rawRY != 128 || padBtn) lastInputMs = millis() | 1;
     if (!padSeen) { padSeen = true; padIgnored = GUARDED; }
     padIgnored &= padBtn;      // released: listen to that button from now on
     padBtn &= ~padIgnored;
@@ -415,6 +421,7 @@ static int axis(uint8_t raw, bool invert) {
 }
 
 bool Gamepad::connected() { return padOk; }
+bool Gamepad::live() { return padOk && lastInputMs && millis() - lastInputMs < LIVE_MS; }
 int Gamepad::lx() { return axis(rawLX, false); }
 int Gamepad::ly() { return axis(rawLY, true); }   // raw 0 = stick up
 int Gamepad::rx() { return axis(rawRX, false); }

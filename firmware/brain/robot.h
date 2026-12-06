@@ -103,7 +103,8 @@ namespace Sensors {
 namespace Gamepad {
   void setup();
   bool update();                 // read the joystick; call once per loop
-  bool connected();
+  bool connected();         // the receiver answers (it does with the pad switched off too)
+  bool live();              // and the pad sent something other than "centred, no buttons" in the last 15 s
   int  lx(); int ly();           // -100..100, right / up = positive
   int  rx(); int ry();
   bool held(uint16_t mask);      // button currently down (PSB_* mask)
