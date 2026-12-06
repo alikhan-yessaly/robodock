@@ -215,7 +215,8 @@ def cmd_install(a):
         time.sleep(3)
     port = find_port(a)
     print("port", port)
-    esptool.main(["--chip", "esp32s3", "--port", port, "read-flash", "0", "0x800000", backup])
+    # stay in the ROM loader for the write below (a reset here boots the stock bridge again)
+    esptool.main(["--chip", "esp32s3", "--port", port, "--after", "no-reset", "read-flash", "0", "0x800000", backup])
     print("backup:", backup)
     out = os.path.join(ROOT, "build", "brain")
     flash = ["--chip", "esp32s3", "--port", port, "--after", "watchdog-reset", "write-flash", "-z"]
