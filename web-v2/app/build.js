@@ -11,7 +11,7 @@ const MY = {
 };
 const myIc = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${MY[n]}</svg>`;
 const KIT_CLS = { MA321: "k1", MX120: "k2", both: "kb" };
-const kitChip = (kit, extra = "") => h("span", { class: "kit " + KIT_CLS[kit] },
+const kitChip = (kit, extra = "") => h("span", { class: "kit " + KIT_CLS[kit], translate: kit === "both" ? null : "no" },
   kit === "both" ? "Either box" : KITS[kit].short, extra ? h("span", { class: "kx" }, extra) : null);
 const haveText = p => p.kit === "both" ? `MA321 has ${p.have.MA321}, MX120 has ${p.have.MX120}` : "";
 
@@ -53,7 +53,7 @@ export default function buildPage(root, { rest, go }) {
       h("section", { class: "b-hero" },
         h("div", { class: "pic" }, h("img", { src: pic(LAST), alt: "The finished demo robot" })),
         h("div", { class: "b-herotxt" },
-          h("div", { class: "kicker" }, "MARC LOM 2027"),
+          h("div", { class: "kicker", translate: "no" }, "MARC LOM 2027"),
           h("h1", {}, "Build the demo robot"),
           h("p", { class: "mut" }, `${LAST} steps from the official build guide, with the name of every part and the box it comes from. Takes about two hours.`),
           h("div", { class: "row" },
@@ -64,8 +64,8 @@ export default function buildPage(root, { rest, go }) {
       h("section", { class: "col" },
         h("div", { class: "b-legend" },
           h("span", { class: "mut small" }, "Parts come from two boxes:"),
-          h("span", { class: "lg" }, kitChip("MA321"), h("span", { class: "mut small" }, KITS.MA321.name)),
-          h("span", { class: "lg" }, kitChip("MX120"), h("span", { class: "mut small" }, KITS.MX120.name)),
+          h("span", { class: "lg" }, kitChip("MA321"), h("span", { class: "mut small", translate: "no" }, KITS.MA321.name)),
+          h("span", { class: "lg" }, kitChip("MX120"), h("span", { class: "mut small", translate: "no" }, KITS.MX120.name)),
           h("span", { class: "lg" }, kitChip("both"), h("span", { class: "mut small" }, "in both boxes"))),
         h("nav", { class: "chaps", "aria-label": "Chapters" }, chapters),
         h("p", { class: "mut small" }, `The numbers count big parts: ${t.MA321} from MA321, ${t.MX120} from MX120, ${t.both} from either box, plus ${t.small} connectors.`)));
@@ -78,10 +78,10 @@ export default function buildPage(root, { rest, go }) {
     const card = p => h("div", { class: "bpart" },
       h("span", { class: "ico" }, h("img", { src: partPic(p.key), alt: "", loading: "lazy", class: p.small ? "sm" : null })),
       h("span", { class: "q" }, p.q + "×"),
-      h("span", { class: "col nm" }, h("b", {}, p.name), h("span", { class: "mut small mono" }, p.code),
+      h("span", { class: "col nm" }, h("b", {}, p.name), h("span", { class: "mut small mono", translate: "no" }, p.code),
         p.kit === "both" ? h("span", { class: "mut small" }, haveText(p)) : null));
     const sect = (kit, title, sub) => h("section", { class: "col" },
-      h("div", { class: "row" }, kitChip(kit), h("h2", {}, title), h("span", { class: "mut small" }, sub)),
+      h("div", { class: "row" }, kitChip(kit), h("h2", { translate: kit === "both" ? null : "no" }, title), h("span", { class: "mut small" }, sub)),
       h("div", { class: "bparts" }, group(kit).map(card)));
     return h("div", { class: "col b-parts" },
       h("div", { class: "row" }, h("button", { class: "quiet", onclick: () => go("build") }, icon("back"), "Overview")),
@@ -125,7 +125,7 @@ export default function buildPage(root, { rest, go }) {
         onclick: () => { ticks.has(k) ? ticks.delete(k) : ticks.add(k); st.ticks[n] = [...ticks]; save(st); row.classList.toggle("on"); row.setAttribute("aria-pressed", ticks.has(k)); } },
         h("span", { class: "ico" }, h("img", { src: partPic(k), alt: "", class: p.small ? "sm" : null })),
         h("span", { class: "q" }, q + "×"),
-        h("span", { class: "col nm" }, h("b", {}, p.name), h("span", { class: "mut small mono" }, p.code), kitChip(p.kit)),
+        h("span", { class: "col nm" }, h("b", {}, p.name), h("span", { class: "mut small mono", translate: "no" }, p.code), kitChip(p.kit)),
         h("span", { class: "box", html: ic("check") }));
       return row;
     });

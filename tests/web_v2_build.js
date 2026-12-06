@@ -35,6 +35,26 @@ const { chromium } = require('playwright');
     if (errs.length) fail(vp.n + ' errors: ' + errs.join(' | '));
     await p.close();
   }
+  // every step in Russian and Kazakh: no English left on the page
+  for (const L of ['ru', 'kk']) {
+    const p = await b.newPage({ viewport: { width: 1280, height: 860 } });
+    await p.addInitScript(l => localStorage.setItem('robodock.lang', l), L);
+    await p.goto('http://localhost:8798/web-v2/app/index.html#/build'); await p.waitForTimeout(600);
+    const left = new Set();
+    for (const r of ['build', 'build/parts', ...Array.from({ length: LAST }, (_, i) => 'build/' + (i + 1))]) {
+      await p.evaluate(h => { location.hash = '#/' + h; }, r); await p.waitForTimeout(250);
+      for (const s of await p.evaluate(() => {
+        const out = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) {
+          const s = n.data.trim();
+          if (/[a-z]{2}/.test(s) && !/[А-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі]/.test(s) && !n.parentElement.closest('[translate="no"], script, style, svg')) out.push(s);
+        }
+        return out;
+      })) if (!/^(Robodock|robodock|Servo)$/.test(s)) left.add(r + ': ' + s);
+    }
+    if (left.size) fail(L + ' English left: ' + [...left].join(' | '));
+    await p.close();
+  }
   console.log(bad ? 'FAIL' : 'PASS');
   await b.close(); srv.close(); process.exit(bad ? 1 : 0);
 })();
