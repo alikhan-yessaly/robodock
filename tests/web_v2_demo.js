@@ -3,7 +3,7 @@ const { chromium } = require('playwright');
 (async () => {
   const b = await chromium.launch(); const p = await b.newPage();
   const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => m.type()==='error' && errs.push(m.text()));
-  await p.goto('process.env.URL || 'http://localhost:8790/web-v2/index.html'');
+  await p.goto(process.env.URL || 'http://localhost:8790/web-v2/index.html');
   await p.click('#demo'); await p.waitForTimeout(1500);
   console.log('who:', await p.textContent('#who'));
   console.log('summary rows:', await p.locator('#summary tr').count());
