@@ -2,7 +2,7 @@
 // Fails on page errors, sideways overflow, or English left on a page
 // (names, units and the MJ5's own button labels are allowed).
 const { chromium } = require('playwright');
-const KEEP = /^(Robodock|robodock(-DEMO)?|Bluetooth|USB|Servo|Path\d*|Red [AB]|Blue [AB]|Start|Select|io demo|[\d.]+-demo|[\d, ]+ mm|Language)$/;
+const KEEP = /^(Robodock|robodock(-DEMO)?|Bluetooth|USB|Servo|Arm|Gripper|Claw|Brain \(ESP32\)|Path\d*|Red [AB]|Blue [AB]|Start|Select|io demo|[\d.]+-demo|[\d, ]+ mm|Language)$/;
 (async () => {
   const srv = await require('./serve.js')(require('path').resolve(__dirname, '..'), 8797);
   const b = await chromium.launch(); let bad = 0;
