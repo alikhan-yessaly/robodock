@@ -63,17 +63,21 @@ function overview(box) {
     h("span", { class: "col", style: { gap: "4px" } }, h("b", {}, title), h("span", { class: "mut" }, text), extra || null), h("span", { class: "go" }, "›"));
   box.append(h("div", { class: "fwtiles" },
     tile("#/robot/firmware/update", "upload", "Update Robodock", "For a robot that already runs Robodock. Over Bluetooth or the USB cable, under a minute. Settings, servos and paths stay."),
-    tile("#/robot/firmware/install", "download", "Put Robodock on a new board", "For a MATRIX Mini R4 that still has its original firmware. USB cable and a computer, about 2 minutes, no jumpers."),
-    tile("#/robot/firmware/stock", "rotL", "Go back to the original firmware", "Puts Arduino's own firmware back on the ESP32, so the board works like a normal UNO R4 WiFi in the Arduino IDE.")));
+    tile("#/robot/firmware/install", "download", "Put Robodock on a new board", "For any MATRIX Mini R4: new, on Arduino's original firmware, or one where Robodock stopped working. USB cable and a computer, about 2 minutes, no jumpers."),
+    tile("#/robot/firmware/stock", "rotL", "Go back to the original firmware", "Removes Robodock and puts Arduino's own firmware back, so the board works like a normal UNO R4 WiFi in the Arduino IDE. Works whatever the board runs now.")));
   return {};
 }
 
 const back = () => h("a", { class: "btn quiet backlink", href: "#/robot/firmware" }, "‹ Firmware");
+// the three firmware jobs, so each page shows where the other two are
+const JOBS = [["update", "Update Robodock"], ["install", "Put Robodock on a new board"], ["stock", "Go back to the original firmware"]];
+const jobs = now => h("nav", { class: "seg fwjobs" }, ...JOBS.map(([id, t]) => h("button", { class: id === now ? "on" : "", onclick: () => { if (id !== now) location.hash = "#/robot/firmware/" + id; } }, t)));
+const FIND_HELP = "The list shows the board as “UNO WiFi R4 CMSIS-DAP” (Arduino's firmware) or “USB JTAG/serial debug unit” (Robodock): pick whichever you see. Nothing there? Use a cable that carries data, plug it straight into the computer, switch the robot on and try again.";
 const needChrome = () => !FW.can.serial ? h("p", { class: "msg warn" }, "This needs Chrome or Edge on a computer, with the USB cable.") : null;
 
 // ---------------------------------------------------------------- update
 function updatePage(box) {
-  box.append(back(), h("h1", {}, "Update Robodock"));
+  box.append(back(), jobs("update"), h("h1", {}, "Update Robodock"));
   if (!online()) { needRobot(box, "Connect the robot you want to update, over Bluetooth or the USB cable."); return {}; }
   const kind = R.link?.kind;
   box.append(h("p", { class: "lead" }, kind === "usb"
@@ -158,31 +162,37 @@ function updatePage(box) {
 
 // ---------------------------------------------------------------- install on a new board
 function installPage(box) {
-  box.append(back(), h("h1", {}, "Put Robodock on a new board"),
-    h("p", { class: "lead" }, "For a MATRIX Mini R4 (UNO R4 WiFi) that still has its original firmware. You need Chrome or Edge on a computer and a USB-C data cable. It takes about two minutes, nothing on the robot moves, and no jumpers are needed."),
+  box.append(back(), jobs("install"), h("h1", {}, "Put Robodock on a new board"),
+    h("p", { class: "lead" }, "For any MATRIX Mini R4 (UNO R4 WiFi): new, on Arduino's original firmware, or one where Robodock stopped working. You need Chrome or Edge on a computer and a USB-C data cable. It takes about two minutes, nothing on the robot moves, and no jumpers are needed."),
     h("div", { class: "msg" }, "Before you start: plug the robot into the computer with the USB cable and switch it on. Don't unplug it until the last step says Done."), needChrome());
   const run = runner();
-  const st = { at: 0, keep: false };
+  const st = { at: 0, found: "", keep: false };
   const STEPS = [
-    { title: "Open the board for writing", text: "The browser asks for a device: pick “UNO WiFi R4 CMSIS-DAP”. The board restarts into its update mode." ,
-      skip: "Already did this? Skip to step 2. No “UNO WiFi R4 CMSIS-DAP” in the list? Then the board already runs Robodock (it shows as “USB JTAG/serial debug unit”): use Update Robodock instead." },
-    { title: "Write the brain", text: "The browser asks for a port: pick “USB JTAG/serial debug unit”. Robodock's brain is written to the ESP32. You can always go back: Arduino's original firmware comes with this site." },
+    { title: "Find the board", text: "The browser shows a list of devices. The app sees what the board runs now and gets it ready for writing." },
+    { title: "Write the brain", text: "If the browser asks for a port, pick “USB JTAG/serial debug unit”. Robodock's brain is written to the ESP32. You can always go back: Arduino's original firmware comes with this site." },
     { title: "Write the io board", text: "Pick the same port again if the browser asks. The brain passes the io firmware on to the RA4M1." },
   ];
   const list = h("div", { class: "col", style: { gap: "12px" } });
   const keep = h("input", { type: "checkbox", checked: false, onchange: e => { st.keep = e.target.checked; } });
   // without Arduino's firmware on this site, a copy of the board's own is the only way back
   FW.stockFirmware().then(x => { if (!x) { st.keep = keep.checked = true; } }).catch(() => {});
+  const btn = (t, f, cls = "primary") => h("button", { class: cls, disabled: !FW.can.serial, onclick: f }, t);
+  function body(i) {
+    if (i === 0 && st.found === "stock") return [
+      h("p", { class: "msg ok small" }, "This board has Arduino's original firmware."),
+      h("p", { class: "mut" }, "One more click opens it for writing: the browser asks again, pick “UNO WiFi R4 CMSIS-DAP”. The board restarts into its update mode."),
+      h("div", { class: "row" }, btn("Open it for writing", () => go(0)))];
+    if (i === 0) return [h("div", { class: "row" }, btn("Find the board", () => go(0))), h("span", { class: "hint" }, FIND_HELP)];
+    if (i === 1) return [h("label", { class: "chk small" }, keep, "Also keep a copy of this board's own firmware (optional, adds about a minute)"),
+      h("div", { class: "row" }, btn("Write the brain", () => go(1))),
+      h("p", { class: "msg warn small" }, "No “USB JTAG/serial debug unit” in the list after about 10 seconds? Unplug the USB cable, plug it back in, and find the board again. ",
+        h("button", { class: "quiet", onclick: () => { st.at = 0; st.found = ""; draw(); } }, "Find the board again"))];
+    return [h("div", { class: "row" }, btn("Write the io board", () => go(2)))];
+  }
   function draw() {
     list.replaceChildren(...STEPS.map((s, i) => h("section", { class: "card fwstep" + (i === st.at ? " on" : i < st.at ? " done" : "") },
       h("span", { class: "n" }, i < st.at ? "✓" : String(i + 1)),
-      h("div", { class: "col grow", style: { gap: "8px" } }, h("b", {}, s.title), h("p", { class: "mut" }, s.text),
-        i === 1 && i === st.at ? h("label", { class: "chk small" }, keep, "Also keep a copy of this board's own firmware (optional, adds about a minute)") : null,
-        i === st.at ? h("div", { class: "row" }, h("button", { class: "primary", disabled: !FW.can.serial, onclick: () => go(i) }, i === 0 ? "Open the board" : i === 1 ? "Save and write the brain" : "Write the io board"),
-          s.skip ? h("button", { class: "quiet", onclick: () => { st.at = 1; draw(); } }, "Skip") : null) : null,
-        i === st.at && s.skip ? h("span", { class: "hint" }, s.skip) : null,
-        i === 1 && i === st.at ? h("p", { class: "msg warn small" }, "No “USB JTAG/serial debug unit” in the list after about 10 seconds? Unplug the USB cable, plug it back in, and start again from step 1. ",
-          h("button", { class: "quiet", onclick: () => { st.at = 0; draw(); } }, "Back to step 1")) : null))));
+      h("div", { class: "col grow", style: { gap: "8px" } }, h("b", {}, s.title), h("p", { class: "mut" }, s.text), ...(i === st.at ? body(i) : [])))));
     if (st.at === 3) list.append(h("section", { class: "card col" }, h("h2", {}, "Robodock is on the board"),
       h("p", { class: "mut" }, "The robot restarts by itself. Connect to it, then go through Guided setup."),
       h("div", { class: "row" }, h("button", { class: "primary", onclick: () => doConnect("usb") }, icon("usb"), "Connect over USB"),
@@ -190,16 +200,20 @@ function installPage(box) {
   }
   const go = i => run.run(async () => {
     if (R.link?.kind === "usb") await RB.disconnect();
-    if (i === 0) {
+    if (i === 0 && st.found === "stock") {
       run.step("Opening the board…");
       await FW.hidToLoader();
-      run.done("The board is ready for writing. Go on to step 2.");
+      run.done("The board is ready for writing.");
+    } else if (i === 0) {
+      const b = await FW.findBoard();
+      if (b.kind === "stock") { st.found = "stock"; run.el.hidden = true; draw(); return; }
+      run.done("This board runs Robodock or is ready for writing. Writing it again also repairs it.");
     }
     if (i === 1) {
       const files = [];
       run.step("Loading the firmware files…");
       for (const [a, n] of FW.BRAIN_FILES) { const b = await FW.siteFile(n); if (!b) throw new Error("This site has no " + n + ". Ask whoever runs it to add the firmware files."); files.push([a, b]); }
-      const port = await FW.pickEspPort();
+      const port = await FW.knownEspPort() || await FW.pickEspPort();
       run.step("Connecting to the ESP32…");
       let e = await FW.esp(port, run.log);
       if (st.keep) {
@@ -244,8 +258,8 @@ function installPage(box) {
 
 // ---------------------------------------------------------------- back to stock
 function stockPage(box) {
-  box.append(back(), h("h1", {}, "Go back to the original firmware"),
-    h("p", { class: "lead" }, "Puts Arduino's own firmware back on the ESP32. Afterwards the board works like a normal UNO R4 WiFi: the Arduino IDE can upload sketches to it again. To use Robodock again later, use Put Robodock on a new board."),
+  box.append(back(), jobs("stock"), h("h1", {}, "Go back to the original firmware"),
+    h("p", { class: "lead" }, "Removes Robodock and puts Arduino's own firmware back on the ESP32. Afterwards the board works like a normal UNO R4 WiFi: the Arduino IDE can upload sketches to it again. It works whatever the board runs now, also when Robodock stopped working. To use Robodock again later, use Put Robodock on a new board."),
     h("ul", { class: "fwnotes" },
       h("li", {}, "Settings, servos, buttons and paths stored on the robot are erased. Download a backup of them first if you want to keep them."),
       h("li", {}, "The RA4M1 keeps the Robodock io program until you upload any sketch to it from the Arduino IDE."),
@@ -280,19 +294,43 @@ function stockPage(box) {
       : "This site has no copy of the original firmware. Pick the file the installer downloaded.";
     others.open = !pick || pick.kind === "file";
   }
-  const goBtn = h("button", { class: "danger", disabled: !FW.can.serial, onclick: () => start() }, icon("rotL"), "Put the original firmware back");
+  // found: "" (not looked yet), "stock" (already Arduino's), "opened" (stock board in its loader)
+  const st = { found: "" };
+  const action = h("div", { class: "col", style: { gap: "8px" } });
+  function drawAction() {
+    const b = (cls, t, f, ico) => h("button", { class: cls, disabled: !FW.can.serial, onclick: f }, ico ? icon(ico) : null, t);
+    action.replaceChildren(...(st.found === "stock" ? [
+        h("p", { class: "msg ok small" }, "This board already has Arduino's original firmware. Nothing to do: it works with the Arduino IDE as it is."),
+        h("div", { class: "row" }, b("quiet", "Write it again anyway", () => again()), b("quiet", "Look again", () => { st.found = ""; drawAction(); })),
+        h("span", { class: "hint" }, "Writing again helps when the board acts strangely. The browser asks twice: first “UNO WiFi R4 CMSIS-DAP”, then “USB JTAG/serial debug unit”.")]
+      : st.found === "opened" ? [
+        h("p", { class: "mut" }, "The board is ready for writing. Pick “USB JTAG/serial debug unit” if the browser asks."),
+        h("div", {}, b("danger", "Put the original firmware back", () => write(null), "rotL"))]
+      : [h("div", {}, b("danger", "Put the original firmware back", () => start(), "rotL")), h("span", { class: "hint" }, FIND_HELP)]));
+  }
   async function start() {
     if (!pick) return toast("Pick the firmware to put back first.", true);
-    // pick the port while the click still counts as a user gesture, then ask
-    let port = R.link?.kind === "usb" && R.link.port?.getInfo().usbVendorId === 0x303a ? R.link.port : await FW.knownEspPort();
-    if (!port) {
-      try { port = await FW.pickEspPort(); }
-      catch (e) { return toast("No board picked. Plug in the USB cable and pick “USB JTAG/serial debug unit”. If the list only shows “UNO WiFi R4 CMSIS-DAP”, the board already has its original firmware.", true); }
-    }
+    // pick the board while the click still counts as a user gesture, then ask
+    let found;
+    try { found = await FW.findBoard(); } catch (e) { return; }
+    if (found.kind === "stock") { st.found = "stock"; drawAction(); return; }
     if (!await ask("Erase Robodock from this board?", "Settings, servos, buttons and paths on the robot are erased, and the ESP32 gets its original firmware back. This takes about a minute.", "Erase and put back", { danger: true })) return;
+    write(found.port);
+  }
+  function again() {
+    if (!pick) return toast("Pick the firmware to put back first.", true);
+    run.run(async () => {
+      run.step("Opening the board…");
+      await FW.hidToLoader();
+      st.found = "opened"; drawAction();
+      run.done("The board is ready for writing.");
+    });
+  }
+  function write(port) {
     run.run(async () => {
       const img = pick.kind === "kept" ? await FW.backups.load(pick.id) : pick.data;
       if (!FW.isFlashImage(img)) throw new Error("That firmware image is damaged.");
+      port ||= await FW.knownEspPort() || await FW.pickEspPort();
       if (R.link) await RB.disconnect();
       run.step("Connecting to the ESP32…");
       const e = await FW.esp(port, run.log);
@@ -300,14 +338,15 @@ function stockPage(box) {
       await e.write([[0x0, img]], run.pct);
       run.step("Restarting the board…");
       await e.run();
+      st.found = ""; drawAction();
       run.done("Done. The board runs Arduino's original firmware again.");
     });
   }
   box.append(h("section", { class: "card col" }, h("h2", {}, "1. Keep your robot's settings (optional)"),
       online() ? h("div", {}, h("button", { onclick: backup }, icon("download"), "Download a backup")) : h("p", { class: "hint" }, "Connect the robot to download a backup of its settings, servos, buttons and paths.")),
     h("section", { class: "card col" }, h("h2", {}, "2. Put the original firmware back"), chosen,
-      h("p", { class: "mut" }, "Plug in the USB cable. If the browser asks for a port, pick “USB JTAG/serial debug unit”."), h("div", {}, goBtn), run.el, others));
-  draw();
+      h("p", { class: "mut" }, "Plug in the USB cable and switch the robot on. The browser shows the board; the app sees what it runs now."), action, run.el, others));
+  draw(); drawAction();
   FW.stockFirmware().then(x => { if (x) { site = x; if (!pick || pick.kind === "kept") pick = null; draw(); } });
   return {};
 }
