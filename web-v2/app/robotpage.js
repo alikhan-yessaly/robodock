@@ -41,7 +41,8 @@ export default function robotPage(root, { rest }) {
   function drawNav() {
     const sp = online() ? setupProgress() : null;
     nav.replaceChildren(...SECTIONS.map(s => h("a", { href: "#/robot/" + s.id, class: s.id === sec ? "on" : "", "aria-current": s.id === sec ? "page" : null },
-      h("span", { html: ic(s.icon) }), s.name, s.id === "setup" && sp && sp.done < sp.total ? h("span", { class: "pill acc" }, `${sp.done}/${sp.total}`) : null)));
+      h("span", { html: ic(s.icon) }), s.name, s.id === "setup" && sp && sp.done < sp.total ? h("span", { class: "pill acc" }, `${sp.done}/${sp.total}`) : null)),
+      h("a", { href: "#/build", class: "snav-extra" }, h("span", { html: ic("steps") }), "Build guide"));
   }
   function draw() {
     drawNav();

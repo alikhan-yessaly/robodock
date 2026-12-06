@@ -48,7 +48,8 @@ export default function home(root) {
       known.length ? h("p", { class: "mut small" }, "This browser knows " + known.map(k => k.name).join(", ") + ".") : null,
       h("div", { class: "grow" }),
       h("div", { class: "firsttime" }, h("b", {}, "First time?"),
-        h("ol", {}, h("li", {}, h("a", { href: "#/robot/firmware/install" }, "Put Robodock on the board"), " once, with the USB cable (Chrome or Edge on a computer)."),
+        h("ol", {}, h("li", {}, h("a", { href: "#/build" }, "Build the demo robot"), " step by step, if it isn't built yet."),
+          h("li", {}, h("a", { href: "#/robot/firmware/install" }, "Put Robodock on the board"), " once, with the USB cable (Chrome or Edge on a computer)."),
           h("li", {}, "Connect to the robot here."), h("li", {}, "Go through Robot › Guided setup: five short steps."))),
       h("div", { class: "row" }, h("span", { class: "mut small" }, "Language"), langSwitch()));
     return box;

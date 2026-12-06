@@ -9,6 +9,7 @@ import paths from "./paths.js";
 import drive from "./drive.js";
 import match from "./match.js";
 import robot from "./robotpage.js";
+import build from "./build.js";
 import { applyShape } from "./shape.js";
 import { startLang, langSwitch } from "./lang.js";
 
@@ -20,6 +21,7 @@ const PAGES = {
   drive: { title: "Drive", page: drive },
   match: { title: "Match", page: match },
   robot: { title: "Robot", page: robot },
+  build: { title: "Build", page: build },
 };
 const top = document.getElementById("top"), view = document.getElementById("view");
 let cur = null, curKey = null;
