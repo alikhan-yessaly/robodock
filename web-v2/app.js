@@ -9,12 +9,12 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 let link = null, desc = null, params = null, pver = -1, logSince = 0, slotSteps = [];
 
 // ---------------------------------------------------------------- tabs
-const TABS = ["status", "settings", "servos", "paths", "tests", "log", "update", "raw"];
+const TABS = ["status", "setup", "settings", "servos", "paths", "tests", "log", "update", "raw"];
 $("tabs").innerHTML = TABS.map(t => `<button data-tab="${t}">${t}</button>`).join("");
 function show(t) {
   TABS.forEach(x => { $("t-" + x).hidden = x !== t; });
   document.querySelectorAll("[data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
-  if (link) ({ settings: loadParams, servos: loadServos, paths: loadSlots }[t]?.());
+  if (link) ({ settings: loadParams, servos: loadServos, paths: loadSlots, setup: () => loadParams().then(drawSetup).then(() => loadServoCfg()) }[t]?.());
 }
 document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => show(b.dataset.tab));
 show("status");
@@ -171,3 +171,83 @@ $("logclear").onclick = () => { $("log").textContent = ""; };
 $("rqgo").onclick = async () => {
   try { const r = await link.req($("rq").value); $("rqout").textContent = `${r.code} ${r.type}\n${r.body}`; } catch (e) { $("rqout").textContent = e.message; }
 };
+
+// ---------------------------------------------------------------- guided setup
+const pv = k => { const p = params?.params.find(x => x[0] === k); return p ? p[1] : undefined; };
+const has = k => pv(k) !== undefined;
+async function setp(k, v) { await req(`/set?k=${k}&v=${Math.round(v)}`); await loadParams(); }
+// run a robot test; resolves with its key=value result once /status shows it
+async function runTest(id, q) {
+  const before = (await json("/status")).test?.[0] ?? 0;
+  await req(`/test?id=${id}&${q}`);
+  for (let i = 0; i < 120; i++) {
+    await new Promise(r => setTimeout(r, 250));
+    const t = (await json("/status").catch(() => ({}))).test;
+    if (t && t[0] !== before && t[1] === id && t[2]) return Object.fromEntries(t[2].split(" ").map(kv => kv.split("=")).map(([k, v]) => [k, isNaN(+v) ? v : +v]));
+  }
+  throw new Error(id + ": no result");
+}
+const busy = (btn, out, f) => async () => {
+  btn.disabled = true; out.textContent = "running...";
+  try { out.textContent = await f(); } catch (e) { out.textContent = e.message; }
+  btn.disabled = false;
+};
+function drawSetup() {
+  if (!params) return;
+  const parts = [["has_line", "port_line", "line sensor"], ["has_color", "port_color", "colour sensor"], ["has_dist", "port_dist", "distance sensor"], [null, "port_mj5", "MJ5 receiver"], [null, "port_mot_l", "left motor"], [null, "port_mot_r", "right motor"]];
+  $("su-parts").innerHTML = `<table>${parts.filter(([h, p]) => has(p)).map(([h, p, name]) =>
+    `<tr><th>${name}</th><td>${h ? `<label><input type="checkbox" data-k="${h}" ${pv(h) ? "checked" : ""}> fitted</label>` : ""}</td>
+     <td>port <select data-k="${p}">${[1, 2, 3, 4].map(n => `<option ${pv(p) === n ? "selected" : ""}>${n}</option>`).join("")}</select></td></tr>`).join("")}</table>`;
+  $("su-parts").querySelectorAll("[data-k]").forEach(el => el.onchange = () => setp(el.dataset.k, el.type === "checkbox" ? +el.checked : +el.value).catch(oops));
+  $("su-flips").textContent = ["cal_mot_l", "cal_mot_r", "cal_enc_l", "cal_enc_r", "cal_imu"].filter(has).map(k => `${k}=${pv(k)}`).join("  ");
+  const setupKeys = (desc?.params || []).filter(p => p.kind === "setup").map(p => p.k);
+  $("su-review").innerHTML = params.params.filter(p => setupKeys.includes(p[0])).map(([k, v, , , dec, def]) =>
+    `<tr><th>${k}</th><td>${v / 10 ** dec}</td><td class="muted">${v === def ? "default" : "changed"}</td></tr>`).join("");
+}
+document.querySelectorAll("[data-flip]").forEach(b => b.onclick = async () => {
+  const k = b.dataset.flip, v = pv(k);
+  try { await setp(k, k.startsWith("cal_mot") ? 1 - v : -v); drawSetup(); } catch (e) { oops(e); }
+});
+$("su-partscheck").onclick = async () => { try { const s = await json("/status"); $("su-partsout").textContent = "answering: " + JSON.stringify(s.ok || {}); } catch (e) { oops(e); } };
+$("su-pulse").onclick = busy($("su-pulse"), $("su-pulseout"), async () => {
+  const v = await runTest("pulse", "a=25");
+  const side = (own, other, w) => Math.abs(other) > Math.abs(own) ? `${w}: the other wheel's encoder moved: swap the motor ports or encoders`
+    : Math.abs(own) < 20 ? `${w}: did not turn (check the cable / port)` : own > 0 ? `${w}: forward (${own}°), good` : `${w}: counted backwards (${own}°): flip its encoder, or its motor if it really turned backwards`;
+  return side(v.L_l, v.L_r, "left") + ". " + side(v.R_r, v.R_l, "right") + ".";
+});
+let lastEnc = 0;
+$("su-wheel").onclick = busy($("su-wheel"), $("su-wheelout"), async () => { const v = await runTest("straight", "a=500&b=30"); lastEnc = v.enc_mm; return `the wheels counted ${v.enc_mm} mm; measure the real distance`; });
+$("su-wheelset").onclick = async () => {
+  const r = +$("su-real").value;
+  if (!(lastEnc > 0 && r > 100)) { $("su-wheelout").textContent = "drive first, then type the real distance"; return; }
+  try { await setp("cal_wheel", pv("cal_wheel") * r / lastEnc); $("su-wheelout").textContent = `cal_wheel now ${pv("cal_wheel") / 100} mm`; drawSetup(); } catch (e) { oops(e); }
+};
+$("su-track").onclick = busy($("su-track"), $("su-trackout"), async () => {
+  const v = await runTest("spin", "a=3&b=40");
+  if (!(v.track > 0)) return "no result (gyro or encoders not working?)";
+  await setp("cal_track", v.track * 10); drawSetup();
+  return `turned ${Math.round(Math.abs(v.turned))}°, track width ${v.track} mm (set)`;
+});
+$("su-stop").onclick = busy($("su-stop"), $("su-stopout"), async () => {
+  const soft = pv("soft_mm");
+  if (soft) await setp("soft_mm", 0);
+  try {
+    const v = await runTest("straight", "a=500&b=50"), over = v.enc_mm - 500;
+    await setp("stop_mm", Math.max(0, pv("stop_mm") + over));
+    return `drove ${v.enc_mm} mm (${over > 0 ? "+" : ""}${Math.round(over)}); stop_mm now ${pv("stop_mm")}`;
+  } finally { if (soft) await setp("soft_mm", soft); }
+});
+$("su-finish").onclick = busy($("su-finish"), $("su-finishout"), async () => { await req("/save"); await req("/reboot"); return "saved; the robot restarts and reconnects"; });
+
+// step 3: servo names, roles and limits (/servocfg)
+async function loadServoCfg() {
+  const s = await json("/servos"), roles = desc?.servos?.roles || ["none", "gripper", "arm"];
+  $("su-servos").innerHTML = `<table><tr><th>#</th><th>name</th><th>role</th><th>lo</th><th>hi</th><th>boot</th></tr>${s.servos.map((v, i) =>
+    `<tr data-s="${i}"><td>${i + 1}</td><td><input data-f="name" value="${esc(v.name)}" maxlength="8" size="8"></td>
+     <td><select data-f="role">${roles.map((r, k) => `<option value="${k}" ${k === v.role || r === v.role ? "selected" : ""}>${r}</option>`).join("")}</select></td>
+     <td><input type="number" data-f="lo" value="${v.lo}"></td><td><input type="number" data-f="hi" value="${v.hi}"></td>
+     <td><input type="number" data-f="boot" value="${v.boot}"></td></tr>`).join("")}</table>
+    <p class="muted">Positions (OPEN, UP...) are on the servos tab.</p>`;
+  $("su-servos").querySelectorAll("[data-f]").forEach(el => el.onchange = () =>
+    req(`/servocfg?s=${el.closest("tr").dataset.s}&${el.dataset.f}=${encodeURIComponent(el.value)}`).then(loadServoCfg).catch(oops));
+}

@@ -38,6 +38,25 @@
     <table id="summary"></table>
     <details><summary>Raw /status</summary><pre id="raw"></pre></details>
   </section>
+  <section id="t-setup" hidden>
+    <p class="muted">Guided setup. Each step changes settings live; step 5 saves them and restarts the robot.</p>
+    <fieldset><legend>1 · Parts: what is fitted, and where</legend><div id="su-parts"></div>
+      <p><button id="su-partscheck">Check sensors</button> <span id="su-partsout"></span></p></fieldset>
+    <fieldset><legend>2 · Directions</legend>
+      <p>Lift the robot so the wheels are off the table. Each wheel turns forward briefly.</p>
+      <p><button id="su-pulse">Spin each wheel</button></p><div id="su-pulseout"></div>
+      <p>Flip: <button data-flip="cal_mot_l">left motor</button><button data-flip="cal_mot_r">right motor</button>
+        <button data-flip="cal_enc_l">left encoder</button><button data-flip="cal_enc_r">right encoder</button>
+        <button data-flip="cal_imu">gyro</button> <span id="su-flips" class="muted"></span></p></fieldset>
+    <fieldset><legend>3 · Servos</legend><div id="su-servos"></div></fieldset>
+    <fieldset><legend>4 · Measure</legend>
+      <p>a) Wheel size: mark the start; the robot drives 500 mm slowly. <button id="su-wheel">Drive 500 mm</button>
+        real distance <input id="su-real" type="number" placeholder="500"> mm <button id="su-wheelset">Use it</button> <span id="su-wheelout"></span></p>
+      <p>b) Track width: the robot spins three times on the spot. <button id="su-track">Spin</button> <span id="su-trackout"></span></p>
+      <p>c) Stopping: 500 mm at power 50 with a hard stop. <button id="su-stop">Drive</button> <span id="su-stopout"></span></p></fieldset>
+    <fieldset><legend>5 · Review and restart</legend><table id="su-review"></table>
+      <p><button id="su-finish">Save and restart</button> <span id="su-finishout"></span></p></fieldset>
+  </section>
   <section id="t-settings" hidden>
     <p><button id="save">Save to robot</button><button id="defaults">Defaults</button><button id="reboot">Restart robot</button>
       <span class="muted">"setup" settings apply after a restart.</span></p>
