@@ -115,6 +115,7 @@ export async function esp(port, log = () => {}) {
 // update): the brain writes it with the RA4M1 bootloader and keeps a copy, so it
 // can repair the io by itself at boot.
 export async function ioViaOta(port, image, progress, log = () => {}) {
+  await closeEsp();
   const link = new UsbLink(port);
   await link.open();
   const req = async (path, ms = 5000) => {
