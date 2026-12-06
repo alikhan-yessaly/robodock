@@ -27,7 +27,7 @@ No jumpers. Nothing moves. Takes about two minutes.</p>
 <pre id="log"></pre>
 <script type="module">
 import { ESPLoader, Transport } from "./vendor/esptool-js-0.7.1.js";
-import { SamBa } from "./samba.js";
+import { UsbLink } from "./link.js";
 import { md5 } from "./md5.js";
 
 // Firmware files next to this page (fw/), as tools/robodock2 build writes them.
@@ -83,36 +83,35 @@ $("s2").onclick = step(async () => {
   log("Wait ~6 s for the brain to start, then step 3.");
 });
 
-// 3: the io firmware through the brain: /bridge, then SAM-BA.
+// 3: the io firmware through the brain's /ota (the same path as a wireless update):
+// the brain writes it with the RA4M1 bootloader and keeps a copy, so it can repair
+// the io by itself later (self-repair at boot).
 $("s3").onclick = step(async () => {
   const image = await get("io.ino.bin");
   const port = (await navigator.serial.getPorts()).find(p => p.getInfo().usbVendorId === 0x303a)
     || await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] });
-  await port.open({ baudRate: 115200, bufferSize: 65536 });
-  const w = port.writable.getWriter(), r = port.readable.getReader();
-  let reading = null;
-  const read = async ms => {                       // whatever arrives within ms
-    reading ??= r.read();
-    const t = await Promise.race([reading, sleep(ms).then(() => null)]);
-    if (!t) return new Uint8Array(0);
-    reading = null;
-    return t.value || new Uint8Array(0);
+  const link = new UsbLink(port);
+  await link.open();
+  const req = async (path, ms = 5000) => {
+    const r = await link.req(path, ms);
+    if (r.code !== 200) throw new Error(`${path.slice(0, 40)}: ${r.code} ${r.body.trim()}`);
+    return r.body;
   };
-  const io = { write: d => w.write(d), read };
   try {
-    await w.write(new TextEncoder().encode("\n@@G /bridge\n"));
-    let got = "";
-    for (let t = Date.now() + 10000; Date.now() < t && !got.includes("OK bridge");) got += new TextDecoder().decode(await read(100));
-    if (!got.includes("OK bridge")) throw new Error("the brain did not answer /bridge: " + got.slice(-120));
-    await sleep(1000); await read(100);
-    const s = new SamBa(io);
-    log("io bootloader: " + await s.hello());
-    await s.flash(image, (k, n) => bar(k, n));
-    await s.run();
-    log(`io written (${image.length} bytes). The brain restarts in ~5 s: done. Open index.html to set the robot up.`);
+    const h = JSON.parse(await req("/hello"));
+    log(`brain ${h.ver || h.fw}; sending the io firmware (${image.length} bytes)`);
+    await req(`/ota?begin=${image.length}&md5=${md5(image)}&target=io`, 15000);
+    const N = 160, hex = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
+    for (let off = 0; off < image.length; off += N) {
+      const st = JSON.parse(await req(`/ota?put=${off}&d=${hex(image.subarray(off, off + N))}`));
+      if (st.err) throw new Error("io update: " + st.err);
+      bar(off + N, image.length);
+    }
+    log("sent; the brain is writing it to the io (about 10 s)");
+    log(await req("/ota?end=1", 60000));
+    log("Done. Open index.html to set the robot up.");
   } finally {
-    try { await r.cancel(); } catch (e) {}
-    try { r.releaseLock(); w.releaseLock(); await port.close(); } catch (e) {}
+    try { await link.close(); } catch (e) {}
   }
 });
 if (!navigator.hid || !navigator.serial) log("This browser has no WebHID / Web Serial: use Chrome or Edge on a computer.");

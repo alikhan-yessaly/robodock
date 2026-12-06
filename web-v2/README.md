@@ -12,7 +12,7 @@ Serve the repo root, then open the pages in Chrome (Web Bluetooth, Web Serial an
 | `index.html` | the alpha app: status, guided setup, settings, servos, paths, tests, log, raw requests. Has a demo robot. |
 | `field.html` | the field map and path editor; sends paths to a slot. |
 | `update.html` | wireless (BLE) update of the brain or the io firmware. |
-| `install.html` | first install on a stock MATRIX Mini R4 over USB, no jumpers: reboots the stock ESP32 bridge into its ROM loader (WebHID), backs it up and writes the brain (esptool-js), then flashes the io through the brain's `/bridge` (SAM-BA). |
+| `install.html` | first install on a stock MATRIX Mini R4 over USB, no jumpers: reboots the stock ESP32 bridge into its ROM loader (WebHID), backs it up and writes the brain (esptool-js), then sends the io through the brain's `/ota`, which writes it and keeps a copy for self-repair. |
 
 ## Firmware files
 
