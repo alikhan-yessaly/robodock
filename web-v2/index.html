@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robodock v2 alpha</title>
+<style>
+  /* Deliberately plain: this page tests the v2 foundation. The real UI comes later. */
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 0; }
+  header { display: flex; gap: .6rem; align-items: center; padding: .5rem 1rem; border-bottom: 1px solid #ccc; flex-wrap: wrap; }
+  nav button.on { font-weight: bold; text-decoration: underline; }
+  main { padding: 1rem; max-width: 70rem; }
+  button { font: inherit; padding: .25rem .7rem; margin: .1rem; }
+  input, select { font: inherit; }
+  input[type=number] { width: 6rem; }
+  table { border-collapse: collapse; }
+  td, th { border: 1px solid #ddd; padding: .15rem .4rem; text-align: left; vertical-align: top; }
+  pre { background: #f4f4f4; padding: .5rem; white-space: pre-wrap; font-size: 12px; max-height: 30rem; overflow: auto; }
+  .muted { color: #777; }
+  .err { color: #b00; }
+  section[hidden] { display: none; }
+  fieldset { margin: .6rem 0; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Robodock v2 alpha</strong>
+  <button id="ble">Bluetooth</button>
+  <button id="usb">USB</button>
+  <button id="demo">Demo robot</button>
+  <span id="who" class="muted">not connected</span>
+  <nav id="tabs"></nav>
+</header>
+<main>
+  <section id="t-status">
+    <p><button data-req="/run">Run</button><button data-req="/stop">Stop</button><button data-req="/free">Free play</button>
+      Program: <select id="prog"></select></p>
+    <table id="summary"></table>
+    <details><summary>Raw /status</summary><pre id="raw"></pre></details>
+  </section>
+  <section id="t-settings" hidden>
+    <p><button id="save">Save to robot</button><button id="defaults">Defaults</button><button id="reboot">Restart robot</button>
+      <span class="muted">"setup" settings apply after a restart.</span></p>
+    <div id="params"></div>
+  </section>
+  <section id="t-servos" hidden><div id="servos"></div></section>
+  <section id="t-paths" hidden>
+    <p>Slots on the robot: <span id="slotlist"></span></p>
+    <p>Slot <select id="slot"></select> name <input id="slotname" maxlength="15">
+      <button id="slotread">Read</button><button id="slotwrite">Write</button><button id="slotclear">Clear</button>
+      <button id="addstep">+ step</button></p>
+    <table id="steps"></table>
+    <p class="muted">Coordinates in mm from where the robot starts: x forward, y left. Flags: 1 backwards, 2 don't wait for servo, 4 flow, 8 servo angle.</p>
+  </section>
+  <section id="t-tests" hidden>
+    <p>Robot tests (the robot moves!):
+      <select id="test"><option>straight</option><option>spin</option><option>turn</option></select>
+      a <input id="ta" type="number" value="500"> b <input id="tb" type="number" value="0">
+      <button id="runtest">Run test</button></p>
+    <p>Line sensor: <button data-req="/line?cal=1">Start calibration</button><button data-req="/line?cal=0">Finish calibration</button></p>
+    <pre id="testout"></pre>
+  </section>
+  <section id="t-log" hidden>
+    <p><button id="logclear">Clear</button> <label><input type="checkbox" id="logfollow" checked> follow</label></p>
+    <pre id="log"></pre>
+  </section>
+  <section id="t-update" hidden>
+    <p>Firmware updates over Bluetooth: <a href="update.html" target="_blank">open the update page</a>
+      (it connects on its own; disconnect here first).</p>
+  </section>
+  <section id="t-raw" hidden>
+    <p>Request: <input id="rq" size="50" value="/hello"> <button id="rqgo">Send</button></p>
+    <pre id="rqout"></pre>
+  </section>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
