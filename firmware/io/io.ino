@@ -126,6 +126,16 @@ static void readEnc(uint8_t port) {
   if (port >= 1 && port <= 4 && stmCall(mmL.GetEncoderDegrees(port, d))) st.encDeg[port - 1] = enc[port - 1].feed(d);
 }
 
+// The library's isPrevTaskDone() ignores a failed read and returns whatever was in
+// its uninitialised flag, which could end a turn early. A failed read here is "no
+// news": the task keeps running (the brain's turn settle / timeout still ends it).
+static bool driveTaskDone() {
+  bool busy[2] = {true, true};
+  MMLower::Drive_RESULT r = mmL.Get_Drive_isTaskDone(1, busy);   // MiniR4.DriveDC is drive 1
+  if (r != MMLower::Drive_RESULT::OK) { fault(rdl::F_STM32_TIMEOUT); return false; }
+  return !busy[0];
+}
+
 static void applyDriveSetup() {
   if (!stmOk) return;
   mmL.SetEncode_PPR_MaxRPM(drive.left, drive.ppr, drive.maxRpm);
@@ -252,7 +262,7 @@ static void readOne(uint8_t r) {
       break;
     case R_TASK:
       // the motor chip needs a moment to register a new task before it reports it busy
-      if (stmLive() && taskState == rdl::TS_RUNNING && millis() - taskStartMs >= 10 && MiniR4.DriveDC.isPrevTaskDone())
+      if (stmLive() && taskState == rdl::TS_RUNNING && millis() - taskStartMs >= 10 && driveTaskDone())
         taskState = rdl::TS_DONE;
       break;
     case R_LINE:

@@ -14,7 +14,7 @@ const STEPS = [
   { id: "parts", name: "Parts", sub: "What is plugged in, and where" },
   { id: "dirs", name: "Directions", sub: "Wheels and gyro turn the right way" },
   { id: "servos", name: "Servos", sub: "Names, limits and positions" },
-  { id: "measure", name: "Measure", sub: "Wheel size, track width, stopping" },
+  { id: "measure", name: "Measure", sub: "Wheel size, track width, stopping, minimum power" },
   { id: "review", name: "Review and restart", sub: "Save, then restart the robot" },
 ];
 const key = () => "setup." + (R.hello?.name || "robot");
@@ -158,7 +158,7 @@ export function setupPage(box, rest, nav) {
 
   // ---------------------------------------------------------------- 4 measure
   function measure(head) {
-    main.append(...head("Measure the robot", "Three short drives teach the robot its real size. Each shows the value before and after; nothing changes until you press Use it."));
+    main.append(...head("Measure the robot", "Four short drives teach the robot its real size and push. Each shows the value before and after; nothing changes until you press Use it."));
     const box2 = h("div", { class: "col", style: { gap: "14px" } });
     main.append(box2, footer());
     const done = prog().measured || {};
@@ -193,6 +193,14 @@ export function setupPage(box, rest, nav) {
           const v = await runTest("straight", "a=500&b=50"), over = Math.round(v.enc_mm - 500);
           accept("stop", "stop_mm", Math.max(0, Math.min(100, pv("stop_mm") + over)), out, `It drove ${v.enc_mm} mm (${over >= 0 ? "+" : ""}${over} mm).`);
         } finally { if (soft) await RB.req("/set?k=soft_mm&v=" + soft); }
+      }),
+      tcard("power", "Minimum power", "The robot slowly raises its power until the wheels break free, first driving straight, then spinning on the spot. Slow finishes and turns never ask for less.", "30 cm straight ahead", async out => {
+        const v = await runTest("breakaway", "");
+        if (!(v.min_pow > 0 && v.min_pow_turn > 0)) throw new Error("The wheels did not move: check the motors in Directions.");
+        const a = prm("min_pow"), b = prm("min_pow_turn");
+        out.replaceChildren(h("p", {}, `At ${v.volts} V it rolled at power ${v.fwd} and spun at ${v.spin}.`),
+          h("div", { class: "row" }, h("span", { class: "mono" }, `${label("min_pow")}: ${fmtv(a)} → ${v.min_pow}, ${label("min_pow_turn")}: ${fmtv(b)} → ${v.min_pow_turn}`),
+            h("button", { class: "primary", onclick: async () => { try { await setp("min_pow", v.min_pow); await setp("min_pow_turn", v.min_pow_turn); const m = prog().measured || {}; m.power = 1; mark("measured", m); toast("Minimum power set"); draw(); } catch (e) { oops(e); } } }, "Use it")));
       }));
   }
 
