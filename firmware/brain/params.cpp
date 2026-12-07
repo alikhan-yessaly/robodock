@@ -62,6 +62,14 @@ namespace {
     // A hard brake from power 75 locks the wheels and the robot twists ~4 deg (ADDD);
     // 100 mm lands 75 and 50 within ~4 mm by tape, 60 left 75 about 12 mm long.
     { "soft_mm",    100, 0,  300, 0, 0 },
+    // A turn whose PID output drops below the power the wheels need to break free stops
+    // a few degrees short and the chip never reports done: 2.0 deg and still = done.
+    { "turn_tol",    20, 0,  100, 1, 0 },
+    { "turn_ms",   1500, 0, 10000, 0, 0 },
+    // 7.60 V: a 2S pack in the middle of its range. 8.4 V -> power x0.90, 6.0 V -> x1.27.
+    { "vref",       760, 0,  900, 2, 0 },
+    { "min_pow",     18, 5,   60, 0, 0 },   // the fixed floor own-loop moves used before
+    { "min_pow_turn", 25, 5,  80, 0, 0 },
   };
 
   int values[Params::COUNT];

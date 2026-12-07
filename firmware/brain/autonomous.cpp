@@ -138,7 +138,7 @@ static bool runMacro(int i) {
   while (labs(Drive::encoderDegs()) < maxDegs) {
     if (Auto::shouldStop()) return false;
     if (Sensors::objectNear()) { found = true; break; }
-    Drive::move(speed, speed);
+    Drive::drive(speed, speed);
     delay(10);
   }
   Drive::stop();
@@ -152,7 +152,7 @@ static bool runMacro(int i) {
   while (labs(Drive::encoderDegs()) < maxDegs) {
     if (Auto::shouldStop()) return false;
     if (Sensors::colorId() == colorId) { found = true; break; }
-    Drive::move(speed, speed);
+    Drive::drive(speed, speed);
     delay(5);
   }
   Drive::stop();
@@ -191,11 +191,13 @@ static void flowStop() {
   if (flowP > 0) { Drive::stop(); flowP = 0; }
 }
 
-static const float FLOW_PMIN = 18;    // slowest power that still rolls reliably
+// Slowest power that still rolls reliably (param min_pow, at vref; Drive::drive
+// scales it for the battery, so the floor follows the pack).
+static float flowPMin() { return (float)get(Params::P_MIN_POW); }
 
 // Arc power for a radius: arc_k at 100 mm, growing with sqrt(R) (constant side grip).
 static float arcPower(float rMm) {
-  return constrain(get(Params::P_ARC_K) * sqrtf(fmaxf(rMm, 20) / 100.0f), FLOW_PMIN, 100.0f);
+  return constrain(get(Params::P_ARC_K) * sqrtf(fmaxf(rMm, 20) / 100.0f), flowPMin(), 100.0f);
 }
 
 // Drive straight to (tx, ty) on the own loop, steering at the point, power
@@ -210,8 +212,8 @@ static bool flowStraight(float tx, float ty, bool rev, float cruise, float pEnd,
   hold = wrapDeg(atan2f(dy, dx) * (float)RAD_TO_DEG + (rev ? 180 : 0));
   const float ramp = get(Params::P_FLOW_RAMP) / 100.0f;      // power per mm
   const float kp = get(Params::P_FLOW_KP) / 100.0f;
-  const float pStart = fmaxf(flowP, FLOW_PMIN);
-  pEnd = fmaxf(pEnd, FLOW_PMIN);
+  const float pStart = fmaxf(flowP, flowPMin());
+  pEnd = fmaxf(pEnd, flowPMin());
   const float d0 = Odom::distance();
   for (;;) {
     if (Auto::shouldStop()) return false;          // also updates odometry
@@ -222,11 +224,11 @@ static bool flowStraight(float tx, float ty, bool rev, float cruise, float pEnd,
     // into a stop: end at the slowest power and brake a little early (coasting);
     // the caller's settle move fixes what's left
     float p = fminf(cruise, fminf(pStart + ramp * trav, pEnd + ramp * along));
-    p = fmaxf(p, FLOW_PMIN);
+    p = fmaxf(p, flowPMin());
     if (along > 60) hold = wrapDeg(atan2f(ey, ex) * (float)RAD_TO_DEG + (rev ? 180 : 0));   // aim at the point
     float steer = constrain(kp * wrapDeg(hold - Odom::heading()), -25.0f, 25.0f);
     float sp = rev ? -p : p;
-    Drive::move((int)lroundf(sp - steer), (int)lroundf(sp + steer));
+    Drive::drive((int)lroundf(sp - steer), (int)lroundf(sp + steer));
     flowP = p;
     delay(4);
   }
@@ -257,7 +259,7 @@ static bool flowArc(float endHdg, float rMm, bool rev, float p) {
     if (trav > maxTrav) break;                          // never circle forever
     float e = trav / R * (float)RAD_TO_DEG - done;      // > 0: turning too little
     float corr = constrain(kp * e, -20.0f, 20.0f) * d;
-    Drive::move((int)lroundf(sp - w - corr), (int)lroundf(sp + w + corr));
+    Drive::drive((int)lroundf(sp - w - corr), (int)lroundf(sp + w + corr));
     flowP = p;
     delay(4);
   }
@@ -358,7 +360,7 @@ static bool followLine(const Auto::PathStep& p) {
       } else if (now - tSeen > 300) { why = "line lost"; break; }
       tPrev = now;
     }
-    Drive::move((int)lroundf(sp + steer), (int)lroundf(sp - steer));   // line on the left (e < 0): turn left
+    Drive::drive((int)lroundf(sp + steer), (int)lroundf(sp - steer));   // line on the left (e < 0): turn left
     delay(4);
   }
   Drive::stop();

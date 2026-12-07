@@ -21,11 +21,21 @@ namespace Robot {
   void servo(uint8_t port, int angle);   // raw: RC port 1..4, 0..180 (use Servos::)
 }
 
+// Battery compensation: the motor chip's power is a duty cycle, so the same
+// power pushes less on a drained pack (6.0 V gives ~70 % of the push of 8.4 V).
+// Powers given "at vref" are scaled by vref / battery (param vref, 0 = off).
+namespace Batt {
+  float volts();            // smoothed battery voltage (0 = no reading yet)
+  float factor();           // vref / volts, 0.80..1.40; 1 when off or no reading
+  int   scale(int power);   // power * factor, kept in -100..100
+}
+
 namespace Drive {
   void setup();                         // motor type, direction, PID (from params)
   void applyParams();                   // re-send direction/PID if params changed (cheap)
   void stop(bool brake = true);
-  void move(int left, int right);       // raw power, non-blocking
+  void move(int left, int right);       // raw power, non-blocking (teleop, tests)
+  void drive(int left, int right);      // power at vref: scaled for the battery (Batt), autonomous
   void arcade(int power, int steer);    // power/steer -100..100 (teleop)
 
   // Gyro-assisted motions. They run asynchronously and poll `abort` every

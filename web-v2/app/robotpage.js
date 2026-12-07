@@ -104,7 +104,7 @@ function paramRow(k) {
   row.append(h("div", {}, h("span", { class: "pn" }, label(k))), h("div", { class: "pc" }, reset, ctl), hint(k) ? h("div", { class: "ph" }, hint(k)) : null);
   return row;
 }
-const GROUP_NAME = { drive: "Driving", sense: "Sensors", batt: "Battery", motion: "Smooth paths", pid: "Motor control (PID)" };
+const GROUP_NAME = { drive: "Driving", sense: "Sensors", batt: "Battery", turns: "Turns and slow finishes", motion: "Smooth paths", pid: "Motor control (PID)" };
 function settings(box) {
   box.append(h("h1", {}, "Settings"), h("p", { class: "lead" }, "Changes act at once. Save to robot keeps them after a restart."),
     h("div", { class: "msg row" }, h("span", { class: "grow" }, "Ports, motor directions and wheel size are in Guided setup. Stick axes and buttons are on the Drive page."),
@@ -202,7 +202,7 @@ function diag(box) {
   layout();
   box.append(h("section", { class: "card col" }, h("h2", {}, "Live"), pickRow, plots, h("details", { class: "adv" }, h("summary", {}, "Every stream value"), nums)));
   // tests
-  const tsel = h("select", {}, ["straight", "spin", "turn"].map(x => h("option", {}, x)));
+  const tsel = h("select", {}, ["straight", "spin", "turn", "breakaway"].map(x => h("option", { value: x }, x)));
   const ta = h("input", { type: "number", value: 500 }), tb = h("input", { type: "number", value: 0 }), tout = h("pre", { class: "log", style: { maxHeight: "120px" } });
   box.append(h("section", { class: "card col" }, h("h2", {}, "Robot tests"), h("p", { class: "hint" }, "The robot moves. straight: a = mm, b = power. spin: a = turns, b = power. turn: a = degrees."),
     h("div", { class: "row" }, tsel, h("span", { class: "mut" }, "a"), ta, h("span", { class: "mut" }, "b"), tb,
