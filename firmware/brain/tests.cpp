@@ -59,7 +59,7 @@ void Rec::sample(long l, long r, float yaw) {
 // Tests
 // ===========================================================================
 namespace {
-  const char* NAMES[Tests::T_COUNT] = { "", "straight", "turn", "spin", "steps", "still", "pulse", "grip", "arc" };
+  const char* NAMES[Tests::T_COUNT] = { "", "straight", "turn", "spin", "steps", "still", "pulse", "grip", "arc", "breakaway" };
   int    testSeq = 0, testLast = 0;
   String testRes;
 
@@ -292,6 +292,43 @@ namespace {
   }
 }
 
+// Breakaway power: from standing, raise the power by 1 every 80 ms until both
+// wheels have really moved, once driving straight and once spinning on the
+// spot. The powers are reported as measured and "at vref" (divided by the
+// battery factor, + 2 margin) for min_pow / min_pow_turn.
+namespace {
+  int rampUntilMoving(bool spin) {
+    long l0 = Drive::leftDegs(), r0 = Drive::rightDegs();
+    float y0 = yawL();
+    for (int p = 5; p <= 80; p++) {
+      Rec::mark(spin ? -p : p, p);
+      Drive::move(spin ? -p : p, p);           // spin: left back, right forward
+      if (!Auto::wait(80)) return -2;
+      bool l = labs(Drive::leftDegs() - l0) > 6, r = labs(Drive::rightDegs() - r0) > 6;
+      if (l && r && (!spin || fabsf(wrap(yawL() - y0)) > 1)) { Drive::stop(); return p; }
+    }
+    Drive::stop();
+    return -1;
+  }
+  void breakaway() {
+    Odom::reset();
+    Rec::start(40);
+    float f = Batt::factor();
+    int fwd = rampUntilMoving(false);
+    Rec::mark(0, 0);
+    if (fwd == -2 || !Auto::wait(600)) return;
+    int spin = rampUntilMoving(true);
+    Rec::mark(0, 0);
+    if (spin == -2) return;
+    Auto::wait(300);
+    kv(testRes, "volts", Batt::volts(), 2);
+    kv(testRes, "fwd", fwd);
+    kv(testRes, "spin", spin);
+    if (fwd > 0) kv(testRes, "min_pow", ceilf(fwd / f) + 2);
+    if (spin > 0) kv(testRes, "min_pow_turn", ceilf(spin / f) + 2);
+  }
+}
+
 const char* Tests::name(int id) { return (id > 0 && id < T_COUNT) ? NAMES[id] : ""; }
 int Tests::find(const char* n) {
   for (int i = 1; i < T_COUNT; i++) if (strcmp(n, NAMES[i]) == 0) return i;
@@ -318,6 +355,7 @@ void Tests::run(int id, int a, int b) {
     case T_STILL:    still(a); break;
     case T_PULSE:    pulse(a); break;
     case T_ARC:      arc(a, b); break;
+    case T_BREAK:    breakaway(); break;
     case T_GRIP:     if (a == 2) Gripper::close(); else Gripper::open(); kv(testRes, "closed", a == 2); break;
   }
   Robot::stopAll();

@@ -67,11 +67,19 @@ static void pid(uint8_t kind, float p, float i, float d) {
   rdl::PidSet x{kind, p, i, d};
   if (Io::req(rdl::OP_PID, &x, sizeof x) != rdl::S_OK) Log.println("[WARN] PID not set");
 }
+// The gyro move and turn PIDs output power, so they are scaled for the battery
+// like every other power (Batt): the same heading error gets the same push.
+static float pidFactor = 1;
 static void applyPid() {
   using namespace Params;
+  float f = pidFactor = Batt::factor();
   pid(rdl::PID_SYNC, gain(P_PID_SYNC_P), gain(P_PID_SYNC_I), gain(P_PID_SYNC_D));
-  pid(rdl::PID_MOVE, gain(P_PID_MOVE_P), gain(P_PID_MOVE_I), gain(P_PID_MOVE_D));
-  pid(rdl::PID_TURN, gain(P_PID_TURN_P), gain(P_PID_TURN_I), gain(P_PID_TURN_D));
+  pid(rdl::PID_MOVE, f * gain(P_PID_MOVE_P), f * gain(P_PID_MOVE_I), f * gain(P_PID_MOVE_D));
+  pid(rdl::PID_TURN, f * gain(P_PID_TURN_P), f * gain(P_PID_TURN_I), f * gain(P_PID_TURN_D));
+}
+// Before a gyro move: resend the gains if the battery moved them by more than 3 %.
+static void refreshPid() {
+  if (fabsf(Batt::factor() - pidFactor) > 0.03f) applyPid();
 }
 static long baseL = 0, baseR = 0;      // encoderDegs() zero (resetCounter)
 
@@ -114,6 +122,8 @@ void Drive::stop(bool brake) {
 void Drive::move(int left, int right) {
   Io::drive(rdl::D_POWER, constrain(left, -100, 100), constrain(right, -100, 100));
 }
+
+void Drive::drive(int left, int right) { move(Batt::scale(left), Batt::scale(right)); }
 
 // Same mixing as the official MiniR4_MJ5_MotorCtrl / PS2_MotorCtrl examples.
 void Drive::arcade(int power, int steer) { move(power + steer, power - steer); }
@@ -193,29 +203,100 @@ static int stopLeadDegs(int speed) {
 static const int SOFT_FROM = 40, SOFT_POWER = 30;
 
 bool Drive::forwardDegs(int speed, int degrees, AbortFn abort) {
+  refreshPid();
   int degs = abs(degrees);
   int soft = (int)lroundf(Params::get(Params::P_SOFT_MM) * Cal::degPerMm());
   if (abs(speed) > SOFT_FROM && soft > 0 && degs > 2 * soft) {
-    if (!startTask(rdl::K_GYRO_DEGS, speed, boardTarget(), degs - soft, false, 0, true)) return false;   // coast into the finish
+    if (!startTask(rdl::K_GYRO_DEGS, Batt::scale(speed), boardTarget(), degs - soft, false, 0, true)) return false;   // coast into the finish
     if (!waitDrive(abort)) return false;
     speed = speed > 0 ? SOFT_POWER : -SOFT_POWER;
     degs = soft;
   }
+  // the lead is for the power at vref: scaled, the robot rolls at that speed whatever the battery
   degs = max(degs / 2, degs - stopLeadDegs(speed));   // a short move still drives at least half
-  if (!startTask(rdl::K_GYRO_DEGS, speed, boardTarget(), degs, true, 0, true)) return false;
+  if (!startTask(rdl::K_GYRO_DEGS, Batt::scale(speed), boardTarget(), degs, true, 0, true)) return false;
   return waitDrive(abort);
 }
 
 bool Drive::forwardTime(int speed, float seconds, AbortFn abort) {
-  if (!startTask(rdl::K_GYRO_TIME, speed, boardTarget(), (int)lroundf(seconds * 1000), true, 0, true)) return false;
+  refreshPid();
+  if (!startTask(rdl::K_GYRO_TIME, Batt::scale(speed), boardTarget(), (int)lroundf(seconds * 1000), true, 0, true)) return false;
   return waitDrive(abort);
 }
 
+// Finish a turn on our own power: spin toward the held heading at no less than
+// min_pow_turn (more while far off) until within half the tolerance, past it, or
+// out of time. For a turn the motor chip left short of the target.
+static bool nudgeTurn(int power, float tol, uint32_t maxMs, AbortFn abort) {
+  float err0 = wrap180(targetYaw - Drive::heading());
+  int pMin = Params::get(Params::P_MIN_POW_TURN);
+  float stopAt = fmaxf(0.5f, tol / 2);
+  uint32_t t0 = millis();
+  bool ok = true;
+  for (;;) {
+    float err = wrap180(targetYaw - Drive::heading());
+    if (fabsf(err) <= stopAt || (err > 0) != (err0 > 0) || millis() - t0 > maxMs) break;
+    if (!Io::linked() || (abort && abort())) { ok = false; break; }
+    Watchdog::kick();
+    Odom::update();
+    float p = pMin + max(0, power - pMin) * fminf(1.0f, fabsf(err) / 30.0f);
+    bool left = (err > 0) == (Cal::imuSign() > 0);   // yaw grows turning left when imuSign is +1
+    int q = (int)lroundf(p);
+    Drive::drive(left ? -q : q, left ? q : -q);
+    delay(5);
+  }
+  Drive::stop();
+  return ok;
+}
+
+// Wait for a turn task. The chip's turn PID pushes less and less near the
+// target; once that is below what the wheels need to break free the robot stops
+// a few degrees short and the chip never reports done. So: a robot that has
+// stopped turning within turn_tol counts as done; one that stopped further off is
+// finished by nudgeTurn; and a turn that runs past its time (turn_ms) is ended too.
+static bool waitTurn(int power, int degrees, AbortFn abort) {
+  for (uint32_t t0 = millis(); S().driveTaskSeq != taskSeq && millis() - t0 < 200;) { Watchdog::kick(); delay(2); }
+  const float tol = Params::get(Params::P_TURN_TOL) / 10.0f;
+  const int perQuarter = Params::get(Params::P_TURN_MS);
+  const uint32_t limit = perQuarter
+      ? 500 + (uint32_t)(perQuarter * fabsf((float)degrees) / 90.0f * fmaxf(1.0f, 35.0f / max(power, 1)))
+      : 0;
+  const uint32_t t0 = millis();
+  float anchor = Drive::heading();
+  uint32_t movedAt = t0;
+  for (;;) {
+    rdl::State s = S();
+    if (s.driveTaskSeq == taskSeq && s.driveTask != rdl::TS_RUNNING)
+      return s.driveTask == rdl::TS_DONE;
+    if (!Io::linked()) { Drive::stop(); return false; }
+    Watchdog::kick();
+    Odom::update();
+    if (abort && abort()) { Drive::stop(); return false; }
+    uint32_t now = millis();
+    float h = Drive::heading(), err = wrap180(targetYaw - h);
+    if (fabsf(wrap180(h - anchor)) > 0.4f) { anchor = h; movedAt = now; }
+    bool still = now - t0 >= 300 && now - movedAt >= 150;
+    if (tol > 0 && still) {
+      Drive::stop();
+      if (fabsf(err) <= tol) return true;
+      Log.println("[TURN] stalled " + String(err, 1) + " deg off: nudging");
+      return nudgeTurn(power, tol, limit ? max<int32_t>(400, (int32_t)(limit - (now - t0))) : 1500, abort);
+    }
+    if (limit && now - t0 > limit) {
+      Drive::stop();
+      Log.println("[WARN] turn timeout, " + String(err, 1) + " deg off");
+      return fabsf(err) <= fmaxf(tol, 1.0f) || nudgeTurn(power, fmaxf(tol, 1.0f), 1000, abort);
+    }
+    delay(5);
+  }
+}
+
 bool Drive::turn(int speed, int degrees, bool pivot, AbortFn abort) {
+  refreshPid();
   targetYaw = wrap180(targetYaw + degrees);
   // mode 0 = single wheel, 1 = both wheels (spin in place)
-  if (!startTask(rdl::K_TURN_GYRO, abs(speed), boardTarget(), 0, true, pivot ? 1 : 0, true)) return false;
-  return waitDrive(abort);
+  if (!startTask(rdl::K_TURN_GYRO, Batt::scale(abs(speed)), boardTarget(), 0, true, pivot ? 1 : 0, true)) return false;
+  return waitTurn(abs(speed), degrees, abort);
 }
 
 // The drive counter is kept here: the per-wheel encoders never reset, so
@@ -468,6 +549,32 @@ bool UI::upPressed() { return (S().buttons & rdl::B_UP) || takePress(1); }
 bool UI::downPressed() { return (S().buttons & rdl::B_DOWN) || takePress(2); }
 
 float UI::battery() { return S().battMv / 1000.0f; }
+
+// ===========================================================================
+// Batt: smoothed battery voltage and the power scale for it
+// ===========================================================================
+// The motor chip reports the voltage about once a second, sagging under load;
+// that sag is what the motors see, so it is compensated too, smoothed over ~3 s.
+namespace { float battF = 0; uint32_t battFAt = 0; }
+float Batt::volts() {
+  float v = UI::battery();
+  uint32_t now = millis();
+  if (v < 4.5f) return battF;              // no reading (motor chip silent)
+  if (battF <= 0) battF = v;
+  else battF += (v - battF) * fminf(1.0f, (now - battFAt) / 3000.0f);
+  battFAt = now;
+  return battF;
+}
+float Batt::factor() {
+  int vref = Params::get(Params::P_VREF);
+  float v = volts();
+  if (vref <= 0 || v < 4.5f) return 1;
+  return constrain(vref / 100.0f / v, 0.8f, 1.4f);
+}
+int Batt::scale(int power) {
+  if (!power) return 0;
+  return constrain((int)lroundf(power * factor()), -100, 100);
+}
 
 void UI::showBattery() {
   float v = battery();

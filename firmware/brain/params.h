@@ -56,6 +56,13 @@ namespace Params {
                          // power 30 before braking (no skid); 0 = brake from full speed
     P_TELE_DRIVE,        // teleop and free play: wheel power with the drive stick fully pushed
     P_TELE_TURN,         // ... and with the turn stick (drive_speed / turn_speed are for auto only)
+    P_TURN_TOL,          // a turn on the spot that has stopped this close (0.1 deg) counts as done,
+                         // even if the motor chip still says running (0 = wait for the chip)
+    P_TURN_MS,           // time a 90 deg turn may take at power 35 before it is ended (ms, 0 = no limit)
+    P_VREF,              // battery voltage the robot was tuned at (0.01 V): drive power is scaled
+                         // by vref / battery so motion stays the same as the pack drains (0 = off)
+    P_MIN_POW,           // lowest power that still rolls the robot straight, at vref (Setup > Measure)
+    P_MIN_POW_TURN,      // lowest power that still spins it on the spot, at vref
     COUNT
   };
 

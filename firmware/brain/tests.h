@@ -13,6 +13,8 @@
  *   grip      a=1 open / 2 close
  *   arc       a=radius mm (200) b=max power (75)  raw-power arcs at rising power, 90 deg each:
  *                                      gyro vs encoder turn per power = where it starts to skid -> arc_k
+ *   breakaway -                         slow power ramps from standing, straight then spin on the spot:
+ *                                      the power where the wheels break free -> min_pow, min_pow_turn
  *
  * Every test stops on the web STOP, joystick ○, or after 28.5 s.
  * Result: a "key=value ..." line (status "test", Serial "TEST name: ...").
@@ -23,7 +25,7 @@
 #include <Arduino.h>
 
 namespace Tests {
-  enum Id { T_NONE, T_STRAIGHT, T_TURN, T_SPIN, T_STEPS, T_STILL, T_PULSE, T_GRIP, T_ARC, T_COUNT };
+  enum Id { T_NONE, T_STRAIGHT, T_TURN, T_SPIN, T_STEPS, T_STILL, T_PULSE, T_GRIP, T_ARC, T_BREAK, T_COUNT };
   const char* name(int id);
   int  find(const char* name);           // -1 if unknown
   void run(int id, int a, int b);        // blocking; leaves the robot stopped

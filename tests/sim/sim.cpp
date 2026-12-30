@@ -64,6 +64,7 @@ void Drive::setup() {}
 void Drive::applyParams() {}
 void Drive::stop(bool) { Sim::w.pl = Sim::w.pr = 0; Sim::w.vl = Sim::w.vr = 0; }
 void Drive::move(int l, int r) { Sim::w.pl = constrain(l, -100, 100); Sim::w.pr = constrain(r, -100, 100); }
+void Drive::drive(int l, int r) { move(l, r); }   // battery compensation is a no-op here
 void Drive::arcade(int p, int s) { move(p + s, p - s); }
 void Drive::resetHeading() { tgt = thDeg(); }
 bool Drive::forwardDegs(int speed, int degrees, AbortFn abort) { return runStraight(speed, degrees, abort); }
