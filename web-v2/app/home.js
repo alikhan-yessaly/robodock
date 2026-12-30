@@ -40,7 +40,7 @@ export default function home(root) {
     }
     const known = RB.knownRobots().slice(0, 3);
     box.append(h("div", { class: "kicker" }, "Welcome"), h("h1", {}, "Connect your robot"),
-      h("p", { class: "mut", style: { maxWidth: "520px" } }, "Switch the robot on and pick it in the list. It shows as robodock-XXXX, the same name as on its screen."),
+      h("p", { class: "mut", style: { maxWidth: "520px" } }, "Switch the robot on and pick it in the list. It shows as robodock-XXXX, the same name as on its screen. With older firmware it can show as an unknown device."),
       h("div", { class: "connect-big" },
         h("button", { class: RB.can.ble ? "primary" : "", disabled: !RB.can.ble || R.state === "connecting", onclick: () => doConnect("ble") }, icon("ble"), "Bluetooth", h("small", {}, RB.can.ble ? "no cable needed" : "not in this browser")),
         h("button", { disabled: !RB.can.usb || R.state === "connecting", onclick: () => doConnect("usb") }, icon("usb"), "USB cable", h("small", {}, RB.can.usb ? "no pairing code needed" : "not in this browser")),
