@@ -291,6 +291,7 @@ const STR = {
     "prm.turn_speed": "Auto turning power", "prm.turn_speed.h": "Power for turns on the spot in paths.",
     "prm.tele_drive": "Teleop driving power", "prm.tele_drive.h": "Wheel power with the drive stick pushed all the way.",
     "prm.tele_turn": "Teleop turning power", "prm.tele_turn.h": "Wheel power with the turn stick pushed all the way. Lower it if the robot turns too sharply.",
+    "prm.tele_ramp": "Teleop acceleration time", "prm.tele_ramp.h": "Time to speed up from standing to full power. Longer is smoother, shorter is snappier, 0 turns it off. Slowing down is twice as fast.",
     "prm.near_mm": "Near distance", "prm.near_mm.h": "The distance sensor calls anything closer than this \"near\".",
     
     "prm.stop_mm": "Stopping overrun", "prm.stop_mm.h": "How far a straight move rolls past its end at power 50 (test straight 500: enc_mm − 500). Moves end that much early, scaled by their power. 0 = no correction.",

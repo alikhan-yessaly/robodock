@@ -143,7 +143,7 @@ export default function drive(root) {
 
   // ---------------------------------------------------------------- teleop motor power
   function telePower() {
-    const keys = ["tele_drive", "tele_turn"].filter(has);
+    const keys = ["tele_drive", "tele_turn", "tele_ramp"].filter(has);
     if (!keys.length) return null;   // older firmware: full stick is always full power
     return h("section", { class: "card" }, h("h2", {}, "Teleop motor power"),
       h("p", { class: "hint" }, "For driving with the controller, in a match and in free play. Slow mode is 40% of this. Auto has its own power in Robot › Settings."), ...keys.map(paramRow));

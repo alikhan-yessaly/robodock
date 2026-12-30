@@ -63,6 +63,8 @@ namespace Params {
                          // by vref / battery so motion stays the same as the pack drains (0 = off)
     P_MIN_POW,           // lowest power that still rolls the robot straight, at vref (Setup > Measure)
     P_MIN_POW_TURN,      // lowest power that still spins it on the spot, at vref
+    P_TELE_RAMP,         // teleop and free play: time from standing to power 100 (0.01 s); slowing
+                         // down is twice as fast (stickmix.h). 0 = the sticks act at once
     COUNT
   };
 

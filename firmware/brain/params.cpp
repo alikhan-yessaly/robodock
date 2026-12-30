@@ -72,6 +72,7 @@ namespace {
     { "vref",       760, 0,  900, 2, 0 },
     { "min_pow",     18, 5,   60, 0, 0 },   // the fixed floor own-loop moves used before
     { "min_pow_turn", 25, 5,  80, 0, 0 },
+    { "tele_ramp",   30, 0,  200, 2, 0 },
   };
 
   int values[Params::COUNT];
