@@ -56,7 +56,7 @@ export async function connect(kind, port) {
     else l = await BleLink.pick();
   } catch (e) {
     R.state = old ? (R.desc ? "on" : "off") : "off"; emit("conn");
-    if (/cancel|chose|No port|User/i.test(String(e))) return;
+    if (/cancell?ed|No port selected/i.test(String(e))) return;   // the picker was closed; anything else is worth showing
     throw e;
   }
   if (old && old !== l) { old.onDrop = old.onBack = null; try { await old.close(); } catch (e) {} }
@@ -65,8 +65,13 @@ export async function connect(kind, port) {
   l.onDrop = () => { R.state = "lost"; emit("conn"); };
   l.onBack = () => afterLink().catch(e => { console.error(e); });
   l.onStream = f => { R.frame = f; emit("frame"); };
-  if (l.kind === "demo") await l.req("/auth?slot=0&mac=00");   // the demo robot is already paired
-  await afterLink();
+  try {
+    if (l.kind === "demo") await l.req("/auth?slot=0&mac=00");   // the demo robot is already paired
+    await afterLink();
+  } catch (e) {
+    if (R.link === l && R.state !== "lost") await disconnect();   // no answer: free the robot and the Connect button ("lost" retries by itself)
+    throw e;
+  }
 }
 function reset() {
   Object.assign(R, { hello: null, desc: null, params: null, status: null, servos: null, binds: null, slots: null, frame: null, pairMsg: "" });
