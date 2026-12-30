@@ -18,6 +18,7 @@ namespace Teleop {
   // only — never during a match).
   void step(bool allowWeb = false);
 
-  // Slow mode (the "slow" binding toggles it): drive power scaled to SLOW_PERCENT.
+  // Slow mode (the "slow" binding toggles it): drive power scaled to SLOW_PERCENT
+  // of the teleop power settings (tele_drive, tele_turn).
   bool slow();
 }
