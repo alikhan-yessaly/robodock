@@ -287,8 +287,10 @@ const STR = {
     "grp.motion": "Curves and smooth driving", "grp.motion.h": "How hard the robot speeds up, slows down and holds an arc. Change one at a time.",
     "grp.pid": "Steering controllers (PID)", "grp.pid.h": "Only if the robot wobbles, overshoots turns or drifts. Small steps.",
     "grp.other": "Other settings",
-    "prm.drive_speed": "Driving speed", "prm.drive_speed.h": "Power for straight driving in paths.",
-    "prm.turn_speed": "Turning speed", "prm.turn_speed.h": "Power for turns on the spot.",
+    "prm.drive_speed": "Auto driving power", "prm.drive_speed.h": "Power for straight driving in paths. Teleop has its own setting on the Drive page.",
+    "prm.turn_speed": "Auto turning power", "prm.turn_speed.h": "Power for turns on the spot in paths.",
+    "prm.tele_drive": "Teleop driving power", "prm.tele_drive.h": "Wheel power with the drive stick pushed all the way.",
+    "prm.tele_turn": "Teleop turning power", "prm.tele_turn.h": "Wheel power with the turn stick pushed all the way. Lower it if the robot turns too sharply.",
     "prm.near_mm": "Near distance", "prm.near_mm.h": "The distance sensor calls anything closer than this \"near\".",
     
     "prm.stop_mm": "Stopping overrun", "prm.stop_mm.h": "How far a straight move rolls past its end at power 50 (test straight 500: enc_mm − 500). Moves end that much early, scaled by their power. 0 = no correction.",

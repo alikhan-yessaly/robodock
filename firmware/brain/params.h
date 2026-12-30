@@ -54,6 +54,8 @@ namespace Params {
                          // (test straight); Drive ends moves that much early, scaled by power
     P_SOFT_MM,           // soft stop: a gyro move faster than power 40 drives its last soft_mm at
                          // power 30 before braking (no skid); 0 = brake from full speed
+    P_TELE_DRIVE,        // teleop and free play: wheel power with the drive stick fully pushed
+    P_TELE_TURN,         // ... and with the turn stick (drive_speed / turn_speed are for auto only)
     COUNT
   };
 

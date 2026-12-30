@@ -80,7 +80,7 @@ export default function robotPage(root, { rest }) {
 }
 
 // ---------------------------------------------------------------- settings
-function paramRow(k) {
+export function paramRow(k) {
   const p = prm(k), info = PARAM_INFO[k] || {}, scale = 10 ** p.dec;
   const row = h("div", { class: "prm" + (p.v !== p.def ? " changed" : "") });
   let reset = null;
@@ -104,10 +104,10 @@ function paramRow(k) {
   row.append(h("div", {}, h("span", { class: "pn" }, label(k))), h("div", { class: "pc" }, reset, ctl), hint(k) ? h("div", { class: "ph" }, hint(k)) : null);
   return row;
 }
-const GROUP_NAME = { drive: "Driving", sense: "Sensors", batt: "Battery", motion: "Smooth paths", pid: "Motor control (PID)" };
+const GROUP_NAME = { drive: "Auto motor power", sense: "Sensors", batt: "Battery", motion: "Smooth paths", pid: "Motor control (PID)" };
 function settings(box) {
   box.append(h("h1", {}, "Settings"), h("p", { class: "lead" }, "Changes act at once. Save to robot keeps them after a restart."),
-    h("div", { class: "msg row" }, h("span", { class: "grow" }, "Ports, motor directions and wheel size are in Guided setup. Stick axes and buttons are on the Drive page."),
+    h("div", { class: "msg row" }, h("span", { class: "grow" }, "Ports, motor directions and wheel size are in Guided setup. Sticks, buttons and teleop motor power are on the Drive page."),
       h("a", { class: "btn quiet", href: "#/robot/setup/1" }, "Guided setup"), h("a", { class: "btn quiet", href: "#/drive" }, "Drive")));
   const all = (R.desc?.params || []).map(p => p.k);
   const shown = new Set();
