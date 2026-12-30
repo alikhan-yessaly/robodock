@@ -6,7 +6,7 @@ import { h, icon, oops, toast, ask } from "./ui.js";
 import { t } from "../../web/i18n.js";
 import { padSvg, PADB } from "./art.js";
 import { SV } from "./robot.js";
-import { needRobot } from "./robotpage.js";
+import { needRobot, paramRow } from "./robotpage.js";
 
 const ORDER = [10, 8, 11, 9, 4, 6, 7, 5, 12, 13, 14, 15, 0, 3, 1, 2];   // L1 L2 R1 R2, d-pad, shapes, select start, sticks
 const STICKS = [["Left drives, right turns", 2, 3], ["Right drives, left turns", 4, 1], ["Left stick only", 2, 1], ["Right stick only", 4, 3]];
@@ -25,7 +25,7 @@ export default function drive(root) {
     padBox = h("div", { class: "pad" }); listBox = h("div", { class: "binds" });
     el.append(h("h1", {}, "Drive"), h("p", { class: "lead" }, "Pick a button on the controller to change what it does. Pressed buttons light up green. Changes act at once; Save to robot keeps them."),
       h("div", { class: "drive-grid" },
-        h("div", { class: "col", style: { gap: "20px" } }, h("section", { class: "card" }, padBox), sticks(), jog()),
+        h("div", { class: "col", style: { gap: "20px" } }, h("section", { class: "card" }, padBox), sticks(), telePower(), jog()),
         h("div", { class: "col", style: { gap: "20px" } },
           h("section", { class: "card col" }, h("div", { class: "row" }, h("h2", { class: "grow" }, "Buttons"),
             h("button", { class: "quiet", onclick: async () => {
@@ -139,6 +139,14 @@ export default function drive(root) {
     };
     draw2();
     return box;
+  }
+
+  // ---------------------------------------------------------------- teleop motor power
+  function telePower() {
+    const keys = ["tele_drive", "tele_turn"].filter(has);
+    if (!keys.length) return null;   // older firmware: full stick is always full power
+    return h("section", { class: "card" }, h("h2", {}, "Teleop motor power"),
+      h("p", { class: "hint" }, "For driving with the controller, in a match and in free play. Slow mode is 40% of this. Auto has its own power in Robot › Settings."), ...keys.map(paramRow));
   }
 
   // ---------------------------------------------------------------- macros

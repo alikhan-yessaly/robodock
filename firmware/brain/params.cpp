@@ -62,6 +62,8 @@ namespace {
     // A hard brake from power 75 locks the wheels and the robot twists ~4 deg (ADDD);
     // 100 mm lands 75 and 50 within ~4 mm by tape, 60 left 75 about 12 mm long.
     { "soft_mm",    100, 0,  300, 0, 0 },
+    { "tele_drive", 100, 10, 100, 0, 0 },   // 100 / 100: the sticks as they were before these settings
+    { "tele_turn",  100, 10, 100, 0, 0 },
     // A turn whose PID output drops below the power the wheels need to break free stops
     // a few degrees short and the chip never reports done: 2.0 deg and still = done.
     { "turn_tol",    20, 0,  100, 1, 0 },

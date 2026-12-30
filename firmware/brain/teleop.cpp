@@ -2,6 +2,7 @@
 #include "net.h"
 #include "binds.h"
 #include "params.h"
+#include "stickmix.h"
 
 static bool slowOn = false;
 // Param value -> stick reading: 1 LX, 2 LY, 3 RX, 4 RY; negative reverses, 0 = none.
@@ -22,15 +23,11 @@ void Teleop::step(bool allowWeb) {
   }
 
   // Buttons do what the bindings say (binds.h); the sticks drive as the
-  // stick_fwd / stick_turn params say.
+  // stick_fwd / stick_turn params say, up to tele_drive / tele_turn power.
   if (Binds::pressed(Binds::SLOW)) slowOn = !slowOn;
-  int power = stickAxis(Params::get(Params::P_STICK_FWD));
-  int steer = stickAxis(Params::get(Params::P_STICK_TURN));
-  if (slowOn) {
-    power = power * SLOW_PERCENT / 100;
-    steer = steer * SLOW_PERCENT / 100;
-  }
-  Drive::arcade(power, steer);
+  WheelPower w = stickMix(stickAxis(Params::get(Params::P_STICK_FWD)), stickAxis(Params::get(Params::P_STICK_TURN)),
+                          Params::get(Params::P_TELE_DRIVE), Params::get(Params::P_TELE_TURN), slowOn ? SLOW_PERCENT : 100);
+  Drive::move(w.left, w.right);
 
   for (int m = 0; m < Binds::MACROS; m++) {
     if (!Binds::pressed((Binds::Action)(Binds::MACRO1 + m))) continue;

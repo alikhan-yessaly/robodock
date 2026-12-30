@@ -658,8 +658,11 @@ void Net::begin(StatusFn fn, StatusFn pfn, StatusFn dfn, bool radio) {
   svc->start();
   NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
   adv->addServiceUUID(SVC_UUID);
-  adv->setName(bleName);
+  // Scan response on BEFORE the name: a packet holds 31 bytes, the flags and the
+  // service id take 21, the name needs 15. The other way round NimBLE drops the
+  // name and the robot has none in the browser's list.
   adv->enableScanResponse(true);
+  if (!adv->setName(bleName)) Log.println("[WARN] Bluetooth: the name is not broadcast");
   adv->start();
   bleOn = true;
   Log.print("Bluetooth: ");
