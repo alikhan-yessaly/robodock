@@ -75,10 +75,12 @@ export class BleLink extends Base {
   // Picker filtered to every RoboDock robot (a team may have two), so one PC
   // can set up both. The device is kept while the page is open: reconnects
   // (robot restart, out of range) need no picker.
+  // By name or by service: brain 2.0.0-beta.1 broadcasts its service but not its name.
   static async pick() {
-    const dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: PREFIX }], optionalServices: [SVC] });
+    const dev = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: PREFIX }, { services: [SVC] }], optionalServices: [SVC] });
     const l = new BleLink(dev);
-    await l.open();
+    try { await l.open(); }
+    catch (e) { l.close(); throw e; }      // let the robot go, or it stays taken and hidden from the list
     return l;
   }
   // Chrome with getDevices (behind a flag in some versions): no picker at all.

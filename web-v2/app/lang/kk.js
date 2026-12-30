@@ -34,7 +34,7 @@ export default {
     "Stop trying": "Әрекетті тоқтату", "This page talks to the robot.": "Бұл бет роботпен жұмыс істейді.",
     "Connect a robot first": "Алдымен роботты қосыңыз", "No robot connected": "Робот қосылмаған",
     "Try the demo robot": "Демо роботты байқау", "Connect your robot": "Роботыңызды қосыңыз",
-    "Switch the robot on and pick it in the list. It shows as robodock-XXXX, the same name as on its screen.": "Роботты қосып, тізімнен таңдаңыз. Ол robodock-XXXX деп көрсетіледі, экранындағы атпен бірдей.",
+    "Switch the robot on and pick it in the list. It shows as robodock-XXXX, the same name as on its screen. With older firmware it can show as an unknown device.": "Роботты қосып, тізімнен таңдаңыз. Ол robodock-XXXX деп көрсетіледі, экранындағы атпен бірдей. Микробағдарламасы ескі болса, белгісіз құрылғы болып көрінуі мүмкін.",
     "(Chrome or Edge on a computer).": "(компьютердегі Chrome немесе Edge).",
     "New board, or still on the stock firmware?": "Жаңа плата ма, әлде зауыттық микробағдарлама ма?",
     "Install on a new board": "Жаңа платаға орнату", "Welcome": "Қош келдіңіз",

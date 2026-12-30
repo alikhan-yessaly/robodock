@@ -34,7 +34,7 @@ export default {
     "Stop trying": "Больше не пытаться", "This page talks to the robot.": "Эта страница работает с роботом.",
     "Connect a robot first": "Сначала подключите робота", "No robot connected": "Робот не подключён",
     "Try the demo robot": "Попробовать демо-робота", "Connect your robot": "Подключите робота",
-    "Switch the robot on and pick it in the list. It shows as robodock-XXXX, the same name as on its screen.": "Включите робота и выберите его в списке. Он называется robodock-XXXX, как на его экране.",
+    "Switch the robot on and pick it in the list. It shows as robodock-XXXX, the same name as on its screen. With older firmware it can show as an unknown device.": "Включите робота и выберите его в списке. Он называется robodock-XXXX, как на его экране. Со старой прошивкой он может отображаться как неизвестное устройство.",
     "(Chrome or Edge on a computer).": "(Chrome или Edge на компьютере).",
     "New board, or still on the stock firmware?": "Новая плата или ещё заводская прошивка?",
     "Install on a new board": "Установить на новую плату", "Welcome": "Добро пожаловать",
