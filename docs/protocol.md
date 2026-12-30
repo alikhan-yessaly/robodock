@@ -253,6 +253,7 @@ site without changes there, as long as `PROTO_VERSION` stays the same.
 | --- | --- | --- |
 | `drive_speed`, `turn_speed` | 10..100 | power for drives and turns in programs (auto only) |
 | `tele_drive`, `tele_turn` | 10..100 | v2: wheel power with the drive / turn stick fully pushed, in teleop and free play; both at once never exceeds the larger. Default 100 |
+| `tele_ramp` | 0..2.00 s | v2: acceleration in teleop and free play: time from standing to power 100; slowing down is twice as fast. 0 = off. Default 0.30 |
 | `near_mm` | 20..500 | distance sensor "object near" threshold |
 | `cal_wheel` | 30.00..120.00 mm | wheel diameter (setup) |
 | `cal_track` | 50.0..350.0 mm | distance between the wheels (setup) |
